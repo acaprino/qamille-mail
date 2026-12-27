@@ -1,0 +1,654 @@
+//! The rules made from a message (specification of 27 December 2026, section 5; PU13, PU14, PU15): the preview
+//! writes nothing, saving leaves earlier mail alone, an application touches the confirmed messages only, and
+//! an arrival is decided once, by the first rule that matches it. Every action goes through the confirmation
+//! queue, and the notification of a message a rule would take out of sight waits for the provider's answer.
+use qamille::{
+    application::{
+        AppError, AppResult, ServiceContext, connectivity,
+        drafts::DraftService,
+        events::AppEvent,
+        mail::MailService,
+        message_rules::{RuleEntry, RulePreview, RuleService},
+        ports::*,
+        undo::UndoService,
+    },
+    domain::{
+        activity::ActivityFilter,
+        message_rule::{Condition, DecisionState, Effect, Rule, RuleAction, Tally},
+        pec::{PecInfo, PecKind},
+        undo::UndoStatus,
+    },
+    infrastructure::repository::MemoryRepository,
+    model::*,
+};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicI64, Ordering},
+    },
+};
+
+/// The connectivity wakes are process-wide: one test at a time.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+#[derive(Default)]
+struct Recorder(Mutex<Vec<AppEvent>>);
+impl EventSink for Recorder {
+    fn emit(&self, event: AppEvent) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+/// The provider, which knows each message by its `remote_global_id`: the next download, what it refuses and what it did.
+#[derive(Default)]
+struct Gateway {
+    batch: Mutex<Vec<Email>>,
+    refusals: Mutex<HashMap<u64, &'static str>>,
+    applied: Mutex<Vec<(u64, String)>>,
+}
+impl MailGateway for Gateway {
+    fn sync(&self, account: &Account) -> AppResult<SyncBatch> {
+        let emails = self.batch.lock().unwrap().iter().filter(|email| email.account_id == account.id).cloned().collect();
+        Ok(SyncBatch { emails, archive_folder: None, trash_folder: None })
+    }
+    fn apply(&self, _: &Account, _: u32, _: RemoteAction) -> AppResult<()> {
+        unreachable!("every message is known by its number")
+    }
+    fn apply_message(&self, _: &Account, email: &Email, action: RemoteAction) -> AppResult<()> {
+        let number = email.remote_global_id.unwrap();
+        if let Some(refusal) = self.refusals.lock().unwrap().get(&number) {
+            return Err(AppError::external(*refusal));
+        }
+        self.applied.lock().unwrap().push((number, format!("{action:?}")));
+        Ok(())
+    }
+    fn send(&self, _: &Account, _: &str, _: OutgoingMessage) -> AppResult<()> {
+        Ok(())
+    }
+    fn check_login(&self, _: &Account) -> AppResult<()> {
+        Ok(())
+    }
+}
+
+struct TestClock(AtomicI64);
+impl Clock for TestClock {
+    fn now(&self) -> i64 {
+        self.now_ms() / 1000
+    }
+    fn now_ms(&self) -> i64 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+struct Secrets;
+impl SecretStore for Secrets {
+    fn get(&self, _: &str) -> AppResult<String> {
+        Ok("test-only".into())
+    }
+    fn set(&self, _: &str, _: &str) -> AppResult<()> {
+        Ok(())
+    }
+}
+struct Files;
+impl AttachmentGateway for Files {
+    fn total_size(&self, paths: &[String]) -> AppResult<u64> {
+        Ok(paths.len() as u64)
+    }
+    fn read_text(&self, _: &Attachment) -> AppResult<String> {
+        Ok(String::new())
+    }
+}
+
+/// Now, in seconds, when a test starts.
+const NOW: i64 = 2_000_000_000;
+const SUPPLIER: &str = "ordini@fornitore.test";
+const LABEL: &str = "Preventivi";
+
+struct Harness {
+    context: Arc<ServiceContext>,
+    gateway: Arc<Gateway>,
+    recorder: Arc<Recorder>,
+    clock: Arc<TestClock>,
+    mail: MailService,
+    undo: UndoService,
+    rules: RuleService,
+    account_id: u32,
+    other_id: u32,
+    _guard: MutexGuard<'static, ()>,
+}
+/// Two empty Gmail mailboxes, the first of which last synced at `last_sync`, and one message of the second that
+/// carries `LABEL`: a label exists when a message has it.
+fn harness(last_sync: Option<i64>) -> Harness {
+    let guard = SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    connectivity::drain_wakes();
+    let mut store = sample_store();
+    for account in &mut store.accounts {
+        account.kind = AccountKind::Gmail;
+        account.last_sync = last_sync;
+        account.archive_folder = "[Gmail]/All Mail".into();
+        account.trash_folder = "[Gmail]/Trash".into();
+    }
+    let (account_id, other_id) = (store.accounts[0].id, store.accounts[1].id);
+    store.emails.truncate(1);
+    store.emails[0] = Email { id: store.emails[0].id, labels: vec![LABEL.into()], ..message(other_id, 1, "Inbox", "Altro") };
+    store.drafts.clear();
+    store.settings.push_labels = true;
+    store.settings.auto_tag = false;
+    store.settings.auto_classify = false;
+    let gateway = Arc::new(Gateway::default());
+    let recorder = Arc::new(Recorder::default());
+    let clock = Arc::new(TestClock(AtomicI64::new(NOW * 1000)));
+    let context = Arc::new(ServiceContext {
+        compute: Arc::new(qamille::infrastructure::fake_compute::FakeCompute::default()),
+        events: recorder.clone(),
+        repository: Arc::new(MemoryRepository::new(store)),
+        mail: gateway.clone(),
+        secrets: Arc::new(Secrets),
+        clock: clock.clone(),
+        attachments: Arc::new(Files),
+    });
+    let (mail, undo, rules) = services(&context);
+    Harness { context, gateway, recorder, clock, mail, undo, rules, account_id, other_id, _guard: guard }
+}
+/// What the desktop process builds at its start.
+fn services(context: &Arc<ServiceContext>) -> (MailService, UndoService, RuleService) {
+    let mail = MailService::new(context.clone());
+    let undo = UndoService::new(context.clone(), mail.clone(), DraftService::new(context.clone()));
+    undo.run_rules();
+    undo.recover_interrupted().unwrap();
+    let rules = RuleService::new(context.clone(), undo.clone());
+    (mail, undo, rules)
+}
+
+/// A message the provider received a moment ago from `SUPPLIER`.
+fn message(account_id: u32, number: u32, folder: &str, subject: &str) -> Email {
+    Email {
+        account_id,
+        uid: Some(number),
+        remote_global_id: Some(number.into()),
+        remote_uid_validity: Some(7),
+        remote_folder: Some(if folder == "Inbox" { "INBOX".into() } else { folder.into() }),
+        folder: folder.into(),
+        message_id: format!("<{number}@fornitore.test>"),
+        from_name: "Fornitore".into(),
+        from_addr: SUPPLIER.into(),
+        to: vec!["me@example.com".into()],
+        subject: subject.into(),
+        body: "Testo".into(),
+        date: NOW - 5,
+        received_at: Some(NOW - 5),
+        ..Default::default()
+    }
+}
+fn label() -> RuleAction {
+    RuleAction::Label { label: LABEL.into() }
+}
+fn rule(account_id: u32, conditions: Vec<Condition>, action: RuleAction) -> Rule {
+    Rule { id: 0, revision: 0, account_id, all: true, conditions, action, enabled: true, activated_at: 0, after_id: 0 }
+}
+fn from_supplier() -> Condition {
+    Condition::From { value: SUPPLIER.into() }
+}
+
+impl Harness {
+    /// Mail that is already on this computer.
+    fn seed(&self, emails: Vec<Email>) -> Vec<u64> {
+        self.context
+            .update(|store| {
+                Ok(emails
+                    .into_iter()
+                    .map(|email| {
+                        let id = store.new_id();
+                        store.emails.push(Email { id, received_at: None, ..email });
+                        id
+                    })
+                    .collect())
+            })
+            .unwrap()
+    }
+    /// The next pass of the synchronization finds these messages.
+    fn sync(&self, emails: Vec<Email>) {
+        *self.gateway.batch.lock().unwrap() = emails;
+        self.mail.sync().unwrap();
+    }
+    /// The passes of the queue, until it has nothing due.
+    fn work(&self) {
+        for _ in 0..30 {
+            self.undo.process_due().unwrap();
+        }
+    }
+    fn restart(&mut self) {
+        (self.mail, self.undo, self.rules) = services(&self.context);
+    }
+    fn refuse(&self, number: u64, reason: &'static str) {
+        self.gateway.refusals.lock().unwrap().insert(number, reason);
+    }
+    fn applied(&self) -> Vec<(u64, String)> {
+        self.gateway.applied.lock().unwrap().clone()
+    }
+    /// The stored message the provider knows by `number`.
+    fn stored(&self, number: u64) -> Email {
+        self.context.read().unwrap().emails.iter().find(|email| email.remote_global_id == Some(number)).expect("stored").clone()
+    }
+    /// The numbers the notifications named so far, and forgets them.
+    fn announced(&self) -> Vec<u64> {
+        let events = std::mem::take(&mut *self.recorder.0.lock().unwrap());
+        let store = self.context.read().unwrap();
+        events
+            .into_iter()
+            .filter_map(|event| match event {
+                AppEvent::MailArrived { ids, .. } => Some(ids),
+                _ => None,
+            })
+            .flatten()
+            .map(|id| store.email(id).unwrap().remote_global_id.unwrap())
+            .collect()
+    }
+    fn entry(&self, id: u64) -> RuleEntry {
+        self.rules.list().unwrap().into_iter().find(|entry| entry.rule.id == id).unwrap()
+    }
+    fn state_of(&self, number: u64) -> Option<DecisionState> {
+        let id = self.stored(number).id;
+        self.context.read().unwrap().rule_decisions.iter().find(|decision| decision.email_id == id).map(|decision| decision.state)
+    }
+    fn stored_whole(&self) -> serde_json::Value {
+        serde_json::to_value(self.context.read().unwrap()).unwrap()
+    }
+}
+fn counts(preview: &RulePreview) -> [usize; 5] {
+    [preview.change, preview.already, preview.excluded, preview.unknown, preview.preempted]
+}
+
+#[test]
+fn pu13_the_preview_tells_the_effects_apart_and_touches_nothing() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let receipt = |kind| Some(Box::new(PecInfo { kind, ..Default::default() }));
+    let ids = h.seed(vec![
+        message(a, 10, "Inbox", "Il PREVENTIVO del tetto"),
+        Email { labels: vec![LABEL.into()], ..message(a, 11, "Archive", "Preventivo firmato") },
+        message(a, 12, "Trash", "Preventivo scaduto"),
+        Email { pec: receipt(PecKind::Delivered), ..message(a, 13, "Inbox", "Consegna: preventivo") },
+        message(a, 14, "Inbox", "Fattura"),
+        Email { from_addr: "altri@fornitore.test".into(), ..message(a, 15, "Inbox", "Preventivo") },
+        message(h.other_id, 16, "Inbox", "Preventivo nell'altra casella"),
+        // Listed without its structure: whether it has files is not known here.
+        Email { remote_only: true, attachments_unknown: true, ..message(a, 17, "Inbox", "Fattura elettronica") },
+    ]);
+    h.recorder.0.lock().unwrap().clear();
+    let before = h.stored_whole();
+
+    let quotes = rule(a, vec![from_supplier(), Condition::Subject { value: "preventivo".into() }], label());
+    let preview = h.rules.preview(quotes).unwrap();
+    assert_eq!(counts(&preview), [1, 1, 2, 0, 0]);
+    let page = |preview: &RulePreview, effect| -> Vec<u64> {
+        h.rules.preview_rows(preview.token, effect, 0).unwrap().iter().map(|row| row.id).collect()
+    };
+    assert_eq!(page(&preview, Effect::Change), [ids[0]]);
+    assert_eq!(page(&preview, Effect::Already), [ids[1]]);
+    assert_eq!(page(&preview, Effect::Excluded), [ids[3], ids[2]]);
+    let row = &h.rules.preview_rows(preview.token, Effect::Change, 0).unwrap()[0];
+    assert_eq!((row.from.as_str(), row.subject.as_str(), row.folder.as_str(), row.by), ("Fornitore", "Il PREVENTIVO del tetto", "Inbox", None));
+    assert!(h.rules.preview_rows(preview.token, Effect::Change, 1).unwrap().is_empty(), "the page after the last");
+
+    // What is not known is not a match, and does not become one with «almost all».
+    let with_files = |all| Rule { all, ..rule(a, vec![Condition::Attachment, Condition::Subject { value: "elettronica".into() }], RuleAction::Seen) };
+    let unknown = h.rules.preview(with_files(true)).unwrap();
+    assert_eq!(counts(&unknown), [0, 0, 0, 1, 0]);
+    assert_eq!(page(&unknown, Effect::Unknown), [ids[7]]);
+    assert_eq!(counts(&h.rules.preview(with_files(false)).unwrap()), [1, 0, 0, 0, 0], "the subject is enough");
+    assert_eq!(h.rules.preview_rows(unknown.token, Effect::Unknown, 0).unwrap_err().code, "rule_preview_changed", "an older preview");
+
+    assert_eq!(h.stored_whole(), before, "a preview writes nothing");
+    assert!(h.applied().is_empty() && h.recorder.0.lock().unwrap().is_empty(), "and asks nothing of the provider");
+}
+
+#[test]
+fn pu13_a_rule_is_checked_each_time_it_is_kept() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let refusal = |rule: Rule| h.rules.save(rule).unwrap_err().message;
+    assert_eq!(refusal(rule(a, vec![], label())), "Add at least one condition");
+    assert_eq!(refusal(rule(a, vec![Condition::Subject { value: "  ".into() }], label())), "Complete every condition");
+    assert_eq!(refusal(rule(a, vec![Condition::From { value: "fornitore.test".into() }], label())), "Write the whole address, such as name@example.com");
+    assert_eq!(refusal(rule(a, vec![from_supplier()], RuleAction::Label { label: "Mai vista".into() })), "Choose a label that exists");
+    assert_eq!(refusal(rule(99, vec![from_supplier()], label())), "The mailbox of this rule is no longer connected. Choose another one.");
+    assert!(h.rules.list().unwrap().is_empty());
+
+    // Two editors open on the same rule: the second one is told, and nothing is lost.
+    let kept = h.rules.save(rule(a, vec![Condition::From { value: format!(" {SUPPLIER} ") }], label())).unwrap();
+    assert_eq!(kept.conditions, [from_supplier()]);
+    h.rules.save(Rule { action: RuleAction::Seen, ..kept.clone() }).unwrap();
+    assert_eq!(h.rules.save(Rule { action: RuleAction::Archive, ..kept.clone() }).unwrap_err().code, "revision_conflict");
+    assert_eq!(h.rules.delete(kept.id, kept.revision).unwrap_err().code, "revision_conflict");
+    assert_eq!(h.entry(kept.id).rule.action, RuleAction::Seen);
+}
+
+#[test]
+fn pu13_the_preview_says_when_a_rule_above_decides() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.seed(vec![message(a, 20, "Inbox", "Preventivo"), Email { from_addr: "altri@x.test".into(), ..message(a, 21, "Inbox", "Preventivo") }]);
+    let first = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Seen)).unwrap();
+    let quotes = rule(a, vec![Condition::Subject { value: "preventivo".into() }], RuleAction::Archive);
+    let preview = h.rules.preview(quotes.clone()).unwrap();
+    assert_eq!(counts(&preview), [1, 0, 0, 0, 1]);
+    assert_eq!(h.rules.preview_rows(preview.token, Effect::Preempted, 0).unwrap()[0].by, Some(first.id));
+
+    // The order is the priority, and a rule that is off decides nothing.
+    let second = h.rules.save(quotes).unwrap();
+    h.rules.order(&[second.id, first.id]).unwrap();
+    assert_eq!(counts(&h.rules.preview(second.clone()).unwrap()), [2, 0, 0, 0, 0]);
+    assert_eq!(counts(&h.rules.preview(first.clone()).unwrap()), [0, 0, 0, 0, 1]);
+    h.rules.enable(second.id, second.revision, false).unwrap();
+    assert_eq!(counts(&h.rules.preview(first).unwrap()), [1, 0, 0, 0, 0]);
+    assert_eq!(h.rules.order(&[second.id]).unwrap_err().code, "revision_conflict", "an order that forgets a rule");
+}
+
+#[test]
+fn pu14_saving_leaves_earlier_mail_alone_and_a_change_asks_to_confirm_again() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let earlier: Vec<Email> = (30..33).map(|number| message(a, number, "Inbox", "Preventivo")).collect();
+    let ids = h.seed(earlier.clone());
+    let kept = h.rules.save(rule(a, vec![from_supplier()], label())).unwrap();
+    h.sync(earlier);
+    h.work();
+    assert!(h.applied().is_empty(), "kept for the mail to come: what is here stays as it is, also when it is listed again");
+    assert_eq!(h.entry(kept.id).arrivals, Tally::default());
+
+    // A candidate changes between the preview and the confirmation: nothing happens, and that preview is spent.
+    let old = h.rules.preview(kept.clone()).unwrap();
+    assert_eq!(old.change, 3);
+    h.context.update(|store| {
+        store.email_mut(ids[1]).unwrap().subject = "Un altro oggetto".into();
+        Ok(())
+    }).unwrap();
+    for _ in 0..2 {
+        assert_eq!(h.rules.apply(old.token).unwrap_err().code, "rule_preview_changed");
+    }
+    // So does another rule that decides first, or one more message.
+    let old = h.rules.preview(kept.clone()).unwrap();
+    let above = h.rules.save(rule(a, vec![Condition::Subject { value: "altro".into() }], RuleAction::Seen)).unwrap();
+    h.rules.order(&[above.id, kept.id]).unwrap();
+    assert_eq!(h.rules.apply(old.token).unwrap_err().code, "rule_preview_changed");
+    let old = h.rules.preview(kept.clone()).unwrap();
+    assert_eq!(counts(&old), [2, 0, 0, 0, 1]);
+    h.seed(vec![message(a, 33, "Inbox", "Preventivo")]);
+    assert_eq!(h.rules.apply(old.token).unwrap_err().code, "rule_preview_changed");
+    h.work();
+    assert!(h.applied().is_empty() && h.context.read().unwrap().undo_actions.is_empty());
+
+    // Confirmed: the messages of that preview, and no other, whatever comes meanwhile.
+    let preview = h.rules.preview(kept.clone()).unwrap();
+    assert_eq!(h.rules.apply(preview.token).unwrap(), 3);
+    h.seed(vec![message(a, 34, "Inbox", "Preventivo")]);
+    h.work();
+    let mut applied = h.applied();
+    applied.sort();
+    let labelled = format!("{:?}", RemoteAction::Label(LABEL.into()));
+    assert_eq!(applied, [30, 32, 33].map(|number| (number, labelled.clone())));
+    assert_eq!(h.stored(30).labels, [LABEL]);
+    assert!(h.stored(31).labels.is_empty() && h.stored(34).labels.is_empty());
+    let run = h.entry(kept.id).run.unwrap();
+    assert_eq!((run.total, run.done, run.pending), (3, 3, 0));
+    let log = h.context.repository.activity_page(None, 100, ActivityFilter::All).unwrap();
+    assert_eq!(log.iter().filter(|row| row.code == "ruleRun" && row.count == Some(3)).count(), 1, "one row, not one a message");
+}
+
+#[test]
+fn pu14_a_failure_is_tried_again_without_repeating_what_worked_and_undone() {
+    let mut h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.seed((40..47).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.refuse(43, "The provider refused the action");
+    let preview = h.rules.preview(kept.clone()).unwrap();
+    assert_eq!(h.rules.apply(preview.token).unwrap(), 7);
+    let queued = h.context.read().unwrap().undo_actions.len();
+    assert!(queued < 7, "a few at a time, so that the rest can be stopped and the person's own actions go first");
+    assert_eq!(h.stored(40).folder, "Inbox", "shown as it is until the provider answers");
+    // The rest goes on after a restart.
+    h.restart();
+    h.work();
+    let run = h.entry(kept.id).run.unwrap();
+    assert_eq!((run.total, run.done, run.failed), (7, 6, 1));
+    assert_eq!(run.error.as_deref(), Some("The provider refused the action"));
+    assert_eq!(h.stored(43).folder, "Inbox");
+
+    h.gateway.refusals.lock().unwrap().clear();
+    h.rules.retry(kept.id, run.run).unwrap();
+    h.work();
+    let mut numbers: Vec<u64> = h.applied().into_iter().map(|(number, _)| number).collect();
+    numbers.sort();
+    assert_eq!(numbers, (40..47).collect::<Vec<u64>>(), "each once");
+    assert_eq!(h.entry(kept.id).run.unwrap().done, 7);
+
+    // «Annulla» gives back what is still as the rule left it.
+    h.context.update(|store| {
+        store.emails.iter_mut().find(|email| email.remote_global_id == Some(40)).unwrap().folder = "Trash".into();
+        Ok(())
+    }).unwrap();
+    assert_eq!(h.rules.take_back(kept.id, run.run).unwrap(), 6);
+    h.work();
+    assert_eq!(h.stored(40).folder, "Trash", "the person moved it since");
+    for number in 41..47 {
+        assert_eq!(h.stored(number).folder, "Inbox", "{number}");
+    }
+    let run = h.entry(kept.id).run.unwrap();
+    assert_eq!((run.done, run.undone, run.pending), (0, 7, 0));
+}
+
+#[test]
+fn pu14_stopping_leaves_alone_what_was_not_started() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.seed((50..62).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Seen)).unwrap();
+    let preview = h.rules.preview(kept.clone()).unwrap();
+    h.rules.apply(preview.token).unwrap();
+    h.undo.process_due().unwrap();
+    let run = h.entry(kept.id).run.unwrap();
+    assert!(run.done > 0 && run.pending > 0, "{run:?}");
+    let again = h.rules.preview(kept.clone()).unwrap();
+    assert_eq!(h.rules.apply(again.token).unwrap_err().message, "This rule is still being applied. Wait for it to finish, or stop it.");
+    // Deleting the rule stops it as «Interrompi» does, and keeps what was done.
+    h.rules.delete(kept.id, kept.revision).unwrap();
+    h.work();
+    assert_eq!(h.applied().len(), run.done);
+    assert!(h.context.read().unwrap().undo_actions.is_empty());
+}
+
+#[test]
+fn pu15_the_first_rule_that_matches_decides_an_arrival_once() {
+    let mut h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let first = h.rules.save(rule(a, vec![from_supplier()], label())).unwrap();
+    let second = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    // The same delivery under two labels of the provider.
+    let twice = |number| vec![
+        message(a, number, "Inbox", "Preventivo"),
+        Email { uid: Some(number + 9000), remote_folder: Some("Lavoro".into()), ..message(a, number, "Inbox", "Preventivo") },
+    ];
+    h.sync(twice(60));
+    assert_eq!(h.announced(), [60], "a label takes nothing out of sight");
+    h.sync(twice(60));
+    h.restart();
+    h.sync(twice(60));
+    h.work();
+    h.sync(twice(60));
+    h.work();
+    assert_eq!(h.applied(), [(60, format!("{:?}", RemoteAction::Label(LABEL.into())))]);
+    assert_eq!((h.stored(60).folder.as_str(), h.stored(60).labels), ("Inbox", vec![LABEL.to_owned()]));
+
+    h.rules.order(&[second.id, first.id]).unwrap();
+    h.sync(vec![message(a, 61, "Inbox", "Preventivo")]);
+    h.work();
+    assert_eq!(h.stored(61).folder, "Archive");
+    assert!(h.stored(61).labels.is_empty());
+    assert_eq!((h.entry(first.id).arrivals.done, h.entry(second.id).arrivals.done), (1, 1));
+    // A change of the rule does not go back to what it decided.
+    let entry = h.entry(second.id).rule;
+    h.rules.save(Rule { action: RuleAction::Seen, ..entry }).unwrap();
+    h.sync(vec![message(a, 60, "Inbox", "Preventivo")]);
+    h.work();
+    assert_eq!(h.applied().len(), 2);
+}
+
+#[test]
+fn pu15_what_is_not_known_suspends_the_decision_until_it_is() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![Condition::AttachmentName { value: "preventivo".into() }], RuleAction::Archive)).unwrap();
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Seen)).unwrap();
+    h.sync(vec![]);
+    let listed = |number, files: Option<Vec<&str>>| Email {
+        remote_only: true,
+        attachments_unknown: files.is_none(),
+        attachments: files.unwrap_or_default().into_iter().map(|name| Attachment { name: name.into(), ..Default::default() }).collect(),
+        ..message(a, number, "Inbox", "Documenti")
+    };
+    h.sync(vec![listed(70, None), listed(71, None)]);
+    h.work();
+    assert!(h.applied().is_empty(), "the second rule cannot act either: the first may still decide");
+    assert_eq!(h.announced(), [70, 71], "and the mail is announced");
+    assert_eq!(h.state_of(70), Some(DecisionState::Waiting));
+    assert_eq!(h.entry(h.rules.list().unwrap()[0].rule.id).arrivals.total, 0, "not an outcome yet");
+
+    // The next pass names the files of both.
+    h.sync(vec![listed(70, Some(vec!["Preventivo tetto.pdf"])), listed(71, Some(vec![]))]);
+    h.work();
+    assert_eq!(h.stored(70).folder, "Archive");
+    assert_eq!((h.stored(71).folder.as_str(), h.stored(71).read), ("Inbox", true));
+    assert!(h.announced().is_empty(), "announced once");
+}
+
+#[test]
+fn pu15_a_failure_leaves_the_mail_and_its_notification() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.announced();
+    h.refuse(81, "The provider refused the action");
+    h.refuse(82, "IMAP connect: timed out");
+    h.sync((80..83).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+    assert!(h.announced().is_empty(), "the answer of the provider comes first");
+    h.work();
+    let mut told = h.announced();
+    told.sort();
+    assert_eq!(told, [81, 82], "what did not work, at the first attempt");
+    assert_eq!([80, 81, 82].map(|number| h.stored(number).folder), ["Archive", "Inbox", "Inbox"]);
+    let arrivals = h.entry(kept.id).arrivals;
+    assert_eq!((arrivals.done, arrivals.failed, arrivals.pending), (1, 1, 1));
+    let log = h.context.repository.activity_page(None, 100, ActivityFilter::All).unwrap();
+    assert!(log.iter().any(|row| row.code == "ruleArchive") && log.iter().any(|row| row.code == "ruleFailed" && row.detail.is_some()));
+
+    // The connection is back: tried again by itself. A refusal waits for the person.
+    h.gateway.refusals.lock().unwrap().clear();
+    h.clock.0.fetch_add(700_000, Ordering::SeqCst);
+    h.work();
+    assert_eq!([81, 82].map(|number| h.stored(number).folder), ["Inbox", "Archive"]);
+    h.rules.retry(kept.id, 0).unwrap();
+    h.work();
+    assert_eq!(h.stored(81).folder, "Archive");
+    assert!(h.announced().is_empty());
+}
+
+#[test]
+fn pu15_a_rule_switched_off_starts_nothing_more() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.announced();
+    h.sync(vec![message(a, 90, "Inbox", "Preventivo")]);
+    let off = h.rules.enable(kept.id, kept.revision, false).unwrap();
+    assert_eq!(h.announced(), [90], "its notification no longer waits");
+    h.sync(vec![message(a, 90, "Inbox", "Preventivo"), message(a, 91, "Inbox", "Preventivo")]);
+    h.work();
+    // On again, it does not go back to what came meanwhile.
+    h.rules.enable(off.id, off.revision, true).unwrap();
+    h.sync(vec![message(a, 91, "Inbox", "Preventivo"), message(a, 92, "Inbox", "Preventivo")]);
+    h.work();
+    assert_eq!(h.applied().iter().map(|(number, _)| *number).collect::<Vec<_>>(), [92]);
+    assert_eq!(h.entry(kept.id).arrivals.cancelled, 1);
+}
+
+#[test]
+fn pu15_a_first_import_the_history_and_a_receipt_are_no_arrival() {
+    let h = harness(None);
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    let imported = message(a, 100, "Inbox", "Preventivo");
+    h.sync(vec![imported.clone()]);
+    let receipt = Email { pec: Some(Box::new(PecInfo { kind: PecKind::Undelivered, ..Default::default() })), ..message(a, 102, "Inbox", "Mancata consegna") };
+    h.sync(vec![
+        imported,
+        // The history still coming in.
+        Email { date: NOW - 40 * 86_400, received_at: Some(NOW - 40 * 86_400), ..message(a, 101, "Inbox", "Preventivo") },
+        receipt,
+        message(a, 103, "Inbox", "Preventivo"),
+    ]);
+    h.work();
+    assert_eq!(h.applied(), [(103, format!("{:?}", RemoteAction::Archive))]);
+}
+
+#[test]
+fn pu15_the_person_comes_before_a_rule() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.sync(vec![message(a, 110, "Inbox", "Preventivo")]);
+    h.undo.queue_mail(h.stored(110).id, "moveToTrash".into(), None).unwrap();
+    h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    h.work();
+    assert_eq!(h.stored(110).folder, "Trash");
+    assert_eq!(h.applied(), [(110, format!("{:?}", RemoteAction::Move("[Gmail]/Trash".into())))]);
+    assert_eq!(h.state_of(110), Some(DecisionState::Cancelled));
+}
+
+/// The process of the assistants syncs too, and has no queue: it notes the messages for the app.
+#[test]
+fn pu15_mail_another_process_brought_in_is_decided_by_the_app() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    let assistants = MailService::new(h.context.clone());
+    *h.gateway.batch.lock().unwrap() = vec![message(a, 120, "Inbox", "Preventivo")];
+    assistants.sync().unwrap();
+    assert_eq!(h.state_of(120), Some(DecisionState::Waiting));
+    assert!(h.context.read().unwrap().undo_actions.is_empty());
+    h.sync(vec![message(a, 120, "Inbox", "Preventivo")]);
+    h.work();
+    assert_eq!(h.stored(120).folder, "Archive");
+}
+
+/// Qamille closed while the provider was answering: the next sync says whether it happened.
+#[test]
+fn pu15_an_answer_nobody_saw_is_told_by_the_next_sync() {
+    let mut h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.sync(vec![message(a, 130, "Inbox", "Preventivo"), message(a, 131, "Inbox", "Preventivo")]);
+    h.announced();
+    h.context.update(|store| {
+        store.undo_actions.iter_mut().for_each(|action| action.status = UndoStatus::Committing);
+        Ok(())
+    }).unwrap();
+    h.restart();
+    let mut told = h.announced();
+    told.sort();
+    assert_eq!(told, [130, 131]);
+    h.work();
+    assert!(h.applied().is_empty(), "not repeated blindly");
+    assert_eq!(h.state_of(130), Some(DecisionState::Uncertain));
+    // One had been archived, the other is still in the Inbox.
+    h.sync(vec![message(a, 130, "Archive", "Preventivo"), message(a, 131, "Inbox", "Preventivo")]);
+    h.work();
+    assert_eq!(h.applied(), [(131, format!("{:?}", RemoteAction::Archive))]);
+    assert_eq!([130, 131].map(|number| h.state_of(number)), [Some(DecisionState::Done); 2]);
+}

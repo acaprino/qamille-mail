@@ -110,6 +110,8 @@ impl WorkspaceService {
         // must not hide the mail and settings: those keys are simply not usable.
         let has_ai_key = self.context.secrets.get(AI_KEY).is_ok_and(|key| !key.is_empty());
         let has_google_secret = self.context.secrets.get(GOOGLE_SECRET).is_ok_and(|secret| !secret.is_empty());
+        // A rule's actions are shown with the rule, never as ones the person can undo or dismiss.
+        let rules = crate::domain::message_rule::rows(&store);
         let regional = self.context.clock.regional(&store.settings);
         let saved_searches = store.saved_searches.iter().map(|search| SavedSearchEntry {
             problem: search.problem(&store, now, &regional.time_zone, &regional.locale),
@@ -119,7 +121,7 @@ impl WorkspaceService {
             regional,
             saved_searches,
             labels: store.all_labels(),
-            undo_actions: store.undo_actions.clone(),
+            undo_actions: store.undo_actions.iter().filter(|action| !rules.contains(&action.id)).cloned().collect(),
             accounts: store.accounts.clone(),
             counts,
             settings: store.settings.clone(),

@@ -935,8 +935,9 @@ pub(super) fn metadata_row(
         email.labels = placement.labels;
         email.starred |= placement.starred;
     }
-    if let Some(structure) = row.bodystructure() {
-        super::mail_cache_download::attachment_metadata(structure, &mut email.attachments);
+    match row.bodystructure() {
+        Some(structure) => super::mail_cache_download::attachment_metadata(structure, &mut email.attachments),
+        None => email.attachments_unknown = true,
     }
     if email.date_missing {
         if let Some(date) = row.internal_date() {

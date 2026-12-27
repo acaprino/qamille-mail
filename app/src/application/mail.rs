@@ -1,4 +1,4 @@
-use super::{AppError, AppResult, ServiceContext, activity, ports::{RemoteAction, RemoteCursor, RemoteSearchRequest}};
+use super::{AppError, AppResult, ServiceContext, activity, message_rules, ports::{RemoteAction, RemoteCursor, RemoteSearchRequest}};
 use super::events::AppEvent;
 use super::mail_sync_status::{MailSyncStatus, SyncPhase, SyncProgress};
 use super::reader_cache::{PreloadKey, ReaderCache};
@@ -6,10 +6,10 @@ pub use super::reader_cache::{PRELOAD_BYTES, PRELOAD_ENTRIES, PRELOAD_ENTRY_BYTE
 use crate::domain::activity::{ActivityKind, NewActivity, code};
 use crate::domain::conversation::{self, REPLY_CAP, ReplyNode, View, conversation_ids, reply_nodes, reply_tree};
 use crate::domain::search;
-use crate::domain::{actions, emails::SharedEmail, mail_identity::{content_revision, members_revision}, model::{Account, Email}, rules};
+use crate::domain::{actions, emails::SharedEmail, mail_identity::{content_revision, members_revision}, message_rule, model::{Account, Email}, rules};
 use serde::{Deserialize, Serialize};
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
@@ -364,6 +364,8 @@ pub struct MailService {
     synced: Arc<Mutex<std::collections::HashMap<u32, LastMerge>>>,
     /// The accounts whose expired sign-in `AppEvent::SignInExpired` announced, until a sync works again.
     sign_in_expired: Arc<Mutex<std::collections::HashSet<u32>>>,
+    /// Wakes the queue that carries out what the rules decide, in the process that has it (`UndoService::run_rules`).
+    rule_queue: Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>,
 }
 /// How much earlier than the account's last sync a new message may have been received (IMAP
 /// INTERNALDATE, `Email::received_at`) and still be an arrival: what Gmail received while the previous
@@ -530,6 +532,9 @@ impl MailService {
             matches!(lock.try_lock(), Err(std::sync::TryLockError::WouldBlock))
         })
     }
+    pub(super) fn set_rule_queue(&self, wake: Box<dyn Fn() + Send + Sync>) {
+        let _ = self.rule_queue.set(wake);
+    }
     pub fn with_search_index(mut self, search:Arc<dyn super::ports::SearchGateway>)->Self {self.search_index=Some(search);self}
     pub fn new(context: Arc<ServiceContext>) -> Self {
         Self {
@@ -548,6 +553,7 @@ impl MailService {
             announced: Arc::default(),
             synced: Arc::default(),
             sign_in_expired: Arc::default(),
+            rule_queue: Arc::default(),
         }
     }
     pub fn list(&self, q: MailQuery) -> AppResult<MailPage> {
@@ -2121,8 +2127,10 @@ impl MailService {
         let _guard = lock
             .lock()
             .map_err(|_| AppError::storage("Mail operation lock failed"))?;
+        let now_ms = self.context.clock.now_ms();
         // Only the message acted on changes (and the queue): no copy of the mailbox.
         let committed = self.context.update_emails_with_events(&[plan.id], |current| {
+            let (ruled, _) = message_rule::settle(current, &plan.pending_ids, message_rule::Outcome::Applied, now_ms);
             // The queue rows this commit consumes leave the UI first, then the
             // message it changed and the counters follow (ADR-0007 decision 5).
             let mut events: Vec<AppEvent> = current
@@ -2149,22 +2157,29 @@ impl MailService {
             events.push(AppEvent::CountsChanged {
                 account_id: plan.account_id,
             });
-            Ok(((), events))
-        });
-        let Err(failure) = committed else {
-            // A committed snooze or reminder is a new or moved scheduler
-            // deadline (INV-005): the scheduler thread recomputes its wake
-            // instead of polling for it. `due` dates are not scheduler
-            // deadlines, so setDue/clearDue do not note.
-            if plan.commands.iter().any(|(action, _)| {
-                matches!(
-                    action.as_str(),
-                    "snooze" | "unsnooze" | "changeReminder" | "clearReminder"
-                )
-            }) {
-                super::scheduler::note_schedule_change();
+            if !ruled.is_empty() {
+                events.push(AppEvent::RulesChanged);
             }
-            return Ok(());
+            Ok((ruled, events))
+        });
+        let failure = match committed {
+            Err(failure) => failure,
+            Ok(ruled) => {
+                message_rules::record(&self.context, &ruled);
+                // A committed snooze or reminder is a new or moved scheduler
+                // deadline (INV-005): the scheduler thread recomputes its wake
+                // instead of polling for it. `due` dates are not scheduler
+                // deadlines, so setDue/clearDue do not note.
+                if plan.commands.iter().any(|(action, _)| {
+                    matches!(
+                        action.as_str(),
+                        "snooze" | "unsnooze" | "changeReminder" | "clearReminder"
+                    )
+                }) {
+                    super::scheduler::note_schedule_change();
+                }
+                return Ok(());
+            }
         };
         if plan.authenticated.is_none() {
             return Err(failure);
@@ -2173,7 +2188,8 @@ impl MailService {
         // replays it (INV-007), and forget the Inbox UID a move made invalid; the next
         // sync restores the real state.
         let _ = self.context.update_emails_with_events(&[plan.id], |current| {
-            let events: Vec<AppEvent> = current
+            let (_, announced) = message_rule::settle(current, &plan.pending_ids, message_rule::Outcome::Uncertain(&failure.message), now_ms);
+            let mut events: Vec<AppEvent> = current
                 .undo_actions
                 .iter()
                 .filter(|a| plan.pending_ids.contains(&a.id))
@@ -2185,6 +2201,7 @@ impl MailService {
                     e.uid = None;
                 }
             }
+            events.extend(message_rules::announce(announced));
             Ok(((), events))
         });
         Err(AppError::new("remote_applied_local_failed", format!("The provider applied the action, but the local copy could not be updated: {}. Sync to reconcile.", failure.message)))
@@ -2371,6 +2388,8 @@ impl MailService {
                             };
                             let mut listed = std::collections::HashSet::new();
                             let mut arrived: Vec<u64> = Vec::new();
+                            // The messages of the Inbox in the list, for the rules of the person, with the moment of receipt.
+                            let mut inbox: Vec<(u64, i64)> = Vec::new();
                             for mut email in batch.emails {
                                 // The moment of receipt decides, not the Date header; a provider
                                 // without one has only the date. The store never keeps it.
@@ -2424,6 +2443,15 @@ impl MailService {
                                         changed |= old.local_sent;
                                         old.local_sent = false;
                                     }
+                                    // Listed without its structure when the row was written, it names its files now.
+                                    if old.remote_only && email.remote_only && old.attachments.is_empty() && !email.attachments.is_empty() {
+                                        for (index, attachment) in email.attachments.iter_mut().enumerate() {
+                                            attachment.id = old.id.saturating_mul(1000).saturating_add(index as u64);
+                                        }
+                                        old.attachments = std::mem::take(&mut email.attachments);
+                                        changed = true;
+                                    }
+                                    old.attachments_unknown = email.attachments_unknown;
                                     let certified = email.pec.is_some();
                                     if certified {
                                         changed |= old.pec != email.pec || old.local_sent != email.local_sent;
@@ -2493,6 +2521,9 @@ impl MailService {
                                         lookup.add(index, old);
                                         touched.push(old.id);
                                     }
+                                    if old.folder == "Inbox" {
+                                        inbox.push((old.id, received));
+                                    }
                                     // Unless the person was faster.
                                     if unannounced && old.folder == "Inbox" && !old.read && !old.done && !arrived.contains(&old.id) {
                                         arrived.push(old.id);
@@ -2516,6 +2547,9 @@ impl MailService {
                                 if arrives {
                                     arrived.push(email.id);
                                 }
+                                if email.folder == "Inbox" {
+                                    inbox.push((email.id, received));
+                                }
                                 lookup.add(current.emails.len(), &email);
                                 current.emails.push(email);
                                 added += 1;
@@ -2527,6 +2561,14 @@ impl MailService {
                                 // A receipt just filed with its message is no arrival.
                                 arrived.retain(|id| current.email(*id).is_some_and(|e| e.folder == "Inbox"));
                             }
+                            // Before the notifications.
+                            let rules_due = if current.account(account.id).is_some_and(|a| a.last_sync.is_some()) {
+                                message_rule::receive(current, account.id, &inbox, &mut arrived,
+                                    self.rule_queue.get().is_some(), self.context.clock.now_ms())
+                            } else {
+                                message_rule::imported(current, account.id);
+                                false
+                            };
                             if let Some(a) = current.accounts.iter_mut().find(|a| a.id == account.id) {
                                 a.last_sync = Some(self.context.clock.now());
                                 a.offline_sync_complete = account.storage_policy.keep_all_offline && outcome.offline_complete;
@@ -2560,10 +2602,13 @@ impl MailService {
                                 .filter(|row| row.account_id == account.id && row.id <= last_id && !before.contains_key(&row.id) && !listed.contains(&row.id))
                                 .map(|row| row.id)
                                 .collect();
-                            Ok(((added, LastMerge { last_id: current.next_id, unlisted }), events))
+                            Ok(((added, LastMerge { last_id: current.next_id, unlisted }, rules_due), events))
                         });
                         match result {
-                            Ok((added, merge)) => {
+                            Ok((added, merge, rules_due)) => {
+                                if let Some(wake) = self.rule_queue.get().filter(|_| rules_due) {
+                                    wake();
+                                }
                                 report.added += added;
                                 lock_set(&self.synced).insert(account.id, merge);
                             }

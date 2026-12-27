@@ -224,10 +224,29 @@ late answer cannot reach another one. The row, its account and its permission ar
 checked before every answer. `original_missing` is the only case where the interface
 offers a rebuilt copy, through the ordinary export.
 
-Message rules use a shared evaluator for preview and execution. Only new arrivals
-are eligible by default. Applying a rule to older messages requires separate
-confirmation of the candidate IDs and revisions. See the
-[rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-design.md#5-regola-dal-messaggio).
+Message rules use one evaluator for preview and execution (`domain/message_rule.rs`).
+The answer is yes, no or unknown, and an unknown one never acts. The rules are the
+`rules` row of `meta`, in their order. The first active one that matches decides.
+
+- `RuleService` (`application/message_rules.rs`) keeps the rules and one preview, in
+  memory. Applying it to earlier mail compares the rules and every candidate again
+  and refuses with `rule_preview_changed` when anything differs.
+- `MailService::sync_selected` calls `message_rule::receive` in the transaction of
+  the merge, before the notifications. The first sync of a mailbox calls `imported`
+  instead, so that nothing it brought in is new for a rule.
+- A decision is a row of `rule_decisions`, one for each message and occasion. An
+  arrival listed twice, or again after a restart, is decided once.
+- Actions run in the confirmation queue (`UndoService`), with no undo window. The
+  decision holds the ID of its queue row. Such rows are neither shown nor projected.
+  `drop_moot` removes one that an action of the person made useless.
+- A message that a rule may archive or mark read leaves the notification until the
+  outcome. A failure, a deferral or a lost answer announces it.
+- An answer lost while the provider worked becomes `Uncertain`. The next sync looks
+  at the message and either closes the decision or queues it again.
+- Only the desktop process calls `UndoService::run_rules`. In another process the
+  arrivals are noted as `Waiting` for it.
+
+See the [rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-design.md#5-regola-dal-messaggio).
 
 ## Conversations and retrieval
 

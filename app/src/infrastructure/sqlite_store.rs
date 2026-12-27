@@ -26,7 +26,7 @@
 //!   dropping it.
 //! * Quota admission, cleanup intents and file reconciliation reuse the JSON
 //!   adapter's path-derived helpers unchanged; only the persistence differs.
-use super::{conversation_store, repository::JsonStoreRepository};
+use super::{conversation_store, repository::JsonStoreRepository, rule_store};
 use crate::{
     application::{
         AppError, AppResult,
@@ -84,6 +84,8 @@ const SHARED_VERSION: u32 = 9;
 /// The row of `meta` with the searches the person keeps, a short list read and written whole. A Qamille
 /// that does not know them leaves the row as it is, so it needs no new version.
 const SAVED_SEARCHES: &str = "saved_searches";
+/// The row of `meta` with the rules of the person, in their order. Their decisions are a table (`rule_store`).
+const RULES: &str = "rules";
 /// Messages of one step of `maintain_conversations`: what a write of the person may have to wait,
 /// some tens of milliseconds (at most 0.2 s) when the mailbox has 100,000 messages.
 const CONVERSATION_BATCH: usize = 250;
@@ -517,6 +519,7 @@ impl SqliteStoreRepository {
             )));
         }
         apply_schema(&mut connection, upgrade)?;
+        rule_store::install(&connection)?;
         repository.pool.lock().map_err(poisoned)?.push(connection);
         Ok(repository)
     }
@@ -1094,7 +1097,7 @@ fn without_emails(store: &Store) -> Store {
     let Store {
         outbox, cache_removals, storage_maintenance_pending, storage_index_rebuild_required,
         undo_actions, accounts, emails: _, drafts, events, meetings, settings, next_id, signatures,
-        saved_searches,
+        saved_searches, rules, rule_decisions,
     } = store;
     Store {
         outbox: outbox.clone(),
@@ -1111,6 +1114,8 @@ fn without_emails(store: &Store) -> Store {
         next_id: *next_id,
         signatures: signatures.clone(),
         saved_searches: saved_searches.clone(),
+        rules: rules.clone(),
+        rule_decisions: rule_decisions.clone(),
     }
 }
 
@@ -1678,7 +1683,7 @@ fn email_row(email: &Email) -> AppResult<Vec<Value>> {
         remote_global_id, remote_locations: _, from_name, from_addr, to, cc, subject, body,
         body_html: _, remote_only, storage_evicted, date, date_missing, received_at: _, read, starred, pinned,
         done, muted, set_aside, replied, priority_thread, category, labels: _, snoozed_until,
-        reminder_at, due, assigned_to, attachments: _, classified, returned_at, bulk,
+        reminder_at, due, assigned_to, attachments: _, attachments_unknown: _, classified, returned_at, bulk,
         auto_submitted, calendar, in_reply_to, reply_to_addresses, pec, references,
     } = email;
     Ok(vec![
@@ -1774,6 +1779,7 @@ fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
         due: c.get()?,
         assigned_to: c.get()?,
         attachments: Vec::new(),
+        attachments_unknown: false,
         classified: c.get()?,
         returned_at: c.get()?,
         bulk: c.get()?,
@@ -2074,6 +2080,10 @@ fn read_store(connection: &Connection) -> AppResult<Store> {
             .map_err(|e| AppError::storage(format!("Saved searches cannot be read: {e}")))?,
         None => Vec::new(),
     };
+    let rules = match meta.get(RULES) {
+        Some(document) => serde_json::from_str(document).map_err(|e| AppError::storage(format!("Rules cannot be read: {e}")))?,
+        None => Vec::new(),
+    };
 
     let mut emails = select(connection, &EMAILS, email_from)?;
     let mut labels = children(
@@ -2132,6 +2142,8 @@ fn read_store(connection: &Connection) -> AppResult<Store> {
         next_id,
         signatures: select(connection, &SIGNATURES, signature_from)?,
         saved_searches,
+        rules,
+        rule_decisions: rule_store::read(connection)?,
     })
 }
 
@@ -2429,7 +2441,7 @@ fn write_store_with(
     let Store {
         outbox, cache_removals, storage_maintenance_pending, storage_index_rebuild_required,
         undo_actions, accounts, emails: _, drafts, events, meetings, settings, next_id, signatures,
-        saved_searches,
+        saved_searches, rules, rule_decisions,
     } = new;
     let emails = &new_store.emails;
 
@@ -2476,6 +2488,10 @@ fn write_store_with(
     if *saved_searches != old.saved_searches {
         put_meta(connection, SAVED_SEARCHES, &serde_json::to_string(saved_searches)?)?;
     }
+    if *rules != old.rules {
+        put_meta(connection, RULES, &serde_json::to_string(rules)?)?;
+    }
+    rule_store::write(connection, &old.rule_decisions, rule_decisions)?;
     if *next_id != old.next_id {
         put_meta(connection, "next_id", &next_id.to_string())?;
     }

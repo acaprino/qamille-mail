@@ -1,4 +1,4 @@
-use super::{actions, model::Store};
+use super::{actions, message_rule, model::Store};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -80,11 +80,13 @@ pub struct UndoAction {
     pub attempts: u32,
 }
 
-/// Pending commands only affect the displayed view. The saved mail and provider
-/// are changed after the undo window, so cancellation never needs a reverse move.
-/// Whether `project` would change anything: some action is still pending.
+/// Whether `project` would change anything: some action of the person is still pending.
 pub fn has_pending(store: &Store) -> bool {
-    store.undo_actions.iter().any(|pending| pending.status != UndoStatus::Failed)
+    if store.undo_actions.is_empty() {
+        return false;
+    }
+    let rules = message_rule::rows(store);
+    store.undo_actions.iter().any(|pending| pending.status != UndoStatus::Failed && !rules.contains(&pending.id))
 }
 
 /// The projected store, sharing `store` when nothing is pending (no copy).
@@ -96,9 +98,24 @@ pub fn project_shared(store: std::sync::Arc<Store>) -> std::sync::Arc<Store> {
     }
 }
 
+/// One message as the person sees it, its queued actions applied: a store that holds nothing else.
+pub fn project_message(store: &Store, email_id: u64) -> Store {
+    let rules = message_rule::rows(store);
+    let about = |action: &UndoAction| matches!(action.operation, UndoOperation::Mail { email_id: id, .. } if id == email_id);
+    project(Store {
+        emails: store.email(email_id).cloned().into_iter().collect(),
+        undo_actions: store.undo_actions.iter().filter(|action| about(action) && !rules.contains(&action.id)).cloned().collect(),
+        ..Store::default()
+    })
+}
+
+/// Pending commands only affect the displayed view. The saved mail and provider
+/// are changed after the undo window, so cancellation never needs a reverse move.
+/// A rule's action shows only once the provider has carried it out: until then its message stays in sight.
 pub fn project(mut store: Store) -> Store {
+    let rules = message_rule::rows(&store);
     for pending in store.undo_actions.clone() {
-        if pending.status == UndoStatus::Failed {
+        if pending.status == UndoStatus::Failed || rules.contains(&pending.id) {
             continue;
         }
         match pending.operation {

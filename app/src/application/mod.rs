@@ -23,6 +23,7 @@ pub mod workspace;
 pub mod undo;
 pub mod meetings;
 pub mod original;
+pub mod message_rules;
 pub mod meeting_ports;
 pub mod meeting_reminders;
 pub mod indexing_ports;

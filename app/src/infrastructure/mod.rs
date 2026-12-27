@@ -23,6 +23,7 @@ pub mod activity_db;
 pub mod repository;
 pub mod sqlite_store;
 mod conversation_store;
+mod rule_store;
 pub mod store_migration;
 pub mod contact_repository;
 pub mod google_people;

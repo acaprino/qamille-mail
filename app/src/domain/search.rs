@@ -22,7 +22,7 @@ pub(crate) fn normalized_text(value: &str) -> String {
     }
 }
 
-fn normalized_contains(value: &str, needle: &str) -> bool {
+pub(super) fn normalized_contains(value: &str, needle: &str) -> bool {
     // ASCII has no composition boundaries, so a direct lowercase match is
     // already equivalent to normalized matching. Unicode still uses NFC.
     (value.is_ascii() && value.contains(needle)) || normalized_text(value).contains(needle)
@@ -735,6 +735,46 @@ fn evaluate_server(node: &Node, email: &Email, now: i64) -> (bool, bool) {
     evaluate_as(node, email, now, false, false, trust)
 }
 
+/// What is known of a condition: a text or a file that is not here is unknown, never absent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Truth {
+    False,
+    Unknown,
+    True,
+}
+impl Truth {
+    pub(super) fn not(self) -> Self {
+        match self {
+            Self::False => Self::True,
+            Self::Unknown => Self::Unknown,
+            Self::True => Self::False,
+        }
+    }
+    pub(super) fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::False, _) | (_, Self::False) => Self::False,
+            (Self::True, Self::True) => Self::True,
+            _ => Self::Unknown,
+        }
+    }
+    pub(super) fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::True, _) | (_, Self::True) => Self::True,
+            (Self::False, Self::False) => Self::False,
+            _ => Self::Unknown,
+        }
+    }
+    pub(super) fn content(matched: bool, partial: bool) -> Self {
+        if matched {
+            Self::True
+        } else if partial {
+            Self::Unknown
+        } else {
+            Self::False
+        }
+    }
+}
+
 impl ParsedQuery {
     pub fn parse(store: &Store, text: &str, now: i64) -> Result<Self, String> {
         Self::parse_scoped(store, text, now, None)
@@ -817,44 +857,6 @@ impl ParsedQuery {
         lookup: &dyn Fn(Option<&str>, &str) -> bool,
         unknown_content: bool,
     ) -> bool {
-        #[derive(Clone, Copy, PartialEq, Eq)]
-        enum Truth {
-            False,
-            Unknown,
-            True,
-        }
-        impl Truth {
-            fn not(self) -> Self {
-                match self {
-                    Self::False => Self::True,
-                    Self::Unknown => Self::Unknown,
-                    Self::True => Self::False,
-                }
-            }
-            fn and(self, other: Self) -> Self {
-                match (self, other) {
-                    (Self::False, _) | (_, Self::False) => Self::False,
-                    (Self::True, Self::True) => Self::True,
-                    _ => Self::Unknown,
-                }
-            }
-            fn or(self, other: Self) -> Self {
-                match (self, other) {
-                    (Self::True, _) | (_, Self::True) => Self::True,
-                    (Self::False, Self::False) => Self::False,
-                    _ => Self::Unknown,
-                }
-            }
-            fn content(matched: bool, partial: bool) -> Self {
-                if matched {
-                    Self::True
-                } else if partial {
-                    Self::Unknown
-                } else {
-                    Self::False
-                }
-            }
-        }
         fn visit(
             node: &Node,
             email: &Email,

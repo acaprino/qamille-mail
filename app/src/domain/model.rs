@@ -145,6 +145,10 @@ pub struct Email {
     pub due: Option<i64>,
     pub assigned_to: Option<String>,
     pub attachments: Vec<Attachment>,
+    /// The provider listed the message without its structure: an empty list of files is not an answer.
+    /// Set by a download only and never stored, like `received_at`.
+    #[serde(skip)]
+    pub attachments_unknown: bool,
     #[serde(default)]
     pub classified: bool,
     /// When a snoozed mail came back: it then sorts as of that moment (inboxOrSnoozeDate, 0x181cdf410).
@@ -764,6 +768,12 @@ pub struct Store {
     /// In the order the person gave them.
     #[serde(default)]
     pub saved_searches: Vec<super::saved_search::SavedSearch>,
+    /// The first active one that matches a message decides it.
+    #[serde(default)]
+    pub rules: Vec<super::message_rule::Rule>,
+    /// In the order of their ids.
+    #[serde(default)]
+    pub rule_decisions: Vec<super::message_rule::RuleDecision>,
 }
 
 impl Store {
@@ -807,6 +817,7 @@ impl Store {
             .chain(self.drafts.iter().filter(|d| d.account_id == id).flat_map(|d| d.attachments.iter()));
         self.cache_removals.extend(retired.cloned());
         self.accounts.retain(|a| a.id != id);
+        self.rule_decisions.retain(|decision| decision.account_id != id);
         self.emails.retain(|e| e.account_id != id);
         self.drafts.retain(|d| d.account_id != id);
     }

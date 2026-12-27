@@ -16,6 +16,7 @@ pub mod original;
 pub mod search;
 pub mod search_remote;
 pub mod saved_search;
+pub mod message_rule;
 pub mod gmail_labels;
 pub mod regional;
 pub mod storage;

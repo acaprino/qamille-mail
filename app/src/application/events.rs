@@ -38,6 +38,8 @@ pub enum AppEvent {
     Notice { text: String },
     /// Mailboxes were added, changed or removed by the synchronization with the server.
     AccountsChanged,
+    /// What a rule of the person did to a message ended, or waits: the page that shows the rules reads them again.
+    RulesChanged,
     /// Rows of the activity log were added or corrected (centro attività): the
     /// ids are their `seq`. The UI re-reads the few rows it shows, so the same
     /// event serves this process and, through the change feed, the MCP's.

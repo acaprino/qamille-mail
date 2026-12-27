@@ -299,8 +299,9 @@ fn fetch_policy_extended<T: Read + Write>(
                         continue;
                     }
                     email.folder = folder.logical.clone();
-                    if let Some(structure) = row.bodystructure() {
-                        attachment_metadata(structure, &mut email.attachments);
+                    match row.bodystructure() {
+                        Some(structure) => attachment_metadata(structure, &mut email.attachments),
+                        None => email.attachments_unknown = true,
                     }
                     if email.date_missing {
                         if let Some(date) = row.internal_date() {
@@ -330,7 +331,10 @@ fn fetch_policy_extended<T: Read + Write>(
                     if let Some(old) = known {
                         // An online account may keep an existing local copy until its
                         // own quota needs space; a metadata sync does not discard it.
-                        email.attachments = old.attachments.clone();
+                        // Files listed only now are new: the structure was missing when the row was written.
+                        if !old.remote_only || !old.attachments.is_empty() {
+                            email.attachments = old.attachments.clone();
+                        }
                         email.remote_content_hash = old.remote_content_hash.clone();
                         email.remote_locations = old.remote_locations.clone();
                         if !old.remote_only {

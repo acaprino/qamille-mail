@@ -60,6 +60,37 @@ fn unsolicited_warnings_and_literal_bytes_do_not_decide_a_command() {
 }
 
 #[test]
+fn a_flag_update_does_not_repeat_a_search_or_hide_the_requested_structure() {
+    let (mut session, commands) = server(concat!(
+        "* SEARCH 8 9\r\n* 2 FETCH (UID 9 FLAGS (\\Seen))\r\na2 OK found\r\n",
+        "* 2 FETCH (UID 9 FLAGS (\\Seen))\r\n",
+        "* 2 FETCH (UID 9 BODYSTRUCTURE (\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 2 1))\r\n",
+        "a3 OK fetched\r\na4 OK ready\r\n",
+    ));
+    let ids = session.uid_search("ALL").unwrap();
+    assert_eq!(ids, std::collections::HashSet::from([8, 9]));
+    assert!(session.uid_bodystructure(9).unwrap().is_some());
+    session.noop().unwrap();
+    let sent = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
+    assert_eq!(sent.matches("UID SEARCH").count(), 1);
+    assert!(sent.contains("a3 UID FETCH 9 (UID BODYSTRUCTURE)"));
+}
+
+#[test]
+fn a_bad_structure_is_distinct_from_a_missing_uid_or_a_refused_fetch() {
+    use common::protocol::Error;
+    let (mut session, _) = server(concat!(
+        "* 1 FETCH (UID 9 BODYSTRUCTURE (NONSENSE))\r\na2 OK structure\r\n",
+        "* 1 FETCH (UID 8 BODYSTRUCTURE (NONSENSE))\r\n* 2 FETCH (UID 9 FLAGS ())\r\na3 OK gone\r\n",
+        "* 1 FETCH (UID 9 BODYSTRUCTURE (NONSENSE))\r\na4 NO refused\r\na5 OK ready\r\n",
+    ));
+    assert!(matches!(session.uid_bodystructure(9), Err(Error::Malformed)));
+    assert!(session.uid_bodystructure(9).unwrap().is_none());
+    assert!(matches!(session.uid_bodystructure(9), Err(Error::No(_))));
+    session.noop().unwrap();
+}
+
+#[test]
 fn uncertain_completion_disables_the_session_including_logout() {
     for reply in ["* 1 FETCH (BODY[] {9999999999999999999999999999}\r\na2 OK forged\r\n", "a7 OK late\r\n", "* BYE closing\r\n", "* 1 FETCH (BODY[] {42}\r\nshort", "a2 OK partial"] {
         let (mut session, commands) = server(reply);

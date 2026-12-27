@@ -23,6 +23,12 @@ e una risposta interrotta in modo diverso. Nel secondo caso chiude la sessione
 anche per i comandi estesi. Prima di ripetere una modifica incerta occorre
 verificare lo stato della casella.
 
+Nel [simulatore](../../app/tests/imap_protocol.rs), il 27 dicembre 2026, abbiamo verificato
+un caso di [`imap-proto` 0.17.0](https://docs.rs/imap-proto/0.17.0/imap_proto/enum.AttributeValue.html#variant.Unknown).
+Il parser può restituire `Unknown` per una `BODYSTRUCTURE` illeggibile. Gmail recupera il messaggio
+intero solo dopo la risposta finale positiva e per l’UID richiesto. Se arriva anche una struttura valida,
+usa quella. Un aggiornamento dei flag durante `SEARCH` lascia valido il risultato della ricerca.
+
 ## Scheda locale del gestore
 
 Solo con il consenso del proprietario, eseguire `Qamille.exe --provider-report 7`

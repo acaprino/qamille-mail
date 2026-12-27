@@ -1087,9 +1087,9 @@ mod tests {
     }
     #[test]
     fn a_flag_that_changes_during_a_search_is_no_trouble() {
-        // Said inside the list of the messages, which is then asked for again.
-        let replies = inbox_of_two("a2 OK listed\r\n", &[8, 9]).replace("a5 OK", "a6 OK").replace("a4 OK searched\r\n",
-            "* 2 FETCH (UID 9 FLAGS (\\Seen))\r\na4 OK searched\r\n* SEARCH 8 9\r\na5 OK searched\r\n");
+        // The unsolicited flag is consumed during SEARCH. The next command fetches the rows.
+        let replies = inbox_of_two("a2 OK listed\r\n", &[8, 9]).replace("a4 OK searched\r\n",
+            "* 2 FETCH (UID 9 FLAGS (\\Seen))\r\na4 OK searched\r\n");
         let result = sync_two(false, 100_000, replies, &both()).unwrap();
         assert_eq!(result.batch.emails.iter().map(|row| row.uid).collect::<Vec<_>>(), [Some(9), Some(8)]);
         assert_eq!(result.notice, None);

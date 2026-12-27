@@ -197,6 +197,24 @@ impl<T: Read + Write> Session<T> {
     pub fn uid_fetch(&mut self, set: impl AsRef<str>, query: impl AsRef<str>) -> Result<Vec<Fetch>> {
         self.read_rows(&format!("UID FETCH {} {}", set.as_ref(), query.as_ref()))
     }
+    /// Only the requested UID can justify fetching the whole message. The parser
+    /// can consume a malformed BODYSTRUCTURE as an unknown extension. Prefer a
+    /// valid structure anywhere in the completed reply, including after FLAGS.
+    pub fn uid_bodystructure(&mut self, uid: u32) -> Result<Option<syntax::BodyStructure<'static>>> {
+        let rows = self.uid_fetch(uid.to_string(), "(UID BODYSTRUCTURE)")?;
+        let mut unknown = false;
+        for row in rows.into_iter().filter(|row| row.uid == Some(uid)) {
+            for value in row.attributes {
+                match value {
+                    syntax::AttributeValue::BodyStructure(body) => return Ok(Some(body)),
+                    syntax::AttributeValue::Unknown => unknown = true,
+                    _ => {}
+                }
+            }
+        }
+        if unknown { return Err(Error::Malformed); }
+        Ok(None)
+    }
     pub fn uid_store(&mut self, set: impl AsRef<str>, query: impl AsRef<str>) -> Result<()> {
         self.simple(&format!("UID STORE {} {}", set.as_ref(), query.as_ref()))
     }

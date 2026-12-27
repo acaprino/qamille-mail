@@ -10,7 +10,7 @@ pub struct Fetch {
     pub uid: Option<u32>,
     pub size: Option<u32>,
     flags: Vec<Flag>,
-    attributes: Vec<Value<'static>>,
+    pub(super) attributes: Vec<Value<'static>>,
 }
 impl Fetch {
     pub(super) fn new(values: Vec<Value<'_>>) -> Self {

@@ -307,9 +307,9 @@ fn sign_in_with_token<T: std::io::Read + std::io::Write>(client: protocol::Clien
         Err(refused) => refused,
     };
     if !matches!(error, protocol::Error::No(_)) {
-        return Err(format!("IMAP login: {error}"));
+        return Err(common::login_error(error));
     }
-    client.authenticate("XOAUTH2", &XOAuth2 { user: user.to_string(), token: renew()? }).map_err(|e| format!("IMAP login: {}", e.0))
+    client.authenticate("XOAUTH2", &XOAuth2 { user: user.to_string(), token: renew()? }).map_err(|e| common::login_error(e.0))
 }
 
 struct XOAuth2 {
@@ -394,13 +394,17 @@ fn fetch_inbox<T: std::io::Read + std::io::Write>(s: &mut protocol::Session<T>, 
     Ok(out)
 }
 
+fn smtp_error(error: impl std::fmt::Display) -> String {
+    format!("SMTP: {error}")
+}
+
 /// Really signs in to Google for receiving and for sending, without changing anything.
 pub fn check_login(a: &Account) -> Result<(), String> {
     let oauth = !a.oauth_client_id.is_empty();
     let mut s = sign_in(a).map_err(|e| friendly_login_error(&e, oauth))?;
     let _ = s.logout();
     crate::infrastructure::refused_sign_in::forget(a);
-    match smtp_transport(a).and_then(|t| t.test_connection().map_err(|e| format!("SMTP: {e}"))) {
+    match smtp_transport(a).and_then(|t| t.test_connection().map_err(smtp_error)) {
         Ok(true) => {
             // The sending transport connected and signed in: the account is reachable.
             crate::application::connectivity::note_success(a.id);
@@ -450,9 +454,9 @@ pub fn friendly_login_error(raw: &str, oauth: bool) -> String {
 /// Whether a provider failure proves that nothing was executed, so a queued
 /// confirmation may be attempted again (ADR-0007 v3, decision 8 / INV-010).
 ///
-/// This file writes the `IMAP connect: `, `IMAP TLS: `, `IMAP login: ` and
-/// `SMTP: ` texts the rule reads, so the contract is exposed and tested here;
-/// the rule itself is the confirmation queue's policy and lives in
+/// The shared transport writes the IMAP setup errors and this adapter adds
+/// the SMTP prefix. Both test their messages against the same classifier.
+/// The rule itself is the confirmation queue's policy and lives in
 /// `application::connectivity`, which the services may depend on. Anything
 /// ambiguous stays definitive: a result lost after a mutation or a delivery
 /// started is never retried (INV-008).
@@ -1954,31 +1958,12 @@ mod retry_classification_tests {
     }
 
     #[test]
-    fn the_prefixes_written_here_are_the_ones_the_classifier_reads() {
-        let source = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/infrastructure/mail.rs"
-        ))
-        .unwrap();
-        // Each prefix probed with a failure text this file really produces
-        // behind it: the raw I/O error for the IMAP phases, and lettre's own
-        // display for SMTP ("SMTP: os error …" never leaves this file; a bare
-        // socket error without connect evidence stays definitive by design).
-        for (prefix, probe) in [
-            ("IMAP connect: ", "IMAP connect: os error 10060"),
-            ("IMAP TLS: ", "IMAP TLS: os error 10060"),
-            ("IMAP login: ", "IMAP login: os error 10060"),
-            (
-                "SMTP: ",
-                "SMTP: Connection error: tcp connect error: connection refused (os error 10061)",
-            ),
-        ] {
-            assert!(
-                source.contains(&format!("\"{prefix}")),
-                "This file must keep writing the prefix the retry queue reads: {prefix}"
-            );
-            assert!(super::is_retryable_connect_error(probe), "{probe}");
-        }
+    fn smtp_setup_errors_keep_the_prefix_recognized_by_the_retry_queue() {
+        let detail = "Connection error: tcp connect error: connection refused (os error 10061)";
+        let message = super::smtp_error(detail);
+        assert_eq!(message, format!("SMTP: {detail}"));
+        assert!(super::is_retryable_connect_error(&message));
+        assert!(!super::is_retryable_connect_error(&super::smtp_error("os error 10061")));
     }
 
     #[test]

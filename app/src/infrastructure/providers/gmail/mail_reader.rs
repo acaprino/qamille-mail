@@ -294,22 +294,16 @@ pub(super) fn read_text<T: Read + Write>(
     uid: u32,
     email: &Email,
 ) -> Result<Email, String> {
-    let fetched = match session.uid_fetch(uid.to_string(), "(UID BODYSTRUCTURE)") {
-        Ok(fetched) => fetched,
+    let structure = match session.uid_bodystructure(uid) {
+        Ok(Some(body)) => body,
+        Ok(None) => return Err("Gmail did not return this message".into()),
         // A structure imap cannot read: the whole message says the same.
         Err(error) => {
             mail::recover(&error, stream)?;
             return read_whole(session, uid, email);
         }
     };
-    let row = fetched
-        .iter()
-        .find(|item| item.uid == Some(uid))
-        .ok_or("Gmail did not return this message")?;
-    let structure = row
-        .bodystructure()
-        .ok_or("Gmail did not return the message structure")?;
-    let parts = text_parts(structure, vec![], false);
+    let parts = text_parts(&structure, vec![], false);
     #[cfg(test)]
     if std::env::var_os("QAMILLE_PROBE_READER").is_some() {
         fn outline(body: &BodyStructure<'_>) -> String {
@@ -340,13 +334,13 @@ pub(super) fn read_text<T: Read + Write>(
         }
         eprintln!(
             "mail_probe structure={} parts={parts:?}",
-            outline(structure)
+            outline(&structure)
         );
     }
     let mut loaded = email.clone();
     loaded.body.clear();
     loaded.attachments.clear();
-    super::mail_cache_download::attachment_metadata(structure, &mut loaded.attachments);
+    super::mail_cache_download::attachment_metadata(&structure, &mut loaded.attachments);
     crate::domain::mail_identity::assign_attachment_ids(email, &mut loaded.attachments);
     loaded.remote_only = false;
     // HTML alternatives come first. Fetch every part that fits the shared budget in
@@ -447,8 +441,9 @@ fn named_parts<'a>(structure: &'a BodyStructure<'_>, path: Vec<u32>, found: &mut
 
 /// `domain::attached_message::pictures`, downloading those parts alone.
 fn read_pictures<T: Read + Write>(session: &mut protocol::Session<T>, stream: Option<&dyn ResponseStream>, uid: u32, ids: &[String], at_once: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let fetched = match session.uid_fetch(uid.to_string(), "(UID BODYSTRUCTURE)") {
-        Ok(fetched) => fetched,
+    let structure = match session.uid_bodystructure(uid) {
+        Ok(Some(body)) => body,
+        Ok(None) => return Err("Gmail did not return the message structure".into()),
         // As for the text: the whole message has them too.
         Err(error) => {
             mail::recover(&error, stream)?;
@@ -458,10 +453,8 @@ fn read_pictures<T: Read + Write>(session: &mut protocol::Session<T>, stream: Op
             return Ok(crate::domain::attached_message::pictures(raw, ids, at_once));
         }
     };
-    let structure = fetched.iter().find(|item| item.uid == Some(uid)).and_then(|item| item.bodystructure())
-        .ok_or("Gmail did not return the message structure")?;
     let mut parts = HashMap::new();
-    named_parts(structure, vec![], &mut parts);
+    named_parts(&structure, vec![], &mut parts);
     let mut wanted = Vec::new();
     let mut used = 0usize;
     for id in ids {

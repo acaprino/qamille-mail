@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 pub const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -28,6 +28,25 @@ pub const CONSOLE_URL: &str = "https://console.cloud.google.com/apis/credentials
 pub const CLIENT_SECRET_KEY: &str = "google-client-secret";
 const WAIT_SECS: u64 = 300; // estimated
 const REFRESH_MARGIN_SECS: u64 = 60; // estimated
+
+/// The Google of the tests, when it takes the place of the real one in this process.
+#[cfg(feature = "test-support")]
+static TEST_GOOGLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Every renewal and every Gmail API request of this process goes to `base` (`http://127.0.0.1:<port>`).
+#[cfg(feature = "test-support")]
+pub fn use_test_google(base: &str) {
+    let _ = TEST_GOOGLE.set(base.trim_end_matches('/').to_owned());
+}
+
+/// An address of Google's, or the same path on the tests' one.
+pub(super) fn google(url: &str) -> String {
+    #[cfg(feature = "test-support")]
+    if let Some(base) = TEST_GOOGLE.get() {
+        return format!("{base}/{}", url.splitn(4, '/').nth(3).unwrap_or_default());
+    }
+    url.to_owned()
+}
 
 #[derive(Clone, Default, PartialEq)]
 pub struct Tokens {
@@ -397,25 +416,71 @@ fn sign_in_flow(client_id: &str, client_secret: &str, stopped: &dyn Fn() -> bool
     let email = sign_in_step(stopped, || user_email(&tokens.access))?;
     // A new authorization replaces the old one: an access token cached for this address belongs
     // to the previous refresh token.
-    forget_access_token(&email);
+    forget_access(&email);
     Ok(grant(email, tokens))
 }
 
-/// The access tokens kept until shortly before they run out, by lower-case address.
-static ACCESS_CACHE: Mutex<Option<HashMap<String, (String, Instant)>>> = Mutex::new(None);
-
-/// Drops the cached access token of `email`: the account was removed or authorized again.
-pub fn forget_access_token(email: &str) {
-    if let Ok(mut g) = ACCESS_CACHE.lock() {
-        if let Some(map) = g.as_mut() {
-            map.remove(&email.trim().to_lowercase());
-        }
+/// What a renewal gave: the token, the permissions Google lists for it, and the authorization it belongs to.
+#[derive(Clone, PartialEq)]
+pub struct Access {
+    token: String,
+    scope: String,
+    authorization: u64,
+}
+impl Access {
+    pub(super) fn token(&self) -> &str {
+        &self.token
+    }
+    /// Empty when Google's answer lists none.
+    pub(super) fn scope(&self) -> &str {
+        &self.scope
+    }
+    /// False once the authorization it came from was replaced, removed or refused: what Google still answers to this
+    /// token is no longer for the mailbox as it is now.
+    pub(super) fn is_current(&self, email: &str) -> bool {
+        accesses().ended.get(&address(email)).copied().unwrap_or_default() == self.authorization
+    }
+}
+/// The token is a secret: `Debug` shows only that it exists.
+impl std::fmt::Debug for Access {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Access").field("token", &"<hidden>").field("scope", &self.scope).finish()
     }
 }
 
-/// The access token kept for an address is no longer good (its refresh token changed or was revoked).
+/// When a renewal failed last, and why.
+type Failed = Option<(Instant, String)>;
+
+#[derive(Default)]
+struct Accesses {
+    /// The access tokens by lower-case address, until shortly before they run out.
+    kept: HashMap<String, (Access, Instant)>,
+    /// How many authorizations have ended, by lower-case address.
+    ended: HashMap<String, u64>,
+    /// By refresh token, held while one renews: whoever comes meanwhile waits and has the same answer.
+    renewing: HashMap<String, Arc<Mutex<Failed>>>,
+}
+static ACCESS_CACHE: LazyLock<Mutex<Accesses>> = LazyLock::new(Default::default);
+
+fn accesses() -> MutexGuard<'static, Accesses> {
+    ACCESS_CACHE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+fn address(email: &str) -> String {
+    email.trim().to_lowercase()
+}
+
+/// Drops the cached access token of `email`: the provider refused it, and the next one is renewed.
+pub fn forget_access_token(email: &str) {
+    accesses().kept.remove(&address(email));
+}
+
+/// The authorization of an address has ended: its refresh token changed or was revoked, or the account was removed.
+/// The access tokens it gave are no longer good, and what is still being answered to them is discarded.
 pub fn forget_access(email: &str) {
-    forget_access_token(email);
+    let key = address(email);
+    let mut accesses = accesses();
+    accesses.kept.remove(&key);
+    *accesses.ended.entry(key).or_default() += 1;
 }
 
 pub const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
@@ -438,24 +503,50 @@ pub fn revoke(url: &str, token: &str) -> Result<(), String> {
 
 /// A valid access token for an account, renewed when it is about to run out.
 pub fn access_token(a: &Account) -> Result<String, String> {
-    let key = a.email.trim().to_lowercase();
-    if let Ok(g) = ACCESS_CACHE.lock() {
-        if let Some((t, until)) = g.as_ref().and_then(|m| m.get(&key)) {
-            if Instant::now() < *until {
-                return Ok(t.clone());
-            }
-        }
+    access(a, None).map(|access| access.token)
+}
+
+/// [`access_token`] with what it opens. `rejected` is a token the provider has just refused: it is renewed once, also
+/// when several requests were refused together.
+pub(super) fn access(a: &Account, rejected: Option<&Access>) -> Result<Access, String> {
+    let key = address(&a.email);
+    let good = || {
+        let accesses = accesses();
+        accesses.kept.get(&key)
+            .filter(|(access, until)| Instant::now() < *until && rejected.is_none_or(|refused| refused.token != access.token))
+            .map(|(access, _)| access.clone())
+    };
+    if let Some(access) = good() {
+        return Ok(access);
     }
     if a.password.is_empty() {
         return Err("Please sign in with Google again.".into());
     }
-    let client_secret = super::google_oauth_config::secret_for_client(&a.oauth_client_id, &secret::get(CLIENT_SECRET_KEY));
-    let tokens = refresh(TOKEN_URL, &a.oauth_client_id, &client_secret, &a.password)?;
-    let until = Instant::now() + Duration::from_secs(tokens.expires_in.saturating_sub(REFRESH_MARGIN_SECS));
-    if let Ok(mut g) = ACCESS_CACHE.lock() {
-        g.get_or_insert_with(HashMap::new).insert(key, (tokens.access.clone(), until));
+    let asked = Instant::now();
+    let turn = accesses().renewing.entry(a.password.clone()).or_default().clone();
+    let mut failed = turn.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(access) = good() {
+        return Ok(access);
     }
-    Ok(tokens.access)
+    if let Some((_, error)) = failed.as_ref().filter(|(at, _)| *at >= asked) {
+        return Err(error.clone());
+    }
+    let authorization = accesses().ended.get(&key).copied().unwrap_or_default();
+    let client_secret = super::google_oauth_config::secret_for_client(&a.oauth_client_id, &secret::get(CLIENT_SECRET_KEY));
+    let tokens = refresh(&google(TOKEN_URL), &a.oauth_client_id, &client_secret, &a.password).inspect_err(|error| {
+        *failed = Some((Instant::now(), error.clone()));
+        // The permission is gone, and with it the answers that are still on their way.
+        if error == SIGN_IN_EXPIRED && accesses().ended.get(&key).copied().unwrap_or_default() == authorization {
+            forget_access(&key);
+        }
+    })?;
+    let until = Instant::now() + Duration::from_secs(tokens.expires_in.saturating_sub(REFRESH_MARGIN_SECS));
+    let access = Access { token: tokens.access, scope: tokens.scope, authorization };
+    // A sign-in that ended during the renewal has already emptied this place: nothing of it goes back there.
+    if access.is_current(&key) {
+        accesses().kept.insert(key, (access.clone(), until));
+    }
+    Ok(access)
 }
 
 /// What IMAP and SMTP sign-in with OAuth send to Google.
@@ -691,12 +782,17 @@ mod tests {
     #[test]
     fn a_cached_access_token_can_be_forgotten() {
         let email = "Cache.Test@Example.com";
-        ACCESS_CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(email.to_lowercase(), ("AT".into(), Instant::now() + Duration::from_secs(600)));
+        let access = Access { token: "AT".into(), scope: String::new(), authorization: 0 };
+        accesses().kept.insert(email.to_lowercase(), (access.clone(), Instant::now() + Duration::from_secs(600)));
         let account = Account { email: email.into(), ..Default::default() };
         assert_eq!(access_token(&account).unwrap(), "AT");
         forget_access_token(" cache.test@example.com ");
         // Nothing cached and no refresh token to renew it with.
         assert!(access_token(&account).is_err());
+        assert!(access.is_current(email), "a refused token does not end the authorization");
+        forget_access(email);
+        assert!(!access.is_current(email));
+        assert!(!format!("{access:?}").contains("AT"));
     }
 
     #[test]

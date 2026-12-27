@@ -41,7 +41,9 @@ solo se il server annuncia `QUOTA`. Riporta lo spazio in KiB e distingue il limi
 IMAP `APPENDLIMIT` dal limite di invio SMTP `SIZE` in byte. Per SMTP interroga
 `EHLO` su TLS diretto alla porta 465, senza autenticazione. Per le altre porte o
 se il server tace, il valore è `null`. Nessuna cartella viene selezionata e nessun
-messaggio viene aperto o inviato.
+messaggio viene aperto o inviato. `sends_to_verify` conta gli invii rimasti senza
+conferma. Per una casella Google la scheda riporta anche
+l'[uso della Gmail API](gmail.md#scheda-della-casella).
 
 ## Casi comuni per ogni adapter
 

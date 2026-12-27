@@ -2,8 +2,8 @@
 
 [Piano](../superpowers/plans/2026-12-27-gmail-api.md) · [Specifica](../specs/2026-12-27-gmail-api-design.md) · [Quote e fonti](../provider/gmail.md)
 
-G01–G06 girano da soli a ogni push, con i limiti scritti in [Prove automatiche](#prove-automatiche).
-Gli altri sono casi da eseguire. Seguire il [profilo di collaudo](README.md#profilo-di-collaudo)
+G01–G24 girano da soli a ogni push, con i limiti scritti in [Prove automatiche](#prove-automatiche).
+Per provarli a mano, o per le parti che restano fuori, seguire il [profilo di collaudo](README.md#profilo-di-collaudo)
 e usare il [simulatore Google](../../desktop/tests/support/fake-google/). Bloccare la rete esterna. Ripristinare gli stessi dati sintetici tra
 varianti indipendenti. Registrare versione, configurazione, azione, risultato
 osservato, scostamenti, numero di richieste per metodo, byte, tempi e chiamate
@@ -32,35 +32,63 @@ programma a parte: la stessa casella risponde via Gmail API, IMAP e SMTP, con un
 
 | Caso | Prova | Che cosa resta fuori |
 | --- | --- | --- |
-| G01 | `fifty_thousand_messages_are_the_same_through_imap_and_the_api` in [gmail_shared.rs](../../app/tests/gmail_shared.rs). Prima pagina, arrivo e inventario con l'IMAP dell'app su TLS. Lo stesso inventario con il client API. | La prima pagina via API, che arriva con il passo 2. |
+| G01 | `fifty_thousand_messages_are_the_same_through_imap_and_the_api` in [gmail_shared.rs](../../app/tests/gmail_shared.rs). Prima pagina, arrivo e inventario con l'IMAP dell'app su TLS. Lo stesso inventario con il client API. | |
 | G02 | `every_kind_of_account_keeps_to_its_own_mailbox`. OAuth, password per app, due PEC ed esempio nella stessa app. Sincronizza, apre, invia, legge le ricevute e revoca un solo accesso. | Le finestre dell'app. |
-| G03 | `comparing_over_the_api_announces_and_changes_nothing`. Una mail e una stella arrivano mentre l'API confronta. | Le regole automatiche, che non esistono ancora. Un confronto attivabile dall'app, che arriva con il passo 2. |
-| G04 | `a_mailbox_with_gmail_modify_alone_works_with_imap_and_smtp_closed`, `a_sign_in_that_is_not_enough_says_what_is_missing` e `only_the_mailboxes_that_moved_change_their_way` in [gmail_api.rs](../../app/tests/gmail_api.rs). Accesso, bozze, alias ed etichette con le porte chiuse. | Lettura, modifiche e invio della posta via API, che arrivano con i passi 4–6. Fino ad allora il trasporto li rifiuta in modo esplicito. |
+| G03 | `comparing_over_the_api_announces_and_changes_nothing`. Una mail e una stella arrivano mentre l'API confronta. In [list.rs](../../app/tests/gmail_mailbox/list.rs) `a_comparison_explains_every_difference_and_changes_none` conta le differenze per causa. | Un comando per confrontare una casella dall'app: oggi lo fanno solo i test. |
+| G04 | `a_mailbox_with_gmail_modify_alone_works_with_imap_and_smtp_closed`, `a_sign_in_that_is_not_enough_says_what_is_missing` e `only_the_mailboxes_that_moved_change_their_way` in [gmail_api.rs](../../app/tests/gmail_api.rs). Accesso, bozze, alias ed etichette con le porte chiuse. Lettura, azioni e invio con le porte chiuse sono in G09, G13, G16 e G19. | |
 | G05 | `a_token_that_ran_out_is_renewed_once_for_everybody_who_waits`, `a_new_token_refused_too_stops_that_mailbox_and_no_other`, `a_domain_that_says_no_is_not_asked_again`, `what_arrives_after_a_revocation_is_thrown_away`, `the_log_names_no_mailbox_and_no_token`. | |
 | G06 | `twenty_five_headers_travel_together_for_five_hundred_units`, `a_limit_shrinks_the_batch_and_every_message_still_comes`, `a_batch_refused_whole_or_cut_short_is_taken_up_again`, `a_pause_outlives_a_restart_and_only_touches_who_it_is_for`, `two_processes_count_together_and_stay_within_the_quota`, `a_write_is_asked_once_whatever_the_answer`, `the_bytes_of_the_api_and_of_imap_have_an_allowance_each`, `work_that_is_cancelled_stops_before_the_next_request`. | I due processi sono due client indipendenti sullo stesso file, senza memoria in comune. |
+| G07 | `an_identity_of_sixty_four_bits_finds_its_row_again_and_loses_nothing_of_it` in [list.rs](../../app/tests/gmail_mailbox/list.rs). | |
+| G08 | `a_likeness_is_not_an_identity`. | Una finestra per risolvere le associazioni dubbie. Il loro numero è nella scheda della casella e nel confronto. |
+| G09 | `the_first_list_opens_long_before_the_whole_mailbox_is_known`. | |
+| G10 | `what_changes_during_the_inventory_has_the_last_word`. | |
+| G11 | `an_interruption_starts_again_from_what_was_saved`, `a_history_that_gmail_has_forgotten_is_read_again_without_emptying_the_archive`. | Ciò che arriva mentre la cronologia è scaduta entra in elenco senza avviso. |
+| G12 | `a_burst_of_notices_is_one_reading_at_a_time_and_imap_only_rings` e `a_message_the_history_reads_first_is_announced_by_the_next_sync` in [gmail_shared.rs](../../app/tests/gmail_shared.rs). | Il risveglio vero di Windows. Nella prova è una richiesta di sincronizzazione. |
+| G13 | `one_reading_serves_the_index_the_text_the_files_and_the_export`, `who_opens_a_message_does_not_wait_for_the_index`, `many_pictures_cost_as_much_as_the_message`, `a_whole_conversation_comes_with_one_request` in [content.rs](../../app/tests/gmail_mailbox/content.rs). | Il lettore nella finestra, coperto dalle prove dell'interfaccia. |
+| G14 | `a_label_costs_no_download_and_no_vector`. | |
+| G15 | `a_spent_quota_stops_one_mailbox_says_why_and_repeats_nothing`, `a_full_computer_stops_the_older_mail_and_not_the_new`, `a_search_that_stops_halfway_keeps_what_came_and_goes_on_from_there`, `the_offline_copy_goes_on_from_the_message_it_stopped_at`. | Il limite dei download IMAP, che è in G06. PU01–PU03 hanno le loro [prove](posta-uso-quotidiano.md#prove-automatiche-di-pu01pu09). |
+| G16 | `an_archived_invoice_comes_back_with_what_happened_to_it_meanwhile`, `old_mail_is_marked_as_read_at_gmail_also_where_it_is_not_listed_here` in [actions.rs](../../app/tests/gmail_mailbox/actions.rs). | |
+| G17 | `an_action_on_a_thousand_messages_goes_once_to_each_of_them_and_to_nothing_else`, `a_change_that_is_not_confirmed_is_looked_at_before_it_is_asked_again`. | |
+| G18 | `spam_bin_and_back_with_a_rule_that_acts_once`. | |
+| G19 | `a_reply_from_an_alias_leaves_once_in_its_conversation_and_the_blind_copy_stays_blind`, `what_google_did_not_take_leaves_later_by_itself_and_once` in [sending.rs](../../app/tests/gmail_mailbox/sending.rs). | Gli avvisi di composizione, che sono dell'interfaccia (PU04–PU06). |
+| G20 | `a_draft_changed_on_the_web_is_not_sent_over_and_a_confirmed_one_leaves_as_itself`. | |
+| G21 | `a_send_whose_answer_was_lost_is_closed_by_the_message_itself_and_never_repeated`, `a_qamille_that_closed_while_it_was_sending_finds_its_message_among_the_sent`, `a_send_without_one_certain_answer_stays_in_sight_until_the_person_closes_it`. | |
+| G22 | `one_mailbox_moves_with_what_waits_and_the_others_stay_as_they_are`, `what_arrives_during_the_passage_is_announced_once` in [transfer.rs](../../app/tests/gmail_mailbox/transfer.rs). | |
+| G23 | `back_over_imap_every_message_is_found_again_and_an_uncertain_send_is_not_repeated`, `a_mailbox_that_imap_does_not_open_can_only_be_suspended_and_stays_readable`. | |
+| G24 | `a_passage_cut_while_the_contents_come_goes_on_and_loses_nothing`. Le misure di G01 si ripetono dopo il passaggio in `fifty_thousand_messages_are_the_same_through_imap_and_the_api`. | L'inventario intero di 50.000 messaggi via API, che alle quote di Google dura ore. La prova ne misura un minuto. La fine dell'inventario è provata su caselle piccole. |
 
 In queste prove l'orologio del simulatore e quello di Qamille avanzano insieme, quindi nessuna aspetta davvero un minuto.
+Le prove che usano anche IMAP e SMTP girano ognuna in un processo suo e solo su Linux, perché lì un processo può
+fidarsi del certificato creato per la prova.
 Il simulatore ha le sue in [gmail-simulator.mjs](../../desktop/tests/gmail-simulator.mjs). Si lanciano senza
 compilare nulla, con `node --test tests/gmail-simulator.mjs` da `desktop`.
 
 **Usare il simulatore a mano.** `node desktop/tests/support/fake-google/serve.mjs` scrive una riga con le porte
 `https`, `imap`, `smtp`, `submission` e `control`. Gli ordini si inviano alla porta `control` come JSON, ad esempio
 `{"do":"archive","email":"alba@example.invalid","count":50000}` o
-`{"do":"fail","method":"messages.get","times":1,"error":"tooMany","retryAfter":20}`. L'elenco completo è in
+`{"do":"fail","method":"messages.get","times":1,"error":"tooMany","retryAfter":20}`. `{"do":"holdMail","command":" FETCH "}`
+trattiene il prossimo comando IMAP che corrisponde, fino a `{"do":"release"}`. L'elenco completo è in
 [serve.mjs](../../desktop/tests/support/fake-google/serve.mjs). Con `--key` e `--cert` usa TLS.
 
 ### Misure di riferimento
 
-Prese il 27 dicembre 2026 da G01 nel job `linux` di Verify, con la build di debug e il simulatore sulla stessa
-macchina. Servono a confrontare i passi seguenti fra loro. Non dicono quanto impiega Gmail. Ogni Verify le ristampa
-nel suo log, nelle righe che iniziano con `G01`.
+Prese il 27 dicembre 2026 da G01 e G24 nel job `linux` di Verify, con la build di debug e il simulatore sulla stessa
+macchina ([esecuzione 52156750550](https://github.com/acaprino/qamille-mail/actions/runs/52156750550)). Servono a
+confrontare le due strade fra loro. Non dicono quanto impiega Gmail. Ogni Verify le ristampa nel suo log, nelle righe
+che iniziano con `G01` e `G24`. La casella ha sempre 50.000 messaggi.
 
-| Misura | IMAP di oggi | Client Gmail API |
+| Misura | IMAP di oggi | Gmail API, dopo il passaggio |
 | --- | --- | --- |
-| Prima pagina, 25 messaggi | 890 ms, 36.628 byte, 8 comandi | Passo 2 |
-| Mail in arrivo | Avviso dopo 50 ms, in elenco dopo 408 ms | Passo 3 |
-| 50.001 identificativi distinti | 15,8 s, 4.520.248 byte, 170 comandi | 0,7 s, 2.823.852 byte, 101 richieste, 505 unità |
-| Memoria massima del processo | 26 MB dopo la prima pagina | 27 MB dopo l'inventario |
+| Prima pagina, 25 messaggi, computer vuoto | 380 ms, 36.628 byte, 8 comandi | 108 ms, 23.164 byte, 28 richieste, 507 unità |
+| Mail in arrivo | Avviso dopo 54 ms, in elenco dopo 411 ms | In elenco 137 ms dopo l'avviso, 2 richieste, 22 unità |
+| Controllo senza novità | | 17 ms, 182 byte, 1 richiesta, 2 unità |
+| 50.001 identificativi distinti | 14,9 s, 4.520.248 byte, 170 comandi | 0,9 s, 2.823.852 byte, 101 richieste, 505 unità |
+| Passaggio da IMAP alle API | | 407 ms, 8 comandi IMAP, 3 richieste, 3 unità |
+| Posta meno recente, quota che restava nel minuto | | 2 s, 216 richieste, 1.830 unità: le etichette di ciò che c'è già e 50 intestazioni nuove |
+| Memoria massima del processo | 32 MB dopo la prima pagina | 41 MB alla fine |
+
+L'ultima parte dell'inventario è il vero costo del passaggio: a 20 unità per messaggio e metà della quota della casella,
+50.000 intestazioni mai lette chiedono circa cinque ore e mezza. La posta già presente sul computer non le chiede.
 
 I due inventari coincidono: 50.000 messaggi più quello arrivato durante la prova. `Fatture` e `Riservata` stanno
 sugli stessi 1.000 messaggi. IMAP mostra solo la prima, perché la seconda è nascosta a IMAP nelle impostazioni di

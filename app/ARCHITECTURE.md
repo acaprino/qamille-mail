@@ -350,11 +350,13 @@ memory repository and fake providers. It covers failed actions, stale drafts,
 failed/successful sends, deduplication, scheduler retries, secret exclusion,
 pagination, rollback, corrupted data and concurrent commits.
 
-`tests/gmail_api.rs` and `tests/gmail_shared.rs` start the Google of the tests
-(`desktop/tests/support/fake-google/serve.mjs`) as a separate program and give it
-orders on a local port. The same mailbox answers over the Gmail API, IMAP and
-SMTP. The first file moves the clocks of both sides instead of waiting. The
-second runs on Linux, where one process can trust a certificate made for it.
+`tests/gmail_api.rs`, `tests/gmail_mailbox/` and `tests/gmail_shared.rs` start the
+Google of the tests (`desktop/tests/support/fake-google/serve.mjs`) as a separate
+program and give it orders on a local port. The same mailbox answers over the Gmail
+API, IMAP and SMTP. The first covers the client. The second runs the services on a
+real archive. Both move the clocks of the two sides instead of waiting. The third,
+and the tests of the second that need IMAP or SMTP, run on Linux in a process of
+their own (`tests/support/alone.rs`), which can trust a certificate made for it.
 
 `tests/mail_pages.rs` compares the pages read from SQLite with the ones computed from
 the messages, for every view and after random writes. It also checks the query plans
@@ -377,14 +379,16 @@ credentials keep the original lookup keys. Polling history and locating a
 recently sent message are independent capabilities.
 
 The [Gmail API design](../docs/specs/2026-12-27-gmail-api-design.md) separates
-the initial inventory from incremental changes. Migrated OAuth accounts use
+the initial inventory from incremental changes. An OAuth account that moved uses
 the Gmail API for reads, label changes and delivery. A previously authorized
 IMAP IDLE connection may trigger a history check. App passwords keep the
 IMAP and SMTP path. API bandwidth, API rate limits and background IMAP bytes
-are tracked separately from local disk usage.
+are tracked separately from local disk usage. **No real mailbox has moved**: only
+the tests call the move.
 
 `infrastructure/providers/gmail/api/` is the only client of the Gmail API. Drafts,
-aliases and labels of every OAuth account already use it. `GmailApi` checks the
+aliases and labels of every OAuth account already use it, and so does everything a
+mailbox that moved asks for. `GmailApi` checks the
 permissions that Google returned with the token, waits for its turn, sends one
 request and decides what follows a refusal. A read is repeated within limits. A
 write is asked once.
@@ -395,6 +399,9 @@ write is asked once.
 | `ledger.rs` | Units and pauses for each mailbox and Google project, in `gmail-api.sqlite3` under the workspace root. All processes share it. |
 | `refusal.rs` | Meaning of an error answer, with its code and text for the person. |
 | `batch.rs` | `multipart/mixed` requests and their answers, matched by `Content-ID`. |
+| `mailbox.rs` | `MailboxSource` for Gmail: lists, headers, changes, search and labels, by message ID. |
+| `content.rs` | What a message holds. One reading serves the text, the files, the index and the export. |
+| `sending.rs` | A new message or a cloud draft, uploaded once as MIME. |
 | `gateway.rs` | `ApiGateway`, a mailbox that lives on the API alone. |
 
 The bytes of background API answers go through the same `Budget` and `Meter` as
@@ -404,9 +411,25 @@ unavailable, background work stops and interactive requests go on.
 The Gmail adapter chooses the way for each account. `MailGateway::transport`
 returns another adapter for that mailbox, or none for the registered one, and
 `ProviderRegistry` follows it for `MailGateway` and `IndexSource` alike. Services,
-provider IDs and vault keys stay the same. `GmailGateway::new` moves no mailbox:
-only the test constructor can. `ApiGateway` declares only what already works
-there: sign-in check, drafts, aliases and labels.
+provider IDs and vault keys stay the same. `Account::transport` says the way: folders,
+identities or suspended. A suspended mailbox has an adapter that asks nothing of
+the provider and says so.
+
+A mailbox read by identity goes through one port, `application/mailbox_ports.rs`,
+that knows no Gmail name. The services behind it are under `application/mail/`:
+
+| Module | Responsibility |
+| --- | --- |
+| `by_identity.rs` | A look brings what changed since the cursor. The inventory goes through the older mail behind it. Each answer is saved with the place it leaves the reading at. |
+| `changes.rs` | An action is a set of labels a message has to have or not. Many messages go together, and each one ends by itself. |
+| `sent_proof.rs` | Closes a send that nobody confirmed when its message is certainly among the sent. It never sends. |
+| `transfer.rs` | Moves one mailbox to the API, back to its folders, or suspends it, in one transaction. |
+
+`domain/remote_sync.rs` holds the rules without the network: the state of the reading,
+where the labels place a message, and what an action still needs. A row belongs to a
+generation, and an answer asked for in another one is not written.
+`application/mailbox_compare.rs` counts the differences between the archive and the
+lists of the provider and writes nothing.
 
 `infrastructure/oauth.rs` keeps one access token for each address with its
 permissions. Callers refused together share one renewal. Each authorization has
@@ -416,7 +439,8 @@ sign-in is thrown away.
 An account-scoped Gmail ID maps to one local email across labels and transports.
 The history cursor advances after all pages and durable follow-up work are
 committed. A label change preserves valid content indexes. One transport owns
-each outgoing attempt through reconciliation, including during rollback.
+each outgoing attempt through reconciliation, including during rollback:
+`outbox.attempt` (schema 13) records when and by which way it was handed over.
 See the [migration plan](../docs/superpowers/plans/2026-12-27-gmail-api.md)
 for the baseline, staging and recovery checks.
 

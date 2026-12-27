@@ -69,8 +69,8 @@ al cambio di trasporto.
    inventario per account. Caricare il catalogo con `labels.list`.
 2. Dare priorità a `messages.list(labelIds=INBOX)`. La risposta contiene ID e
    thread. Recuperare una prima finestra di 25 intestazioni con
-   `messages.get(format=metadata)` limitando i campi. Pubblicare la prima
-   pagina appena disponibile. Nessun `full`, `raw` o allegato per costruirla.
+   `messages.get(format=metadata)` chiedendo solo le intestazioni che servono
+   all'elenco e alla conversazione. Pubblicare la prima pagina appena disponibile. Nessun `full`, `raw` o allegato per costruirla.
 3. Proseguire con `messages.list(includeSpamTrash=true)` senza filtro per
    etichetta, fino a 500 ID per pagina. Deduplicare le sovrapposizioni con
    Inbox. Conservare separatamente visibilità, regole di esclusione e permessi
@@ -138,7 +138,7 @@ Non serve un endpoint pubblico né una sottoscrizione Pub/Sub.
 | --- | --- |
 | Aprire elenco e conversazione | Proiezioni SQLite a pagine. Il [precaricamento](2026-12-27-posta-uso-quotidiano-design.md#1-precaricamento-intelligente) prepara solo i due vicini locali. |
 | Verificare flag | `format=minimal` quando bastano identità ed etichette. Usare `metadata` per le intestazioni. La struttura completa delle parti può essere sconosciuta. |
-| Leggere il corpo | `format=full` con selezione dei campi, cache limitata e richieste condivise. La risposta può già includere i byte di alcune parti. |
+| Leggere il corpo | `format=full` con cache limitata e richieste condivise. La risposta può già includere i byte di alcune parti. |
 | Aprire un allegato | Usare i dati presenti per la parte esatta oppure `messages.attachments.get` con ID messaggio e allegato. Nessuna richiesta separata per tutte le parti durante l'apertura. |
 | Mostrare o esportare l'originale | `format=raw`, decodifica base64url a blocchi e conservazione dei byte MIME ricevuti. Evitare ricostruzioni implicite e file incompleti presentati come originali. |
 | Conservare offline | Scaricare secondo la scelta dell'utente, il limite locale e la copertura richiesta. Il recupero di un originale che contiene già le parti soddisfa anche i lavori compatibili in attesa. |
@@ -201,7 +201,8 @@ si attivano soltanto sugli arrivi idonei del trasporto autorevole.
   L'invio programmato resta locale e richiede l'app attiva.
 - Senza bozza remota usare `messages.send`. Per una bozza remota già verificata
   usare `drafts.send`. Preparare il MIME con il [modulo comune](../formato-email.md)
-  e il campo `raw` base64url. In una risposta associare `threadId` solo quando
+  e caricarlo com'è (`message/rfc822`, `uploadType=multipart`), senza passare dal
+  campo `raw` base64url, che lo farebbe pesare un terzo in più. In una risposta associare `threadId` solo quando
   oggetto, `References` e `In-Reply-To` sono coerenti. I Ccn arrivano a Gmail
   nell'intestazione richiesta e restano invisibili ai destinatari To e Cc.
 - Registrare l'inizio del tentativo prima della chiamata. Se la risposta è
@@ -247,28 +248,112 @@ cartella, `UIDVALIDITY` e UID. Conservare il contatore IMAP delle ultime 24 ore.
 Con accesso solo API si può sospendere il nuovo percorso e continuare a
 consultare l'archivio locale. Nessun cambio automatico aggira quote o permessi.
 
-**Che cosa è attuato (passi 0 e 1).** Il client comune applica la tabella qui sopra a bozze, alias ed etichette
-di tutti gli account OAuth. Le scelte che la specifica lasciava aperte sono queste.
-
-| Punto | Scelta |
-| --- | --- |
-| Dove si decide il trasporto | Dentro l'adapter Gmail, per casella, con `MailGateway::transport`. `provider_id`, chiavi del vault e servizi restano uguali. Nella versione distribuita nessuna casella è sul nuovo trasporto e nessuna impostazione lo attiva. |
-| Condizioni per una casella API | `gmail.modify` o accesso completo fra i permessi che Google elenca con il token, e `getProfile` con lo stesso indirizzo dell'account. |
-| Coordinatore | Un file SQLite nella cartella dei dati, comune a tutti i processi, con unità e pause per casella e per progetto. Il lavoro in secondo piano usa al massimo metà del limite della casella. |
-| Pausa | Scritta prima della richiesta seguente. Vale dopo un riavvio e anche per le operazioni manuali. Non sposta il traffico su IMAP. |
-| Limite di invio | Ferma solo gli invii. |
-| Rinnovo del token | Uno per tutte le richieste rifiutate insieme. Un secondo 401 chiude l'accesso di quella casella. |
-| Risposta dopo una revoca | Scartata, anche se è arrivata con esito positivo. |
-| Scrittura con esito ignoto | Mai ripetuta. |
-| Conteggio non disponibile | Si ferma il lavoro in secondo piano. Ciò che chiede una persona prosegue. |
-
-Gli errori hanno un codice stabile: `sign_in_expired`, `gmail_permission_missing`, `gmail_api_disabled`,
-`gmail_domain_policy`, `gmail_account_mismatch` e `gmail_api_paused`. Le risposte di Google che li producono
-sono nella [guida del gestore](../provider/gmail.md#errori-e-che-cosa-fa-qamille).
-
-Un invio programmato di una bozza su Gmail rifiutato da una pausa non riparte da solo: è lavoro del passo 6.
-
 I log contengono metodo, formato, durata, classe di errore, conteggi e byte.
 Escludere token, query, indirizzi, MIME e intestazioni personali. Nessun nuovo
 permesso per MCP. L'uso di dati Gmail da parte di servizi esterni o agenti
 richiede una verifica separata di consenso e condizioni Google applicabili.
+
+## 9. Che cosa è attuato
+
+I passi da 0 a 7 del [piano](../superpowers/plans/2026-12-27-gmail-api.md) sono nel codice e provati sul simulatore.
+**Nella versione distribuita nessuna casella è sul nuovo trasporto e nessuna impostazione lo attiva.** Il client comune
+serve già bozze, alias ed etichette di tutti gli account OAuth. Le scelte che la specifica lasciava aperte sono queste.
+
+### Client, quote e pause
+
+| Punto | Scelta |
+| --- | --- |
+| Dove si decide il trasporto | Dentro l'adapter Gmail, per casella, con `MailGateway::transport`. `provider_id`, chiavi del vault e servizi restano uguali. |
+| Condizioni per una casella API | `gmail.modify` o accesso completo fra i permessi che Google elenca con il token, e `getProfile` con lo stesso indirizzo dell'account. `gmail.com` e `googlemail.com` sono la stessa casella. |
+| Coordinatore | Un file SQLite nella cartella dei dati, comune a tutti i processi, con unità e pause per casella e per progetto. Il lavoro in secondo piano usa al massimo metà del limite della casella. |
+| Pausa | Scritta prima della richiesta seguente. Vale dopo un riavvio e anche per le operazioni manuali. Non sposta il traffico su IMAP. È un avviso con l'ora di ripresa, non un errore della casella. |
+| Limite di invio | Ferma solo gli invii. |
+| Rinnovo del token | Uno per tutte le richieste rifiutate insieme. Un secondo 401 chiude l'accesso di quella casella. |
+| Risposta dopo una revoca | Scartata, anche se è arrivata con esito positivo. |
+| Scrittura con esito ignoto | Mai ripetuta senza aver prima guardato che cosa è successo. |
+| Conteggio non disponibile | Si ferma il lavoro in secondo piano. Ciò che chiede una persona prosegue. |
+| Uso | Per giorno, metodo ed esito, conservato 30 giorni accanto alle unità. Lo mostra la [scheda del gestore](../provider/gmail.md#scheda-della-casella). |
+
+### Elenco, inventario e variazioni
+
+| Punto | Scelta |
+| --- | --- |
+| Porta | `MailboxSource` dà profilo, etichette, pagine, intestazioni, variazioni, ricerca e modifiche. I servizi non sanno quale gestore risponde. |
+| Prima pagina | Il profilo con il suo `historyId`, poi le 25 email più recenti della Posta in arrivo. |
+| Email già presenti da IMAP | Si ritrovano per `X-GM-MSGID`. Le loro etichette vengono dagli elenchi di ogni etichetta, 500 messaggi per 5 unità, senza richiedere le intestazioni. Una riga senza identità verificata resta com'è ed è contata a parte. |
+| Ritmo dell'inventario | Procede finché c'è la metà delle unità riservata al secondo piano, poi aspetta. Sono circa 150 intestazioni nuove al minuto: 50.000 messaggi mai visti chiedono circa cinque ore e mezza. |
+| Scritture | Ogni risposta è salvata in una transazione insieme al punto raggiunto, e solo se nessuno l'ha spostato nel frattempo. |
+| Pagina scaduta | L'inventario riparte dalla prima pagina e salta ciò che ha già. |
+| Eventi doppi o in ordine diverso | Vale l'ultimo stato di ogni etichetta. |
+| Cronologia scaduta | Nuovo inventario con l'archivio in vista. Ciò che è arrivato nel frattempo entra in elenco **senza avviso**, perché nessuno può dire quando è arrivato. |
+| Quando si guarda | A ogni avviso IDLE dove il permesso include IMAP, ogni 60 secondi senza IDLE, ogni 5 minuti con IDLE, all'avvio, al ritorno della rete e a richiesta. Più richieste insieme diventano una lettura sola e, se serve, una seconda. |
+| Confronto | Conta le differenze fra archivio ed elenchi del gestore e ne dice il motivo. Non scrive nulla e non nomina messaggi. Si avvia solo dai test. |
+
+### Lettura, indice e ricerca
+
+| Punto | Scelta |
+| --- | --- |
+| Una lettura per tutti | Testo, elenco dei file, indice ed esportazione usano la stessa risposta, tenuta in memoria per 10 minuti: fino a 8 messaggi e 16 MB per chi legge, 2 messaggi e 4 MB per l'indice. |
+| File | Uno per volta con `attachments.get`. Se il testo mostra tre immagini o più, si chiede il messaggio intero, che costa come tre file. |
+| Indice | Legge ogni messaggio una volta per identità, dal suo originale, con la quota del secondo piano: circa 50 al minuto, quindi 16 o 17 ore per 50.000. Spam e Cestino solo con «Includi Spam e Cestino». |
+| Etichette | Cambiarle non scarica nulla e non rifà nessun vettore. |
+| Copia offline | Salva dieci messaggi alla volta. Una casella che tiene tutto offline e lo indicizza può leggere due volte lo stesso originale. |
+| Ricerca | I candidati li trova Gmail e il filtro locale li verifica. Il totale è quello mostrato fin lì. Una pausa a metà conserva i risultati e la ricerca riprende da quel punto. |
+
+### Azioni
+
+| Punto | Scelta |
+| --- | --- |
+| Che cos'è un'azione | Un insieme di etichette che il messaggio deve avere o non avere. Si chiede solo ciò che manca. |
+| Gruppi | Fino a 9 messaggi uno per uno. Da 10 in su `batchModify`, 200 alla volta, perché una risposta persa mette in dubbio l'intero gruppo. |
+| Conferma | `batchModify` non dice che cosa ha fatto. Qamille legge le variazioni dall'ultimo controllo, 2 unità per tutto il gruppo, e chiede di nuovo solo ciò che non risulta. |
+| Coda | Ogni riga ha il suo esito. Le azioni di una regola si controllano ancora una per una prima di partire. |
+| Cancellazione | Il nuovo percorso non cancella nessun messaggio. |
+
+### Invio
+
+| Punto | Scelta |
+| --- | --- |
+| Alias | Riletto subito prima dell'invio. Se Gmail non lo accetta più, il messaggio resta qui. |
+| Bozza su Gmail | Si invia solo se la revisione è quella che la persona ha visto. Altrimenti restano le due versioni. |
+| Tentativo | L'ora e il trasporto sono scritti in `outbox.attempt` (schema 13) prima della richiesta. |
+| Rifiuto certo o pausa | Il messaggio torna in coda e parte più tardi da solo, una volta. Vale anche per le bozze programmate. |
+| Risposta persa | «Invio da verificare». A ogni lettura riuscita Qamille cerca la copia fra gli Inviati. Basta il `Message-ID`, che deriva da mittente, destinatari, testo e file. Se Gmail lo avesse cambiato, serve un solo messaggio con mittente, destinatari, oggetto, testo e file uguali. |
+| Nessuna prova, o due | L'avviso resta finché la persona non lo chiude. Nessun reinvio. |
+
+### Passaggio, ritorno e sospensione
+
+`MailService::move_to` sposta una casella fra cartelle IMAP, API e sospensione. Oggi lo chiamano solo i test. Lettura,
+azioni e invio passano insieme, invece che uno alla volta come prevede la sezione 8: due strade per la stessa casella
+avrebbero chiesto di tenere allineate le posizioni nelle cartelle e le identità.
+
+1. Verifica l'accesso sulla strada nuova. Se non si apre, la casella resta dov'è.
+2. Legge il punto iniziale della cronologia, poi sincronizza un'ultima volta sulla strada di prima. Così nessun
+   messaggio manca e nessuno è annunciato due volte.
+3. In una sola transazione cambia trasporto e generazione. Una risposta della generazione precedente è scartata.
+   Un'azione ancora in coda parte sulla strada nuova.
+
+Il passaggio è rifiutato con `mailbox_busy` se un invio o un'azione è già presso il gestore. Un invio da verificare
+resta tale in entrambi i versi e non viene mai ripetuto.
+
+**Ritorno.** Le posizioni nelle cartelle sono dimenticate man mano che i messaggi vengono letti per identità. Al
+ritorno il percorso IMAP ritrova ogni riga per `X-GM-MSGID`. Il consumo IMAP delle ultime 24 ore non riparte da zero.
+
+**Sospensione.** Una casella con il solo `gmail.modify` non può tornare a IMAP. Si può sospendere: elenco, copie
+offline e ricerca per parole restano, la rete non è usata e ogni azione risponde `mailbox_suspended`. Un testo mai
+tenuto offline non si può aprire finché dura.
+
+### Codici di errore
+
+`sign_in_expired`, `gmail_permission_missing`, `gmail_api_disabled`, `gmail_domain_policy`, `gmail_account_mismatch`,
+`gmail_api_paused`, `mailbox_suspended`, `mailbox_moved` e `mailbox_busy`. Le risposte di Google che producono i primi
+sei sono nella [guida del gestore](../provider/gmail.md#errori-e-che-cosa-fa-qamille).
+
+### Da verificare su una casella vera
+
+- Se Gmail conserva il `Message-ID` scritto da Qamille.
+- Se `batchModify` accetta `TRASH`. Il simulatore lo accetta e la guida non lo esclude.
+- Se `messages.untrash` su un messaggio che non è nel Cestino risponde senza cambiare nulla. Qamille lo chiede quando non
+  conosce ancora le etichette di quel messaggio.
+- Se `drafts.send` con un MIME caricato sostituisce il contenuto della bozza. Lo dice solo il documento di discovery.
+- La differenza fra i byte contati qui e la banda contata da Google.

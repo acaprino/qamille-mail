@@ -249,6 +249,17 @@ fn pu23_the_envelope_the_message_and_two_files_with_one_name_are_told_apart() {
 }
 
 #[test]
+fn pu23_a_message_inside_is_saved_as_a_message_whatever_its_name() {
+    for (name, proposed) in [("offerta.pdf", "offerta.pdf.eml"), ("COPIA.EML", "COPIA.EML")] {
+        let raw = format!("Message-ID: <uno@example.test>\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\
+Content-Type: message/rfc822; name={name}\r\nContent-Disposition: attachment; filename={name}\r\n\r\nSubject: Uno\r\n\r\nPrimo\r\n--b--\r\n");
+        let app = app(raw.as_bytes());
+        app.originals.open(1, "name").unwrap();
+        assert_eq!(app.originals.file("name", 1).unwrap().1, proposed);
+    }
+}
+
+#[test]
 fn pu23_a_message_without_an_original_says_so_and_only_the_export_rebuilds_it() {
     let app = app(PLAIN);
     assert_eq!(app.originals.open(2, "a").unwrap_err().code, "original_missing");

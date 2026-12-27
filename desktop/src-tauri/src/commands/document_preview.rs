@@ -62,7 +62,7 @@ pub(super) fn safe_file_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = base
         .chars()
-        .map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c })
+        .map(|c| if c.is_control() || qamille::domain::original::turns_line(c) || "<>:\"|?*".contains(c) { '_' } else { c })
         .collect();
     let cleaned = cleaned.trim().trim_matches('.').to_string();
     if cleaned.is_empty() { "attachment".to_string() } else { cleaned }
@@ -88,6 +88,7 @@ mod tests {
         assert_eq!(safe_file_name("..\\..\\Windows\\evil.exe"), "evil.exe");
         assert_eq!(safe_file_name("a/b/c.docx"), "c.docx");
         assert_eq!(safe_file_name("we:ird|na?me.pdf"), "we_ird_na_me.pdf");
+        assert_eq!(safe_file_name("fattura\u{202E}fdp.exe"), "fattura_fdp.exe", "it would read as fatturaexe.pdf");
         assert_eq!(safe_file_name("..."), "attachment");
         assert_eq!(safe_file_name(""), "attachment");
     }

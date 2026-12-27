@@ -93,7 +93,9 @@ impl OriginalService {
             _ => Arc::new(attached_message::nested(&ready.raw, &source.path).map_err(AppError::validation)?.1),
         };
         ready.inner = Some((index, bytes.clone()));
-        Ok((bytes, source.name.clone()))
+        // The sender chose the name: saved as `offerta.pdf`, a message would open in the wrong program.
+        let ending = if source.name.to_ascii_lowercase().ends_with(".eml") { "" } else { ".eml" };
+        Ok((bytes, format!("{}{ending}", source.name)))
     }
     pub fn page(&self, token: &str, source: usize, headers: bool, page: usize) -> AppResult<Page> {
         let (bytes, _) = self.bytes(token, source)?;

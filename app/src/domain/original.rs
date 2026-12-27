@@ -128,13 +128,16 @@ fn cut(raw: &[u8], page: usize) -> usize {
     }
 }
 
-/// What cannot be shown as it is has a placeholder: bytes that are no text, control characters and the ones that turn the
-/// direction of a line, which would show an address other than the one written.
+/// A character that turns the direction of a line, and shows an address or a name other than the one written.
+pub fn turns_line(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// What cannot be shown as it is has a placeholder: bytes that are no text, control characters and the ones that turn the line.
 fn shown(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace("\r\n", "\n").chars().map(|c| match c {
         '\n' | '\t' => c,
-        '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => char::REPLACEMENT_CHARACTER,
-        c if c.is_control() => char::REPLACEMENT_CHARACTER,
+        c if c.is_control() || turns_line(c) => char::REPLACEMENT_CHARACTER,
         c => c,
     }).collect()
 }

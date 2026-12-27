@@ -4,21 +4,37 @@ L'utente seleziona **Aggiungi account** e poi **Google**, completa l'accesso e i
 
 Il progetto OAuth appartiene allo sviluppatore di Qamille. Si configura una volta per la distribuzione dell'app: ciascun utente non deve creare il proprio progetto. In una build personale ancora priva della configurazione dell'app, è possibile configurare un proprio client nelle opzioni sviluppatore.
 
+## Scegliere i permessi della posta
+
+Per una nuova connessione [Gmail via API](gmail.md) Qamille usa
+`https://www.googleapis.com/auth/gmail.modify` e l'identità dell'account.
+Con questo permesso puoi leggere, gestire etichette e bozze, inviare messaggi
+e verificare gli alias. Per eliminare la posta occorre passare dal
+cestino. La sincronizzazione periodica utilizza la History API anche quando
+IMAP è disabilitato.
+
+Il percorso OAuth precedente richiede `https://mail.google.com/` per IMAP e
+SMTP. Durante il passaggio, se quell'accesso è già disponibile e autorizzato,
+Qamille può usare IMAP IDLE per anticipare il controllo delle variazioni.
+Il client API evita di richiedere l'accesso completo per questa sola funzione.
+Per conoscere lo stato del codice di partenza e la sequenza di attivazione
+vedi il [piano Gmail](superpowers/plans/2026-12-27-gmail-api.md#punto-di-partenza).
+
 ## Creare il progetto una volta
 
 1. Aprire [Google Cloud Console](https://console.cloud.google.com/) con l'account che gestisce Qamille, creare un progetto e selezionarlo.
 2. Aprire [Google Auth Platform](https://console.cloud.google.com/auth/overview). Configurare il nome dell'app e i contatti in **Branding**; scegliere il pubblico in **Audience**. Per una prova personale in modalità **Testing**, aggiungere l'indirizzo Google da collegare fra gli utenti di test. Non scegliere **Internal** per un'app destinata a utenti esterni alla propria organizzazione Workspace.
-3. In **Data Access**, configurare gli scope che Qamille chiede, tutti insieme, a ogni accesso:
-   - posta: `https://mail.google.com/` e `https://www.googleapis.com/auth/userinfo.email`;
-   - calendario: `https://www.googleapis.com/auth/calendar.calendarlist.readonly`, `https://www.googleapis.com/auth/calendar.events` e `https://www.googleapis.com/auth/calendar.freebusy`;
-   - rubrica: `https://www.googleapis.com/auth/contacts` e `https://www.googleapis.com/auth/contacts.other.readonly`.
+3. In **Data Access**, configurare i permessi per la versione distribuita e le funzioni abilitate.
+   - Per la posta via API servono `https://www.googleapis.com/auth/gmail.modify` e `https://www.googleapis.com/auth/userinfo.email`. Le versioni che usano IMAP/SMTP OAuth richiedono `https://mail.google.com/` insieme all'identità.
+   - Per il calendario servono `https://www.googleapis.com/auth/calendar.calendarlist.readonly`, `https://www.googleapis.com/auth/calendar.events` e `https://www.googleapis.com/auth/calendar.freebusy`.
+   - Per la rubrica servono `https://www.googleapis.com/auth/contacts` e `https://www.googleapis.com/auth/contacts.other.readonly`.
 
    Nello stesso progetto, abilitare i servizi:
-   - [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com): bozze cloud e alias. Senza, non si può aggiungere un alias.
+   - [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) per posta, variazioni, etichette, bozze, invio e alias. Le versioni precedenti la usano già per bozze, etichette e alias.
    - [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com): calendario.
    - [People API](https://console.cloud.google.com/apis/library/people.googleapis.com): rubrica Google (contatti e altri contatti).
 
-   Sulla pagina di Google la persona può togliere la spunta a singoli permessi: senza quello della posta l'accesso non riesce; senza calendario o rubrica la casella si collega e quel servizio chiede il permesso quando lo si apre. La classificazione di questi scope per la verifica Google non è stata controllata: va verificata in Cloud Console prima di una distribuzione pubblica.
+   Google consente di negare singoli permessi. Senza il permesso della posta l'accesso alla casella si ferma. Calendario e rubrica possono essere autorizzati separatamente. Sia `gmail.modify` sia l'accesso completo alla posta sono [scope con restrizioni](https://developers.google.com/workspace/gmail/api/auth/scopes). Prima di distribuire l'app verificare in Cloud Console i requisiti del progetto, inclusi il trattamento dei dati su server e le [quote applicabili](provider/gmail.md#quote-e-banda-delle-api).
 4. In [Clients](https://console.cloud.google.com/auth/clients), scegliere **Create client**, tipo **Desktop app**, con un nome riconoscibile. Conservare l'ID e il secret assegnati a quel client. Il flusso usa un indirizzo di ritorno locale con porta casuale: non creare un client Web e non riutilizzare credenziali di altre applicazioni.
 5. Per la prova personale, aprire **Impostazioni → Account → Opzioni sviluppatore**, inserire ID e secret del client Desktop e salvare. Usare quindi **Aggiungi account**, scegliere **Google** e accedere con uno degli utenti di test. La guida **Come attivare l'accesso Google** è nella stessa finestra finché non c'è un account Google.
 

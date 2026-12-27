@@ -23,6 +23,10 @@ La fase 2 usa la 1. La 4 richiede 2 e 3. La 5 aggiunge capacità facoltative all
 4. La decisione della fase 6 usa la ricerca esatta della 4. L'uscita della lista
 paginata non richiede un nuovo server o un nuovo modello.
 
+Il [piano Gmail](2026-12-27-gmail-api.md#ordine-rispetto-agli-altri-due-piani)
+collega l'inventario e le variazioni Gmail a queste proiezioni. Concordare
+l'identità locale prima della migrazione e riusare i vettori delle fonti valide.
+
 ## 0. Preparare il confronto
 
 - [ ] Creare dati sintetici ripetibili con seed registrato. Includere due account,

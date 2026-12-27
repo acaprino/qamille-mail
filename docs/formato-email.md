@@ -58,12 +58,17 @@ passa al modulo solo il nome finale e i byte di ogni allegato, nell'ordine scelt
 | SMTP ordinario | Solo nella busta SMTP | Ogni immagine viaggia una volta sola, richiamata con `cid:` | Assente |
 | PEC | Qamille esclude i Ccn prima dell'invio | Incorporate come nella copia certificata | Assente |
 | Salvataggio della bozza Gmail | Nell'intestazione `Bcc` | Incorporate e modificabili | `X-Qamille-Draft-Id` se presente |
-| Invio della bozza tramite API | Nell'intestazione `Bcc` richiesta dal servizio | Riferimenti `cid:` come per SMTP | Assente |
+| Invio Gmail con `messages.send` o `drafts.send` | Nell'intestazione `Bcc` richiesta dal servizio | Riferimenti `cid:` come per SMTP | Assente |
 
 La libreria [lettre 0.11.26](https://docs.rs/lettre/0.11.26/lettre/message/struct.MessageBuilder.html#method.keep_bcc)
 costruisce le intestazioni anche quando l'API riceve i Ccn. Le bozze delle edizioni precedenti
 si riconoscono ancora dai due vecchi nomi dell'intestazione. Il codice rifiuta una chiave di
 bozza che contiene caratteri di controllo.
+
+Per la [consegna Gmail](specs/2026-12-27-gmail-api-design.md#7-bozze-invio-e-casi-incerti)
+il servizio usa i byte di `cloud_delivery` codificati in base64url. Il gestore
+crea la copia in Inviati. Un esito incerto richiede riconciliazione prima di
+qualsiasi nuovo tentativo.
 
 Per esportare una mail ricevuta si conserva l'originale. Solo la posta locale o di esempio
 si ricostruisce con la data e i tipi degli allegati registrati. Nelle [prove di scrittura](../app/tests/message_writer.rs)

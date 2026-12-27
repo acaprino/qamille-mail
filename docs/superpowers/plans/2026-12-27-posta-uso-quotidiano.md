@@ -16,6 +16,10 @@ condividono le preferenze di lettura. Il passo 8 usa gli originali del gestore.
 Nessuno dei passi richiede un cambio di protocollo Gmail o un modello di embedding
 particolare.
 
+Per la [migrazione Gmail](2026-12-27-gmail-api.md#ordine-rispetto-agli-altri-due-piani),
+verificare che il precaricamento lasci intatti entrambi i contatori di banda.
+Solo il percorso attivo può eseguire le regole e inviare la bozza confermata.
+
 ## 1. Precaricamento intelligente
 
 **Oggi.** `MailList.tsx` e `App.tsx` possono proporre fino a cinque ID anche

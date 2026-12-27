@@ -7,8 +7,10 @@ e conserva sul dispositivo le relazioni con i messaggi originali.
 
 ## Copertura
 
-La prima scansione attraversa tutte le cartelle IMAP accessibili di ogni account,
-senza limite di anzianità. Per ogni email elabora oggetto, mittente,
+La prima scansione copre la posta accessibile senza limite di anzianità.
+Per [Gmail OAuth](gmail.md) usa l'inventario dei messaggi della Gmail API.
+Sul percorso IMAP attraversa le cartelle accessibili.
+Per ogni email elabora oggetto, mittente,
 destinatari, data, corpo, allegati e immagini incorporate. Ogni parte conserva
 il collegamento alla mail e alla posizione remota. I contenuti ricevuti servono
 temporaneamente a costruire l'indice. L'opzione offline resta separata.
@@ -20,11 +22,14 @@ restano visibili nel dettaglio dell'account.
 
 ## Esecuzione
 
-1. `MailIndexService` salva l'avanzamento per account, cartella e generazione
-   UID. Alterna gli account e dà precedenza ai nuovi messaggi.
-2. In ogni cartella uno dei due cursori, `after_uid`, cerca gli arrivi più
-   recenti. L'altro, `before_uid`, prosegue verso lo storico. Il cambio di
-   generazione della cartella richiede una nuova verifica degli identificativi.
+1. `MailIndexService` salva l'avanzamento per account e sorgente. Alterna gli
+   account e dà precedenza ai nuovi messaggi.
+2. Con la Gmail API l'inventario e le [variazioni successive](specs/2026-12-27-gmail-api-design.md#4-variazioni-notifiche-e-ripresa)
+   alimentano una coda per ID e revisione. Il cursore `historyId` indica
+   l'avanzamento della sincronizzazione. Ogni indice tiene separatamente il
+   proprio progresso. Con IMAP, `after_uid` cerca gli arrivi più recenti e
+   `before_uid` prosegue verso lo storico. Un cambio di `UIDVALIDITY` richiede
+   una nuova verifica degli identificativi della cartella.
 3. Identità remote verificate e impronte del contenuto evitano di indicizzare
    più volte lo stesso messaggio visibile sotto etichette diverse. Un errore
    di una parte lascia proseguire le altre.
@@ -93,9 +98,11 @@ abilitate, servono a trovare gli originali e hanno un ciclo di vita separato.
 ## Percentuale per account e ricerca BM25
 
 La schermata **Ricerca** mostra quante email sono complete sul totale e
-quali contenuti mancano. Il censimento Gmail usa `X-GM-MSGID`, univoco fra le
-cartelle dello stesso account. Così le etichette non sommano copie della stessa
-email. Si leggono identificativi in gruppi da 500, senza corpi. Il totale è
+quali contenuti mancano. Il censimento Gmail usa `message.id` tramite API e
+`X-GM-MSGID` tramite IMAP. Le rappresentazioni esadecimale e decimale
+identificano la stessa email di una casella. Le etichette non sommano copie.
+Si leggono fino a 500 identificativi alla volta, senza corpi. La stima
+`resultSizeEstimate` da sola non certifica la copertura. Il totale è
 un conteggio aggiornabile con **Riprova**. Gli arrivi già conosciuti possono
 aumentarlo. Un provider senza identificativi globali resta senza percentuale
 finché la scansione completa non permette un conteggio locale deduplicato.

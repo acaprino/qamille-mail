@@ -58,7 +58,7 @@ the notification socket. Folder roles and vendor extensions stay in the adapters
 
 ## Background IMAP and sign-in
 
-Gmail sync, history and indexing use `mail::connect_background`. Its meter sits
+On the IMAP path, Gmail sync, history and indexing use `mail::connect_background`. Its meter sits
 between TLS and the IMAP shared buffer, so interrupted replies, messages and
 metadata are charged once. `infrastructure/providers/gmail/gmail_downloads.rs` reserves bytes
 before a body request. SQLite serializes reservations across sessions and
@@ -193,12 +193,26 @@ pagination, rollback, corrupted data and concurrent commits.
 
 ### Google mail
 
-`infrastructure/providers/gmail/` owns the Google servers, sign-in for IMAP,
+`infrastructure/providers/gmail/` owns Google API and IMAP access,
 labels, history, remote drafts, message reads, quota and index sessions.
 `ProviderRegistry` routes both `MailGateway` and `IndexSource` by account.
 The example account shares the gateway but has no remote index. Account
 credentials keep the original lookup keys. Polling history and locating a
 recently sent message are independent capabilities.
+
+The [Gmail API design](../docs/specs/2026-12-27-gmail-api-design.md) separates
+the initial inventory from incremental changes. Migrated OAuth accounts use
+the Gmail API for reads, label changes and delivery. A previously authorized
+IMAP IDLE connection may trigger a history check. App passwords keep the
+IMAP and SMTP path. API bandwidth, API rate limits and background IMAP bytes
+are tracked separately from local disk usage.
+
+An account-scoped Gmail ID maps to one local email across labels and transports.
+The history cursor advances after all pages and durable follow-up work are
+committed. A label change preserves valid content indexes. One transport owns
+each outgoing attempt through reconciliation, including during rollback.
+See the [migration plan](../docs/superpowers/plans/2026-12-27-gmail-api.md)
+for the baseline, staging and recovery checks.
 
 ### Certified mail
 

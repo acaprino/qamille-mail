@@ -13,7 +13,8 @@ Il precaricamento lascia invariato il numero di messaggi da leggere. Usa solo da
 già presenti, senza scaricare allegati, contattare il mittente o avviare l'AI.
 Se un messaggio è disponibile solo sul server o è troppo grande, Qamille aspetta
 che tu lo apra. Il precaricamento non consuma la [quota di Gmail](provider/gmail.md#scaricamento-e-ricerca)
-di 2 GB per casella in 24 ore per i download IMAP automatici.
+di 2 GB per casella in 24 ore per i download IMAP automatici. Anche per gli
+account [migrati alle API](gmail.md) non usa rete o unità di quota.
 
 ## 2. Controllare gli allegati
 

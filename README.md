@@ -94,6 +94,8 @@ The optional server with user accounts and password sign-in lives in `server/` (
 
 [Test playbook · Flussi, comandi e prove end-to-end](docs/playbook/README.md)
 
+[Gmail and local storage](docs/gmail.md) · [Gmail API design](docs/specs/2026-12-27-gmail-api-design.md) · [Migration plan and dependencies](docs/superpowers/plans/2026-12-27-gmail-api.md) · [Migration checks](docs/playbook/gmail-api.md)
+
 [Everyday mail](docs/posta-uso-quotidiano.md) · [Feature specification](docs/specs/2026-12-27-posta-uso-quotidiano-design.md) · [Implementation plan](docs/superpowers/plans/2026-12-27-posta-uso-quotidiano.md) · [Acceptance cases](docs/playbook/posta-uso-quotidiano.md)
 
 [Conversations and search](docs/conversazioni-e-ricerca.md) · [Indexing](docs/indicizzazione-completa.md) · [Meetings](docs/meetings-implementazione.md) · [AI agents and MCP](docs/assistenti-installazione.md) · [Portable storage](docs/portable.md)

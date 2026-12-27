@@ -158,7 +158,7 @@ function AssistantChat({ openSource, openMeeting }: {
       id: `answer-${turn.id}`,
       from: 'assistant',
       text: turn.answer
-        ? backendText(turn.answer.text)
+        ? [backendText(turn.answer.text), partial(turn.answer)].filter(Boolean).join('\n\n')
         : turn.stopped
           ? tr('Interrotto', 'Stopped')
           : turn.error === undefined ? tr('Sto leggendo i messaggi pertinenti…', 'Reading the relevant messages…') : '',
@@ -166,12 +166,18 @@ function AssistantChat({ openSource, openMeeting }: {
     },
   ]);
   const sources = turns.flatMap((turn) => {
-    const items: MenuItem[] = turn.answer?.sources.map((source, index) => ({
-      value: `source-${index}`,
-      label: source.attachment?.name || source.subject || excerpt(source.passage) || tr('Apri email', 'Open email'),
+    const entry = (group: string, name = (label: string) => label) => (source: SearchHit, index: number): MenuItem => ({
+      value: `${group}-${index}`,
+      group,
+      label: name(source.attachment?.name || source.subject || excerpt(source.passage) || tr('Apri email', 'Open email')),
       icon: source.attachment ? 'clip' : 'mail',
       onSelect: () => openSource(source),
-    })) ?? [];
+    });
+    const items: MenuItem[] = [
+      ...(turn.answer?.sources ?? []).map(entry('source')),
+      ...(turn.answer?.around ?? []).map(entry('around', (label) => tr(`Stessa conversazione: ${label}`, `Same conversation: ${label}`))),
+      ...(turn.answer?.left_out ?? []).map(entry('left-out', (label) => tr(`Non letta: ${label}`, `Not read: ${label}`))),
+    ];
     if (openMeeting) {
       for (const [index, source] of (turn.answer?.meeting_sources ?? []).entries()) {
         items.push({
@@ -233,6 +239,16 @@ function AssistantChat({ openSource, openMeeting }: {
         }
       />
     </Column>
+  );
+}
+
+/** What an answer does not say of the mail that it could not look at. */
+function partial({ coverage }: Answer) {
+  if (!coverage || coverage.words >= coverage.messages) return '';
+  const missing = coverage.messages - coverage.words;
+  return tr(
+    `Il testo di ${missing} messaggi su ${coverage.messages} non è su questo computer: la risposta può essere incompleta.`,
+    `The text of ${missing} of ${coverage.messages} messages is not on this computer: the answer may be incomplete.`,
   );
 }
 

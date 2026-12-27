@@ -408,7 +408,14 @@ export interface SearchHit {
 }
 export interface Answer {
   text: string;
+  /** The messages that answer, the oldest first. */
   sources: SearchHit[];
+  /** Messages of the same conversations that the assistant read with them. */
+  around?: SearchHit[];
+  /** Messages that it did not read: no room for them, or their text could not be downloaded. */
+  left_out?: SearchHit[];
+  /** How many messages the filters let in, and how many of them were looked at by words and by meaning. */
+  coverage?: { messages: number; words: number; meaning: number | null };
   meeting_sources?: import('./meetings').MeetingHit[];
 }
 export interface Store {

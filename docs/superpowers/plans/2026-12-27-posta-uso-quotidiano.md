@@ -348,10 +348,11 @@ gira con la release.
   separatamente le copie ricostruite.
 
 **Stato al 27 dicembre 2026.** Gli otto passi sono su `develop` e le loro prove
-veloci girano in Verify. Restano aperti:
+veloci girano in Verify. Le prove nel programma Windows con il gestore simulato,
+in `desktop/tests/live/`, sono passate tutte (298) con la pre-release
+[`dev-a2da784`](https://github.com/acaprino/qamille-mail/releases/tag/dev-a2da784).
+Restano aperti:
 
-- le prove nel programma Windows dei passi da 4 a 8, scritte in `desktop/tests/live/`.
-  Girano alla prossima release o pre-release;
 - ciò che il [playbook](../../playbook/posta-uso-quotidiano.md) elenca nella colonna
   **Che cosa resta da fare a mano**, con i percorsi da tastiera nelle due lingue, le
   notifiche di Windows e una PEC reale con il consenso del proprietario;

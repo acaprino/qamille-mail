@@ -375,18 +375,14 @@ pub fn execute(context: Arc<ServiceContext>, operation_id: u64) -> AppResult<Del
             &existing.sender_name,
             existing.requires_mcp_send,
         );
-        let (status, error) = match &result {
-            Ok(()) => (Status::Sent, None),
-            Err(e) if e.code == "delivery_not_started" => (Status::Failed, Some(e.message.clone())),
-            Err(e) if e.code == "sent_not_saved" => (Status::SentNotSaved, Some(e.message.clone())),
-            Err(e) => (
-                Status::Unknown,
-                Some(format!(
-                    "Delivery result is uncertain; do not resend automatically. {}",
-                    e.message
-                )),
-            ),
+        let (status, result) = match result {
+            Ok(()) => (Status::Sent, Ok(())),
+            Err(e) if e.code == "delivery_not_started" => (Status::Failed, Err(e)),
+            Err(e) if e.code == "sent_not_saved" => (Status::SentNotSaved, Err(e)),
+            // The notice of a send to verify is known by these words: whoever asked reads them, as the record does.
+            Err(e) => (Status::Unknown, Err(AppError::new(e.code, format!("Delivery result is uncertain; do not resend automatically. {}", e.message)))),
         };
+        let error = result.as_ref().err().map(|e| e.message.clone());
         let retry = status == Status::Failed && existing.status == Status::Queued
             && existing.send_at == existing.created_at && existing.draft.send_at.is_some()
             && !existing.requires_mcp_send
@@ -424,8 +420,6 @@ pub fn execute(context: Arc<ServiceContext>, operation_id: u64) -> AppResult<Del
             super::scheduler::note_schedule_change();
             return Err(AppError::new("delivery_deferred", "The provider asked to slow down. Qamille will retry in two minutes."));
         }
-        // Preserve existing application callers' error semantics while the durable record
-        // separately communicates whether a remote effect is uncertain.
         if !proved {
             result?;
         }

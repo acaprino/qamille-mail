@@ -33,8 +33,8 @@ test('a send the mail server refused says why', () => {
 });
 
 test('a send that Gmail did not confirm says what happens now, and why', () => {
-  const told = 'Gmail did not confirm this message. Qamille looks for it among the sent ones: do not send it again before then. http status: 503';
-  const read = 'Gmail non ha confermato questo messaggio. Qamille lo cerca tra gli inviati: non inviarlo di nuovo prima. http status: 503';
+  const told = 'Delivery result is uncertain; do not resend automatically. Gmail did not confirm this message. Qamille looks for it among the sent ones. http status: 503';
+  const read = "L'esito dell'invio è incerto; non inviarlo di nuovo automaticamente. Gmail non ha confermato questo messaggio. Qamille lo cerca tra gli inviati. http status: 503";
   assert.equal(backendTextItalian(told), read);
 });
 

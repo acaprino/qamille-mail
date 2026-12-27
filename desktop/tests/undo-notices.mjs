@@ -165,8 +165,8 @@ test('a send waiting for its retry keeps one visible row', () => {
 test('a send that nobody confirmed is told from one that was refused', () => {
   const failed = (error) => send(1, { status: 'failed', error });
   for (const error of [
-    'Gmail did not confirm this message. Qamille looks for it among the sent ones: do not send it again before then. http status: 503',
-    'Delivery result is uncertain; do not resend automatically. connection reset',
+    'Delivery result is uncertain; do not resend automatically. Gmail did not confirm this message. Qamille looks for it among the sent ones. http status: 503',
+    'Delivery result is uncertain; do not resend automatically. response error: incomplete response',
     'Delivery claim expired; verify the provider before sending again',
     'The app closed before this action was confirmed',
   ]) assert.equal(mayHaveLeft(failed(error)), true, error);

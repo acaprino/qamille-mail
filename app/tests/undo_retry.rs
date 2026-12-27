@@ -503,6 +503,8 @@ fn an_uncertain_delivery_is_never_retried_even_with_a_network_like_message() {
         UndoStatus::Failed,
         "INV-008: an unknown send is never retried"
     );
+    // The desktop tells a send to verify from a refused one by how this begins (undo-notices.ts).
+    assert!(failed.error.unwrap().starts_with("Delivery result is uncertain;"));
     assert_eq!(failed.attempts, 0);
     assert!(failed.retry_at_ms.is_none());
     fixture.clock.advance(3_600_000);
@@ -536,7 +538,7 @@ fn a_queued_send_keeps_its_real_reason_because_the_outbox_owns_reconciliation() 
     assert_eq!(failed.attempts, 0);
     assert!(failed.retry_at_ms.is_none());
     assert!(
-        failed.error.as_deref().unwrap().starts_with("Connection error:"),
+        failed.error.as_deref().unwrap().contains("Connection error: dns error"),
         "{:?}",
         failed.error
     );

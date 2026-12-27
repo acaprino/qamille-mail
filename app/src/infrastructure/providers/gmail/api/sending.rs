@@ -10,8 +10,7 @@ use serde_json::{Value, json};
 /// Google's address for requests that carry a file, up to 35 MB of MIME.
 pub(super) const UPLOAD: &str = "/upload/";
 
-/// The desktop knows a send to verify by these words.
-const NOT_CONFIRMED: &str = "Gmail did not confirm this message. Qamille looks for it among the sent ones: do not send it again before then.";
+const NOT_CONFIRMED: &str = "Gmail did not confirm this message. Qamille looks for it among the sent ones.";
 
 /// Whether something refused for `reason` can go later by itself: Gmail asked to wait, or was never reached.
 pub fn can_go_later(reason: &str) -> bool {

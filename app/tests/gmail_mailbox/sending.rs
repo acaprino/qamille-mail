@@ -229,7 +229,7 @@ fn a_send_whose_answer_was_lost_is_closed_by_the_message_itself_and_never_repeat
         assert_eq!(notices(app).len(), 1);
     };
     uncertain(&app);
-    assert!(notices(&app)[0].starts_with("Gmail did not confirm this message."), "{:?}", notices(&app));
+    assert!(notices(&app)[0].starts_with("Delivery result is uncertain; do not resend automatically. Gmail did not confirm this message."), "{:?}", notices(&app));
 
     drop(app);
     let app = App::new(&bench, &[&account]);

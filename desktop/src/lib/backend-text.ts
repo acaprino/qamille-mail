@@ -877,9 +877,9 @@ const TEMPLATES: [RegExp, Replacement][] = [
       `L'esito dell'invio è incerto; non inviarlo di nuovo automaticamente. ${translateLine(error)}`,
   ],
   [
-    /^Gmail did not confirm this message\. Qamille looks for it among the sent ones: do not send it again before then\. (.+)$/,
+    /^Gmail did not confirm this message\. Qamille looks for it among the sent ones\. (.+)$/,
     (error) =>
-      `Gmail non ha confermato questo messaggio. Qamille lo cerca tra gli inviati: non inviarlo di nuovo prima. ${translateLine(error)}`,
+      `Gmail non ha confermato questo messaggio. Qamille lo cerca tra gli inviati. ${translateLine(error)}`,
   ],
   [
     /^Scheduled message ‘(.+)’: (.+)$/,

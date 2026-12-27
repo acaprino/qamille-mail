@@ -13,17 +13,9 @@ use crate::domain::{
 };
 use std::collections::{HashMap, HashSet};
 
-/// Messages read at a time, without and with their texts.
+/// Messages read at a time without their texts.
 const HEADS: usize = 500;
-const TEXTS: usize = 100;
 
-/// Gives `each` these messages with their texts.
-fn texts(emails: &Emails, ids: &[u64], mut each: impl FnMut(&Email)) -> AppResult<()> {
-    for ids in ids.chunks(TEXTS) {
-        emails.pick(ids, Parts::Whole)?.iter().for_each(|email| each(email));
-    }
-    Ok(())
-}
 fn row_of(email: &Email) -> EmailSummary {
     EmailSummary::from(email).with_revision(email)
 }
@@ -33,8 +25,8 @@ pub(super) fn messages(emails: &Emails, listed: &[Listed]) -> AppResult<Vec<Emai
     let ids: Vec<u64> = listed.iter().map(|row| row.place.id).collect();
     let pinned: HashSet<u64> = listed.iter().filter(|row| row.pinned).map(|row| row.place.id).collect();
     let mut rows = Vec::with_capacity(ids.len());
-    texts(emails, &ids, |email| {
-        let mut row = row_of(email);
+    emails.read_each(&ids, |email| {
+        let mut row = row_of(&email);
         if pinned.contains(&email.id) {
             row.pinned = true;
             row.section = Section::Pins.label().into();
@@ -81,13 +73,13 @@ pub(super) fn conversations(emails: &Emails, list: &List, folder: &str, listed: 
         .collect();
     let mut rows: HashMap<u64, EmailSummary> = HashMap::new();
     let main: Vec<u64> = shown.iter().map(|shown| shown.row.head).collect();
-    texts(emails, &main, |email| {
-        rows.insert(email.id, row_of(email));
+    emails.read_each(&main, |email| {
+        rows.insert(email.id, row_of(&email));
     })?;
     let mut replies: HashMap<u64, ConversationReply> = HashMap::new();
     let under: Vec<u64> = shown.iter().flat_map(|shown| &shown.replies).map(|(id, _)| *id).collect();
-    texts(emails, &under, |email| {
-        replies.insert(email.id, ConversationReply::of(email, None));
+    emails.read_each(&under, |email| {
+        replies.insert(email.id, ConversationReply::of(&email, None));
     })?;
     Ok(shown
         .into_iter()

@@ -521,6 +521,15 @@ impl Emails {
         }
         Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
     }
+    /// Gives `each` these messages with their texts, a few at a time.
+    pub fn read_each(&self, ids: &[u64], mut each: impl FnMut(SharedEmail)) -> Result<(), Unreadable> {
+        // `pick` goes through a list in memory once, whatever it is asked for.
+        let at_once = if self.in_archive().is_some() { BATCH } else { usize::MAX };
+        for ids in ids.chunks(at_once) {
+            self.pick(ids, Parts::Whole)?.into_iter().for_each(&mut each);
+        }
+        Ok(())
+    }
     /// Changes these messages, read a few at a time.
     pub fn change_each(&mut self, ids: &[u64], mut change: impl FnMut(&mut SharedEmail)) {
         for ids in ids.chunks(BATCH) {

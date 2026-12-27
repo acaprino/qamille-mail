@@ -16,6 +16,7 @@ use qamille::application::{AppResult, ServiceContext};
 use qamille::domain::embedding::{Role, VectorSpace};
 use qamille::domain::indexing::FolderProgress;
 use qamille::domain::model::{Access, Account, AccountKind, ComputeMode, Email, Store};
+use qamille::domain::search::ParsedQuery;
 use qamille::infrastructure::compute_factory::{ComputeFactory, Route};
 use qamille::infrastructure::fake_compute::{self, bag_of_words};
 use qamille::infrastructure::gateways::LocalSearch;
@@ -413,9 +414,9 @@ fn indexing_search_model_identity_and_mcp_with_a_remote_server() {
     assert_eq!(server.log().len(), before);
 
     // Search: words only, with the notice of D8 once.
-    let hits = search.search(&after, "Cefalù", 10).unwrap();
+    let hits = search.search(&after, &ParsedQuery::parse(&after, "Cefalù", 0).unwrap(), 10).unwrap().hits;
     assert_eq!(hits.first().map(|h| h.email_id), Some(2));
-    search.search(&after, "fornitore", 10).unwrap();
+    search.search(&after, &ParsedQuery::parse(&after, "fornitore", 0).unwrap(), 10).unwrap().hits;
     assert_eq!(events.notices(compute::SEMANTIC_UNAVAILABLE_MESSAGE), 1);
 
     // The window signs in again: the new session is read at the next step and indexing resumes.
@@ -428,7 +429,7 @@ fn indexing_search_model_identity_and_mcp_with_a_remote_server() {
     assert!(after.emails.iter().all(|e| e.search_index.version == qamille::domain::indexing::VERSION && !e.search_index.semantic_pending), "{:?}", after.emails.iter().map(|e| (e.id, e.search_index.version, e.search_index.semantic_pending)).collect::<Vec<_>>());
     assert_eq!(attempts(&after), [0, 0, 0, 0]);
     assert_eq!(events.notices(compute::UNLINKED_MESSAGE), 1);
-    let hits = search.search(&after, "pagamento ottobre bonifico", 10).unwrap();
+    let hits = search.search(&after, &ParsedQuery::parse(&after, "pagamento ottobre bonifico", 0).unwrap(), 10).unwrap().hits;
     assert_eq!(hits.first().map(|h| h.email_id), Some(1));
     // The index records the space that the server's model stands for.
     let space = |model: &str| VectorSpace::named(model, 256);
@@ -455,7 +456,7 @@ fn indexing_search_model_identity_and_mcp_with_a_remote_server() {
     assert_eq!(status.transcription.as_ref().map(|m| m.percent), Some(Some(40)));
     assert_eq!(status.assistant, None, "not one of the server's own models");
     let before = server.log().iter().filter(|(path, _)| path == "/v1/embeddings").count();
-    let hits = search.search(&after, "Cefalù", 10).unwrap();
+    let hits = search.search(&after, &ParsedQuery::parse(&after, "Cefalù", 0).unwrap(), 10).unwrap().hits;
     assert_eq!(hits.first().map(|h| h.email_id), Some(2), "words only");
     assert_eq!(server.log().iter().filter(|(path, _)| path == "/v1/embeddings").count(), before, "no query vector of another model");
     clock.0.fetch_add(61, Ordering::SeqCst);

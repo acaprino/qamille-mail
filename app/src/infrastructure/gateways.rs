@@ -5,6 +5,7 @@ use super::mail;
 use crate::domain::model::Account;
 use crate::application::{AppError, AppResult, ports::*};
 use crate::domain::model::{Category, Email, Settings, Store};
+use crate::domain::{retrieval::WordIndex, search::ParsedQuery};
 use std::sync::{Arc, atomic::AtomicBool};
 
 pub struct SystemClock;
@@ -202,11 +203,12 @@ impl LocalSearch {
     fn gateway(&self) -> Arc<dyn crate::application::compute::ComputeGateway> {
         crate::application::compute::pinned(&self.compute)
     }
-    /// The hits, and what they do not cover ([`rag::search_disk_reported`]).
-    pub fn search_reported(&self, store: &Store, query: &str, limit: usize) -> AppResult<(Vec<SearchHit>, Option<AppError>)> {
+    /// The search, without the notices of what it does not cover ([`rag::search_disk_reported`]).
+    pub fn search_reported(&self, store: &Store, query: &ParsedQuery, limit: usize) -> AppResult<SearchReport> {
         let compute = self.gateway();
-        let (hits, unavailable) = rag::search_disk_reported(store, query, limit, &*compute).map_err(AppError::external)?;
-        let hits = hits
+        let found = rag::search_disk_reported(store, query, limit, &*compute).map_err(AppError::external)?;
+        let hits = found
+            .hits
             .into_iter()
             .map(|hit| {
                 let email = store.email(hit.email_id);
@@ -226,7 +228,7 @@ impl LocalSearch {
                 }
             })
             .collect();
-        Ok((hits, unavailable))
+        Ok(SearchReport { hits, coverage: found.coverage, missing: found.missing })
     }
 }
 impl Default for LocalSearch {
@@ -237,8 +239,8 @@ impl Default for LocalSearch {
 }
 const SEMANTIC_NOTICE: &str = "semantic-unavailable";
 impl SearchGateway for LocalSearch {
-    fn lexical_search(&self,store:&Store,query:&crate::domain::search::ParsedQuery,account:Option<u32>,sort:&str)->AppResult<Option<Vec<u64>>> {
-        super::lexical_index::search_parsed(&Store::data_dir(),store,query,account,sort)
+    fn words(&self, accounts: &[u32], query: &ParsedQuery, ranked: bool) -> AppResult<WordIndex> {
+        super::lexical_index::words(&Store::data_dir(), accounts, query, ranked)
     }
     fn index_document(&self, _: &Store, content: &crate::application::indexing_ports::IndexContent, cancel: &AtomicBool) -> AppResult<crate::application::indexing_ports::DocumentIndexReport> {
         super::rag_segments::index_document(content, cancel, &*self.gateway(), &self.room)
@@ -247,10 +249,10 @@ impl SearchGateway for LocalSearch {
         super::rag_segments::index_lexical(content, cancel, &self.room)
     }
     /// What the results do not cover is said once, until it changes (D8).
-    fn search(&self, store: &Store, query: &str, limit: usize) -> AppResult<Vec<SearchHit>> {
-        let (hits, unavailable) = self.search_reported(store, query, limit)?;
+    fn search(&self, store: &Store, query: &ParsedQuery, limit: usize) -> AppResult<SearchReport> {
+        let report = self.search_reported(store, query, limit)?;
         use crate::application::compute::{INDEX_UNREADABLE, REINDEX_NOTICE, SEMANTIC_PARTIAL, SEMANTIC_PARTIAL_MESSAGE, SEMANTIC_UNAVAILABLE_MESSAGE};
-        let notice = unavailable.map(|error| match error.code {
+        let notice = report.missing.as_ref().map(|error| match error.code {
             INDEX_UNREADABLE => (INDEX_UNREADABLE, REINDEX_NOTICE),
             SEMANTIC_PARTIAL => (SEMANTIC_PARTIAL, SEMANTIC_PARTIAL_MESSAGE),
             _ => (SEMANTIC_NOTICE, SEMANTIC_UNAVAILABLE_MESSAGE),
@@ -263,7 +265,7 @@ impl SearchGateway for LocalSearch {
         if let Some((key, message)) = notice {
             self.notices.once(key, message);
         }
-        Ok(hits)
+        Ok(report)
     }
     fn installed(&self) -> bool {
         rag::model_installed(&*self.gateway())
@@ -346,6 +348,9 @@ impl AssistantGateway for ConfiguredAssistant {
     }
     fn ask(&self, s: &Settings, q: &str, context: &str) -> AppResult<String> {
         ai::ask_assistant(s, q, context).map_err(AppError::external)
+    }
+    fn room(&self, s: &Settings) -> usize {
+        ai::assistant_room(s)
     }
     fn classify(
         &self,

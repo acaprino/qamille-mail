@@ -302,11 +302,11 @@ fn the_label_of_the_provider_travels_as_the_server_wrote_it_and_cannot_break_the
 
 #[test]
 fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
-    use qamille::application::{ServiceContext, assistant::AssistantService, ports::{NullSink, SearchGateway, SearchHit}};
+    use qamille::application::{ServiceContext, assistant::AssistantService, ports::{NullSink, SearchGateway, SearchHit, SearchReport}};
     use qamille::infrastructure::gateways::{ConfiguredAssistant, GmailGateway, LocalAttachments, SystemClock};
     struct MailHit;
     impl SearchGateway for MailHit {
-        fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
+        fn search(&self, _: &Store, _: &qamille::domain::search::ParsedQuery, _: usize) -> AppResult<SearchReport> {
             Ok(vec![SearchHit {
                 email_id: 7,
                 passage: "The invoice was paid".into(),
@@ -315,7 +315,7 @@ fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
                 attachment: None,
             }, SearchHit { email_id: 8, passage: String::new(), score: 0.9, subject: None,
                 attachment: Some(qamille::application::ports::SearchAttachment { id: 1, name: "invoice.pdf".into() }),
-            }, SearchHit { email_id: 9, passage: String::new(), score: 0.0, subject: None, attachment: None }])
+            }, SearchHit { email_id: 9, passage: String::new(), score: 0.0, subject: None, attachment: None }].into())
         }
         fn installed(&self) -> bool { true }
     }

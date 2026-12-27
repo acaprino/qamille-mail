@@ -276,6 +276,29 @@ pub fn same_content(a: &Email, b: &Email) -> bool {
         && (!here(a) || !here(b) || a.body == b.body)
 }
 
+/// The other messages of a conversation that help to read the `found` ones, the most telling first: the
+/// latest, that may have changed all that comes before it, then what each found message answers, then the
+/// rest of what came after the first of them, from the newest. A message that is there twice counts once.
+pub fn around(found: &[&Email], group: &[SharedEmail]) -> Vec<u64> {
+    let Some(first) = found.iter().map(|email| (email.date, email.id)).min() else { return Vec::new() };
+    let mut later: Vec<&SharedEmail> = group.iter().filter(|email| (email.date, email.id) > first).collect();
+    later.sort_by_key(|email| std::cmp::Reverse((email.date, email.id)));
+    let answered = found.iter().filter_map(|email| {
+        let parent = parent_header(email);
+        group.iter().find(|other| !parent.is_empty() && normalize_id(&other.message_id) == parent)
+    });
+    let mut ids: HashSet<u64> = found.iter().map(|email| email.id).collect();
+    let mut keys: HashSet<&str> = found.iter().map(|email| normalize_id(&email.message_id)).collect();
+    let ordered = later.first().copied().into_iter().chain(answered).chain(later.iter().skip(1).copied());
+    ordered
+        .filter(|email| {
+            let key = normalize_id(&email.message_id);
+            ids.insert(email.id) && (key.is_empty() || keys.insert(key))
+        })
+        .map(|email| email.id)
+        .collect()
+}
+
 /// Replies a list row carries; the rest are read on demand (`read_replies`).
 pub const REPLY_CAP: usize = 30;
 

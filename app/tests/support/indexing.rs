@@ -126,18 +126,10 @@ struct Search {
     indexed: Mutex<Vec<(u32, u32)>>,
 }
 impl SearchGateway for Search {
-    fn lexical_search(
-        &self,
-        store: &Store,
-        query: &qamille::domain::search::ParsedQuery,
-        account: Option<u32>,
-        sort: &str,
-    ) -> AppResult<Option<Vec<u64>>> {
+    fn words(&self, accounts: &[u32], query: &qamille::domain::search::ParsedQuery, ranked: bool) -> AppResult<qamille::domain::retrieval::WordIndex> {
         match self.lexical_root.lock().unwrap().as_ref() {
-            Some(root) => qamille::infrastructure::lexical_index::search_parsed(
-                root, store, query, account, sort,
-            ),
-            None => Ok(None),
+            Some(root) => qamille::infrastructure::lexical_index::words(root, accounts, query, ranked),
+            None => Ok(Default::default()),
         }
     }
     fn index_document(
@@ -175,8 +167,8 @@ impl SearchGateway for Search {
             warnings: vec![],
         })
     }
-    fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
-        Ok(vec![])
+    fn search(&self, _: &Store, _: &qamille::domain::search::ParsedQuery, _: usize) -> AppResult<SearchReport> {
+        Ok(SearchReport::default())
     }
     fn installed(&self) -> bool {
         self.ready.load(Ordering::SeqCst)

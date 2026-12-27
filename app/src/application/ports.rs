@@ -4,6 +4,7 @@ use crate::domain::activity::{
 };
 use crate::domain::contact_view::Correspondents;
 use crate::domain::model::{Account, Attachment, Category, Email, Settings, Store};
+use crate::domain::retrieval::{Coverage, WordIndex};
 
 /// Atomic read-modify-write of the mail aggregate. An adapter must invoke the
 /// operation once and commit only on Ok. Network work must stay outside it.
@@ -575,8 +576,25 @@ pub struct SearchHit {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attachment: Option<SearchAttachment>,
 }
+/// What a search found, and how much of the mail it is about was looked at.
+#[derive(Clone, Default)]
+pub struct SearchReport {
+    pub hits: Vec<SearchHit>,
+    pub coverage: Coverage,
+    /// Why some messages were not compared by meaning.
+    pub missing: Option<super::AppError>,
+}
+impl From<Vec<SearchHit>> for SearchReport {
+    fn from(hits: Vec<SearchHit>) -> Self {
+        Self { hits, ..Default::default() }
+    }
+}
 pub trait SearchGateway: Send + Sync {
-    fn lexical_search(&self, _store:&Store, _query:&crate::domain::search::ParsedQuery, _account:Option<u32>, _sort:&str)->AppResult<Option<Vec<u64>>> {Ok(None)}
+    /// What the word indexes of `accounts` know about `query`, with how well each message answers when
+    /// it is `ranked`.
+    fn words(&self, _accounts: &[u32], _query: &crate::domain::search::ParsedQuery, _ranked: bool) -> AppResult<WordIndex> {
+        Ok(WordIndex::new())
+    }
     /// The words and the vectors of one message.
     fn index_document(&self, store: &Store, content: &super::indexing_ports::IndexContent, cancel: &std::sync::atomic::AtomicBool) -> AppResult<super::indexing_ports::DocumentIndexReport> {
         self.index_lexical(store, content, cancel)
@@ -587,7 +605,8 @@ pub trait SearchGateway: Send + Sync {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) { return Err(super::AppError::new("index_paused", "Indexing paused")); }
         Ok(super::indexing_ports::DocumentIndexReport { indexed: true, warnings: content.warnings.clone() })
     }
-    fn search(&self, store: &Store, query: &str, limit: usize) -> AppResult<Vec<SearchHit>>;
+    /// The messages of `store` that answer `query` by their words or their meaning, the best first.
+    fn search(&self, store: &Store, query: &crate::domain::search::ParsedQuery, limit: usize) -> AppResult<SearchReport>;
     fn installed(&self) -> bool;
     /// There is no server to make the vectors (the gateway says `compute_not_connected`): the
     /// account shows `needs_server` and not «waiting for the model».
@@ -639,6 +658,10 @@ pub trait AssistantGateway: Send + Sync {
     fn summarize(&self, settings: &Settings, kind: &str, text: &str) -> AppResult<String>;
     fn reply(&self, settings: &Settings, email: &Email, instruction: &str) -> AppResult<String>;
     fn ask(&self, settings: &Settings, question: &str, context: &str) -> AppResult<String>;
+    /// How many characters of question and context `ask` can use with the service of `settings`.
+    fn room(&self, _settings: &Settings) -> usize {
+        48_000
+    }
     fn classify(
         &self,
         settings: &Settings,

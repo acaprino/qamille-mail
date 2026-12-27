@@ -3,14 +3,14 @@ use crate::{
     application::{AppError, AppResult},
     domain::{
         glance::{digest, mark},
+        retrieval::{IndexedWords, WordIndex},
         search::ParsedQuery,
     },
     model::{Email, Store},
 };
 use rusqlite::{Connection, params};
 use std::{
-    cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -77,7 +77,7 @@ pub fn inspect(root: &Path, account: u32, store: &Store) -> AppResult<Inspection
                 None,
             ));
         }
-        let mut pending: std::collections::HashSet<_> = expected.keys().copied().collect();
+        let mut pending: HashSet<_> = expected.keys().copied().collect();
         let mut statement = db.prepare("SELECT id,hash FROM documents")?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
@@ -256,86 +256,32 @@ pub fn write(root: &Path, email: &Email, remaining: Option<u64>) -> AppResult<()
     }
     Ok(())
 }
+/// What the word indexes of `accounts` know about `query`, with how well each message answers when it is
+/// `ranked`. One read for each text of the query, however many messages there are.
+pub fn words(root: &Path, accounts: &[u32], query: &ParsedQuery, ranked: bool) -> AppResult<WordIndex> {
+    let mut index = WordIndex::new();
+    let phrases = query.phrases();
+    if phrases.is_empty() {
+        return Ok(index);
+    }
+    for account in accounts {
+        let Some(reader) = Reader::open(root, *account)? else { continue };
+        let holders = phrases
+            .iter()
+            .map(|phrase| Ok((phrase.clone(), reader.holders(phrase.0, &phrase.1)?)))
+            .collect::<AppResult<_>>()?;
+        let relevance = if ranked { reader.relevance(&query.words())? } else { HashMap::new() };
+        index.insert(*account, IndexedWords { contents: reader.contents()?, holders, relevance });
+    }
+    Ok(index)
+}
 pub struct Reader {
     db: Connection,
-    account: u32,
     file: PathBuf,
-    /// Every document's content hash, read once per reader (W2.3): one query
-    /// instead of one per message.
-    hashes: RefCell<Option<HashMap<i64, String>>>,
 }
-/// Regular mail search uses BM25 too, with filters before sorting/pagination.
-pub fn search(
-    root: &Path,
-    store: &Store,
-    query: &str,
-    account: Option<u32>,
-    now: i64,
-    sort: &str,
-) -> AppResult<Option<Vec<u64>>> {
-    let parsed =
-        ParsedQuery::parse_scoped(store, query, now, account).map_err(AppError::validation)?;
-    search_parsed(root, store, &parsed, account, sort)
-}
-pub fn search_parsed(
-    root: &Path,
-    store: &Store,
-    parsed: &ParsedQuery,
-    account: Option<u32>,
-    sort: &str,
-) -> AppResult<Option<Vec<u64>>> {
-    let mut readers = HashMap::new();
-    let mut ranked = Vec::new();
-    for owner in store
-        .accounts
-        .iter()
-        .filter(|owner| account.is_none_or(|id| id == owner.id))
-    {
-        if let Some(reader) = Reader::open(root, owner.id)? {
-            ranked.extend(reader.rank(store, parsed, store.emails.len())?);
-            readers.insert(owner.id, reader);
-        }
-    }
-    if readers.is_empty() {
-        return Ok(None);
-    }
-    let known: HashMap<_, _> = store.emails.iter().map(|email| (email.id, email)).collect();
-    ranked.sort_by(|a, b| {
-        a.1.total_cmp(&b.1)
-            .then_with(|| known[&b.0].date.cmp(&known[&a.0].date))
-            .then(b.0.cmp(&a.0))
-    });
-    let mut ids: Vec<_> = ranked.into_iter().map(|hit| hit.0).collect();
-    let mut seen: std::collections::HashSet<_> = ids.iter().copied().collect();
-    for email in store
-        .emails
-        .iter()
-        .filter(|email| account.is_none_or(|id| id == email.account_id))
-    {
-        let matched = match readers.get(&email.account_id) {
-            Some(reader) if reader.current(email)? => reader.matches(email, parsed, false)?,
-            _ => parsed.matches(email, store),
-        };
-        if matched && seen.insert(email.id) {
-            ids.push(email.id);
-        }
-    }
-    let nearest = matches!(sort, "nearest" | "closest")
-        || (sort.is_empty() && parsed.words().is_empty() && parsed.around_center().is_some());
-    if nearest {
-        ids.sort_by_key(|id| {
-            (
-                parsed.date_distance(known[id].date),
-                std::cmp::Reverse(known[id].date),
-                std::cmp::Reverse(*id),
-            )
-        });
-    } else if sort == "oldest" {
-        ids.sort_by_key(|id| (known[id].date, std::cmp::Reverse(*id)));
-    } else if matches!(sort, "date" | "newest") || parsed.words().is_empty() {
-        ids.sort_by_key(|id| std::cmp::Reverse((known[id].date, *id)));
-    }
-    Ok(Some(ids))
+/// A text as FTS5 looks for it: its words one after the other.
+fn phrase(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
 }
 impl Reader {
     pub fn open(root: &Path, account: u32) -> AppResult<Option<Self>> {
@@ -359,104 +305,42 @@ impl Reader {
         }
         db.execute_batch("PRAGMA cache_size=-8192; PRAGMA temp_store=FILE;")
             .map_err(error)?;
-        Ok(Some(Self { db, account, file, hashes: RefCell::new(None) }))
+        Ok(Some(Self { db, file }))
     }
-    fn failure(&self, failure: rusqlite::Error) -> AppError {
-        if rebuildable(&failure) {
-            let _ = std::fs::write(self.file.with_extension("repair"), b"");
-        }
-        error(failure)
-    }
-    pub fn current(&self, email: &Email) -> AppResult<bool> {
-        if self.hashes.borrow().is_none() {
-            let mut statement = self
-                .db
-                .prepare("SELECT id, hash FROM documents")
-                .map_err(|failure| self.failure(failure))?;
-            let rows = statement
-                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)))
-                .map_err(|failure| self.failure(failure))?
-                .filter_map(|row| row.map(|(id, hash)| hash.map(|hash| (id, hash))).transpose())
-                .collect::<Result<HashMap<_, _>, _>>()
-                .map_err(|failure| self.failure(failure))?;
-            *self.hashes.borrow_mut() = Some(rows);
-        }
-        let id = key(email.id)?;
-        let hashes = self.hashes.borrow();
-        let hash = hashes.as_ref().and_then(|hashes| hashes.get(&id));
-        Ok(email.account_id == self.account
-            && !email.storage_evicted
-            && email.search_index.version >= 3
-            && email.search_index.content_hash == email.remote_content_hash
-            && hash.map(String::as_str) == Some(email.remote_content_hash.as_str()))
-    }
-    fn contains(&self, id: u64, field: Option<&str>, text: &str) -> AppResult<bool> {
-        let phrase = format!(
-            "{}\"{}\"",
-            if field == Some("body") { "body : " } else { "" },
-            text.replace('"', "\"\"")
-        );
-        self.db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM terms WHERE terms MATCH ?1 AND rowid=?2)",
-                params![phrase, key(id)?],
-                |row| row.get(0),
-            )
-            .map_err(|failure| self.failure(failure))
-    }
-    pub fn matches(&self, email: &Email, parsed: &ParsedQuery, semantic: bool) -> AppResult<bool> {
-        let failure = RefCell::new(None);
-        let matched = parsed.indexed_matches(email, semantic, &|field, text| match self
-            .contains(email.id, field, text)
-        {
-            Ok(value) => value,
-            Err(e) => {
-                *failure.borrow_mut() = Some(e);
-                false
-            }
-        });
-        if let Some(error) = failure.into_inner() {
-            Err(error)
-        } else {
-            Ok(matched)
-        }
-    }
-    pub fn rank(
+    /// The rows of `sql`. A damaged index is marked, for the maintenance to make it again.
+    fn read<T, C: FromIterator<T>>(
         &self,
-        store: &Store,
-        parsed: &ParsedQuery,
-        limit: usize,
-    ) -> AppResult<Vec<(u64, f64)>> {
-        let expression = parsed
-            .words()
-            .iter()
-            .map(|word| format!("\"{}\"", word.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" OR ");
-        if expression.is_empty() {
-            return Ok(vec![]);
-        }
-        let mut statement=self.db.prepare("SELECT rowid,bm25(terms,5.0,3.0,2.0,1.0,1.0) AS relevance FROM terms WHERE terms MATCH ?1 ORDER BY relevance, rowid DESC").map_err(|failure|self.failure(failure))?;
-        let mut rows = statement
-            .query([expression])
-            .map_err(|failure| self.failure(failure))?;
-        let known: HashMap<_, _> = store.emails.iter().map(|email| (email.id, email)).collect();
-        let mut result = Vec::new();
-        while let Some(row) = rows.next().map_err(|failure| self.failure(failure))? {
-            let id = row
-                .get::<_, i64>(0)
-                .map_err(|failure| self.failure(failure))? as u64;
-            let Some(email) = known.get(&id) else {
-                continue;
-            };
-            if self.current(email)? && self.matches(email, parsed, false)? {
-                result.push((id, row.get(1).map_err(|failure| self.failure(failure))?));
+        sql: &str,
+        values: impl rusqlite::Params,
+        row: impl FnMut(&rusqlite::Row) -> rusqlite::Result<T>,
+    ) -> AppResult<C> {
+        let rows = || -> rusqlite::Result<C> { self.db.prepare(sql)?.query_map(values, row)?.collect() };
+        rows().map_err(|failure| {
+            if rebuildable(&failure) {
+                let _ = std::fs::write(self.file.with_extension("repair"), b"");
             }
-            if result.len() >= limit {
-                break;
-            }
+            error(failure)
+        })
+    }
+    /// The content that each message had when it was indexed (`glance::digest` of its hash).
+    pub fn contents(&self) -> AppResult<HashMap<u64, u64>> {
+        self.read("SELECT id, hash FROM documents", [], |row| {
+            Ok((row.get::<_, i64>(0)? as u64, digest(&row.get::<_, String>(1)?)))
+        })
+    }
+    fn holders(&self, body: bool, text: &str) -> AppResult<HashSet<u64>> {
+        let wanted = format!("{}{}", if body { "body : " } else { "" }, phrase(text));
+        self.read("SELECT rowid FROM terms WHERE terms MATCH ?1", [wanted], |row| Ok(row.get::<_, i64>(0)? as u64))
+    }
+    /// BM25 of the messages with any of `words`: a word in the subject counts five times one in the text.
+    fn relevance(&self, words: &[String]) -> AppResult<HashMap<u64, f64>> {
+        if words.is_empty() {
+            return Ok(HashMap::new());
         }
-        Ok(result)
+        let wanted = words.iter().map(|word| phrase(word)).collect::<Vec<_>>().join(" OR ");
+        self.read("SELECT rowid, bm25(terms, 5.0, 3.0, 2.0, 1.0, 1.0) FROM terms WHERE terms MATCH ?1", [wanted], |row| {
+            Ok((row.get::<_, i64>(0)? as u64, row.get(1)?))
+        })
     }
 }
 /// `Emails::sources` for the callers that work on files.
@@ -624,7 +508,7 @@ fn reconcile_with_reservation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{indexing::MessageIndexState, model::Account};
+    use crate::domain::{indexing::MessageIndexState, model::Account, retrieval::Search};
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Self {
@@ -684,6 +568,13 @@ mod tests {
             ..Default::default()
         }
     }
+    /// What `query` finds with the index of account 1.
+    fn search(root: &Path, store: &Store, query: &str) -> Vec<u64> {
+        let query = ParsedQuery::parse(store, query, 0).unwrap();
+        let words = &words(root, &[1], &query, true).unwrap();
+        let search = Search { store, query: &query, account: None, words, text: &|_| None };
+        search.run(query.order(""), false).unwrap().matches.iter().map(|found| found.id).collect()
+    }
     #[test]
     fn bm25_ranks_subjects_and_finds_online_only_bodies_with_filters() {
         let root = Fixture::new();
@@ -692,27 +583,15 @@ mod tests {
         write(&root.0, &a, None).unwrap();
         write(&root.0, &b, None).unwrap();
         let store = store(vec![a, b]);
-        let reader = Reader::open(&root.0, 1).unwrap().unwrap();
-        let query = ParsedQuery::parse(&store, "mercury from:alice@example.com", 0).unwrap();
-        let ranked = reader.rank(&store, &query, 10).unwrap();
-        assert_eq!(ranked[0].0, 1);
-        assert_eq!(ranked.len(), 2);
-        let phrase = ParsedQuery::parse(&store, "\"alpha beta\"", 0).unwrap();
-        assert_eq!(
-            reader
-                .rank(&store, &phrase, 10)
-                .unwrap()
-                .iter()
-                .map(|h| h.0)
-                .collect::<Vec<_>>(),
-            [1]
-        );
-        let wrong = ParsedQuery::parse(&store, "mercury from:bob@example.com", 0).unwrap();
-        assert!(reader.rank(&store, &wrong, 10).unwrap().is_empty());
-        let negative = ParsedQuery::parse(&store, "mercury -payment", 0).unwrap();
-        assert_eq!(reader.rank(&store, &negative, 10).unwrap()[0].0, 2);
-        let body = ParsedQuery::parse(&store, "body:payment", 0).unwrap();
-        assert!(reader.matches(&store.emails[0], &body, false).unwrap());
+        for (query, found) in [
+            ("mercury from:alice@example.com", &[1, 2][..]),
+            ("\"alpha beta\"", &[1]),
+            ("mercury from:bob@example.com", &[]),
+            ("mercury -payment", &[2]),
+            ("body:payment", &[1]),
+        ] {
+            assert_eq!(search(&root.0, &store, query), found, "{query}");
+        }
     }
     #[test]
     fn replacement_and_hash_checks_never_return_obsolete_terms_or_other_accounts() {
@@ -723,35 +602,16 @@ mod tests {
         e.remote_content_hash = "new".into();
         e.search_index.content_hash = "new".into();
         write(&root.0, &e, None).unwrap();
-        let store = store(vec![e]);
-        let reader = Reader::open(&root.0, 1).unwrap().unwrap();
-        assert!(
-            reader
-                .rank(
-                    &store,
-                    &ParsedQuery::parse(&store, "oldterm", 0).unwrap(),
-                    10
-                )
-                .unwrap()
-                .is_empty()
-        );
-        assert_eq!(
-            reader
-                .rank(
-                    &store,
-                    &ParsedQuery::parse(&store, "newterm", 0).unwrap(),
-                    10
-                )
-                .unwrap()
-                .len(),
-            1
-        );
-        let mut changed = store.emails[0].clone();
-        changed.remote_content_hash = "changed".into();
-        assert!(!reader.current(&changed).unwrap());
-        changed = store.emails[0].clone();
-        changed.account_id = 2;
-        assert!(!reader.current(&changed).unwrap());
+        let mut store = store(vec![e]);
+        assert!(search(&root.0, &store, "oldterm").is_empty());
+        assert_eq!(search(&root.0, &store, "newterm"), [1]);
+        assert_eq!(search(&root.0, &store, "body:old"), [1]);
+        // The index says nothing of a content it did not read, nor of a message of another account.
+        store.emails[0].remote_content_hash = "changed".into();
+        assert!(search(&root.0, &store, "body:old").is_empty());
+        store.emails[0].remote_content_hash = "new".into();
+        store.emails[0].account_id = 2;
+        assert!(search(&root.0, &store, "body:old").is_empty());
     }
     #[test]
     fn contentless_index_accounts_for_disk_and_removes_evicted_messages() {
@@ -777,19 +637,7 @@ mod tests {
         );
         store.emails[0].storage_evicted = true;
         reconcile(&root.0, &store).unwrap();
-        let reader = Reader::open(&root.0, 1).unwrap().unwrap();
-        assert_eq!(
-            reader
-                .rank(
-                    &store,
-                    &ParsedQuery::parse(&store, "retainedterm", 0).unwrap(),
-                    10
-                )
-                .unwrap()
-                .len(),
-            1
-        );
-        drop(reader);
+        assert_eq!(search(&root.0, &store, "retainedterm"), [2]);
         store.emails[1].storage_evicted = true;
         reconcile(&root.0, &store).unwrap();
         assert!(!path(&root.0, 1).exists());

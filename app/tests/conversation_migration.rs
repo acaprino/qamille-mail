@@ -3,6 +3,7 @@
 //! has a server, a network or a model to ask.
 use qamille::{
     application::{indexing_ports::IndexContent, ports::*},
+    domain::search::ParsedQuery,
     infrastructure::{
         fake_compute::{FakeCompute, Inferences},
         gateways::LocalSearch,
@@ -182,7 +183,7 @@ fn c9_an_archive_gets_its_conversations_and_keeps_everything_else() {
     // `i64::MAX`, which the ids given out one by one never reach.
     let mut kept = kept;
     kept.emails.retain(|email| i64::try_from(email.id).is_ok());
-    let hits = search.search(&kept, "totale del preventivo PRV-418", 10).unwrap();
+    let hits = search.search(&kept, &ParsedQuery::parse(&kept, "totale del preventivo PRV-418", 0).unwrap(), 10).unwrap().hits;
     assert!(hits.iter().any(|hit| hit.email_id == id::QUOTE), "{:?}", hits.iter().map(|hit| hit.email_id).collect::<Vec<_>>());
     assert_eq!(compute.inferences(), Inferences { queries: work.queries + 1, ..work });
 }

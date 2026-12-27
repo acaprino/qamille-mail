@@ -811,8 +811,8 @@ impl SearchGateway for ReadySearch {
             warnings: vec![],
         })
     }
-    fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
-        Ok(vec![])
+    fn search(&self, _: &Store, _: &qamille::domain::search::ParsedQuery, _: usize) -> AppResult<SearchReport> {
+        Ok(SearchReport::default())
     }
     fn installed(&self) -> bool {
         true

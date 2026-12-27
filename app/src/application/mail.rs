@@ -6,12 +6,14 @@ use super::reader_cache::{PreloadKey, ReaderCache};
 pub use super::reader_cache::{PRELOAD_BYTES, PRELOAD_ENTRIES, PRELOAD_ENTRY_BYTES, PreloadStats};
 use crate::domain::activity::{ActivityKind, NewActivity, code};
 use crate::domain::contact_view::Correspondent;
-use crate::domain::conversation::{self, REPLY_CAP, View, conversation_ids, reply_tree};
+use crate::domain::conversation::{self, REPLY_CAP, View, reply_tree};
 use crate::domain::listing::{self, List, Range};
-use crate::domain::{search, sync_merge};
+use crate::domain::retrieval::{self, Coverage, Match, Results, Search};
+use crate::domain::search::{self, Order};
+use crate::domain::sync_merge;
 use crate::domain::{
     actions,
-    emails::{Emails, Parts, SharedEmail, Which},
+    emails::{Emails, Parts, SharedEmail},
     glance::mark,
     mail_identity::{content_revision, same_message},
     message_rule,
@@ -306,7 +308,8 @@ fn normalized_person(value: &str) -> (String, String) {
 }
 
 
-fn matching_snippet(email: &Email, words: &[String], it: bool) -> (String, String) {
+/// The words of a search where the text of `email` has them, or the text of one of its files, and which.
+fn matching_snippet(email: &Email, words: &[String], it: bool) -> Option<(String, String)> {
     let excerpt = |text: &str| {
         let lower = search::normalized_text(text);
         let pos = words.iter().filter_map(|w| lower.find(w.as_str())).min()?;
@@ -324,36 +327,13 @@ fn matching_snippet(email: &Email, words: &[String], it: bool) -> (String, Strin
             }
         ))
     };
-    if !words.is_empty() && let Some(snippet) = excerpt(&email.body) {
-        return (
-            snippet,
-            if it { "Nel testo" } else { "In message text" }.into(),
-        );
+    if let Some(snippet) = excerpt(&email.body) {
+        return Some((snippet, if it { "Nel testo" } else { "In message text" }.into()));
     }
-    for attachment in crate::domain::pec::files(email) {
-        if words.is_empty() {
-            break;
-        }
-        if let Some(snippet) = attachment.inline_text.as_deref().and_then(excerpt) {
-            return (
-                snippet,
-                format!(
-                    "{}: {}",
-                    if it { "Allegato" } else { "Attachment" },
-                    attachment.name
-                ),
-            );
-        }
-    }
-    (
-        email.snippet(180),
-        if it {
-            "Corrisponde ai filtri"
-        } else {
-            "Matches the filters"
-        }
-        .into(),
-    )
+    crate::domain::pec::files(email).find_map(|file| {
+        let snippet = file.inline_text.as_deref().and_then(excerpt)?;
+        Some((snippet, format!("{}: {}", if it { "Allegato" } else { "Attachment" }, file.name)))
+    })
 }
 
 #[derive(Clone)]
@@ -582,112 +562,91 @@ impl MailService {
         })
     }
     fn search_page(&self, q: &MailQuery) -> AppResult<MailPage> {
-        // The shared snapshot, copied only when something must change in it:
-        // pending actions to project, regional fallbacks, attachment text.
-        let shared = self.context.read_shared()?;
-        let now = self.context.clock.now();
+        // One state of the mail for the search, the conversations and the rows.
+        let store = crate::domain::undo::project_shared(self.context.repository.read_pinned()?);
         // The regional values resolved by the clock (the system ones for empty settings) are
         // passed to the parser and the snippets: no copy of the store just to hold them.
-        let regional = self.context.clock.regional(&shared.settings);
-        let mut owned = crate::domain::undo::has_pending(&shared)
-            .then(|| crate::domain::undo::project((*shared).clone()));
+        let regional = self.context.clock.regional(&store.settings);
         let parsed = search::ParsedQuery::parse_regional(
-            owned.as_ref().unwrap_or(&shared), &q.search, now, q.account_id,
-            &regional.time_zone, &regional.locale,
+            &store, &q.search, self.context.clock.now(), q.account_id, &regional.time_zone, &regional.locale,
         ).map_err(AppError::validation)?;
-        let wants_text = parsed.needs_attachment_content();
-        if wants_text && owned.is_none() {
-            owned = Some((*shared).clone());
-        }
-        if let Some(store) = owned.as_mut().filter(|_| wants_text) {
-            for email in store
-                .emails
-                .iter_mut()
-                .filter(|e| q.account_id.is_none_or(|id| id == e.account_id))
-            {
-                let original = crate::domain::pec::original_at(email);
-                for (at, attachment) in email.attachments.iter_mut().enumerate() {
-                    if attachment.inline_text.is_none() && Some(at) != original {
-                        attachment.inline_text =
-                            self.context.attachments.read_text(attachment).ok();
-                    }
-                }
-            }
-        }
-        let store: &crate::model::Store = owned.as_ref().unwrap_or(&shared);
-        let indexed = match &self.search_index {
-            Some(index) => index.lexical_search(store, &parsed, q.account_id, &q.sort)?,
-            None => None,
+        let order = parsed.order(&q.sort);
+        let words = match &self.search_index {
+            Some(index) => index.words(&retrieval::accounts(&store, &parsed, q.account_id), &parsed, order == Order::Relevance)?,
+            None => Default::default(),
         };
-        let mut ids = indexed.unwrap_or_else(|| search::execute_parsed(store, &parsed, q.account_id, &q.sort));
+        let text = |file: &crate::model::Attachment| self.context.attachments.read_text(file).ok();
+        let search = Search { store: &store, query: &parsed, account: q.account_id, words: &words, text: &text };
+        let Results { matches: mut found, coverage, .. } = search.run(order, false)?;
         // Rows the provider search found for this very search: their body is
         // not on this computer, so only the server could tell they match.
-        let found = self.server_results.lock().ok().and_then(|results| results.get(&self.search_key(store, &q.search, q.account_id)).map(|r| r.ids.clone()));
-        if let Some(found) = found {
-            let known: std::collections::HashSet<u64> = ids.iter().copied().collect();
+        let on_server = self.server_results.lock().ok().and_then(|results| results.get(&self.search_key(&store, &q.search, q.account_id)).map(|r| r.ids.clone()));
+        if let Some(mut on_server) = on_server {
+            let known: std::collections::HashSet<u64> = found.iter().map(|found| found.id).collect();
+            on_server.retain(|id| !known.contains(id));
             // Local state still decides: a result moved to the Trash here, or no
             // longer a task, leaves the results like any other row.
-            let mut extra: Vec<&Email> = found.iter().filter(|id| !known.contains(id)).filter_map(|id| store.email(*id))
-                .filter(|e| q.account_id.is_none_or(|a| a == e.account_id))
-                .filter(|e| parsed.server_result_matches(e)).collect();
-            extra.sort_by_key(|e| (std::cmp::Reverse(e.date), std::cmp::Reverse(e.id)));
-            ids.extend(extra.into_iter().map(|e| e.id));
-            if matches!(q.sort.as_str(), "date" | "newest" | "oldest") {
-                let dates: std::collections::HashMap<u64, i64> = ids.iter().filter_map(|id| store.email(*id).map(|e| (*id, e.date))).collect();
-                ids.sort_by_key(|id| (std::cmp::Reverse(dates.get(id).copied().unwrap_or(0)), std::cmp::Reverse(*id)));
-                if q.sort == "oldest" { ids.reverse(); }
-            }
+            let extra = store.emails.pick(&on_server, Parts::Heads)?;
+            let extra = extra.iter().filter(|e| q.account_id.is_none_or(|a| a == e.account_id) && parsed.server_result_matches(e));
+            found.extend(extra.map(|e| Match::of_server(e, &parsed)));
+            retrieval::sort(&mut found, order);
         }
-        let ranks: std::collections::HashMap<u64, usize> = ids.iter().enumerate().map(|(rank, id)| (*id, rank)).collect();
-        let mut info = self.search_info(store, &q.search, q.account_id, now, &parsed)?;
+        let mut info = self.search_info(&store, &q.search, q.account_id, &parsed, coverage)?;
         if regional.warning.is_some() {
             info.notice.clone_from(&regional.warning);
         }
-        let mut mails: Vec<&Email> = store
-            .emails
-            .iter()
-            .filter(|e| q.account_id.is_none_or(|a| a == e.account_id) && ranks.contains_key(&e.id))
-            .collect();
-        mails.sort_by_key(|e| ranks.get(&e.id));
-        // A pin holds the whole conversation at the top: every message of a conversation with a pinned one
-        // is in Pins, also a reply that arrived after the pin.
-        let conversations = conversation_ids(&store.emails);
-        let pinned: std::collections::HashSet<u64> = store
-            .emails
-            .iter()
-            .filter(|e| conversation::holds_pin(&[*e]))
-            .map(|e| conversations[&e.id])
-            .collect();
+        let ids: Vec<u64> = found.iter().map(|found| found.id).collect();
+        let limit = page_limit(q);
+        let page = |rows: usize| q.offset.min(rows)..q.offset.saturating_add(limit).min(rows);
         // By conversation, the matches of each one go under the first; a search stays a flat list of
         // matches (ADR-0010).
-        let mut positions = std::collections::HashMap::new();
-        let mut groups: Vec<Vec<&Email>> = Vec::new();
-        for email in mails {
-            let index = match q.threads {
-                true => *positions.entry(conversations[&email.id]).or_insert(groups.len()),
-                false => groups.len(),
-            };
-            if index == groups.len() {
-                groups.push(Vec::new());
+        let conversations = listing::Conversations::of(&store.emails, q.account_id, if q.threads { &ids } else { &ids[page(ids.len())] })?;
+        let mut groups: Vec<Vec<u64>> = Vec::new();
+        if q.threads {
+            let mut places = std::collections::HashMap::new();
+            for id in ids {
+                let at = *places.entry(conversations.number(id)).or_insert(groups.len());
+                if at == groups.len() {
+                    groups.push(Vec::new());
+                }
+                groups[at].push(id);
             }
-            groups[index].push(email);
+        } else {
+            groups.extend(ids.into_iter().map(|id| vec![id]));
         }
         let total = groups.len();
-        let limit = page_limit(q);
-        let end = q.offset.saturating_add(limit);
-        let items = groups
+        let range = page(total);
+        let end = range.end;
+        let shown = &groups[range];
+        let mains: Vec<u64> = shown.iter().map(|members| members[0]).collect();
+        let anchors = if q.threads { conversations.anchors(&store.emails, q.account_id, &mains)? } else { Default::default() };
+        let heads: std::collections::HashMap<u64, SharedEmail> =
+            store.emails.pick(&shown.concat(), Parts::Heads)?.into_iter().map(|email| (email.id, email)).collect();
+        let terms = parsed.words();
+        let it = regional.locale.starts_with("it");
+        let mut rows = std::collections::HashMap::new();
+        store.emails.read_each(&mains, |mut main| {
+            let mut summary = EmailSummary::from(&*main).with_revision(&main);
+            summary.date = main.date;
+            // The files are read only when the text does not say why the message is here.
+            (summary.snippet, summary.match_reason) = matching_snippet(&main, &terms, it)
+                .or_else(|| {
+                    search.read_files(&mut main);
+                    matching_snippet(&main, &terms, it)
+                })
+                .unwrap_or_else(|| (main.snippet(180), if it { "Corrisponde ai filtri" } else { "Matches the filters" }.into()));
+            rows.insert(main.id, summary);
+        })?;
+        let items = shown
             .iter()
-            .skip(q.offset)
-            .take(limit)
             .filter_map(|members| {
                 let main = members[0];
-                let name = conversations[&main.id];
-                let row = conversation::row(members, pinned.contains(&name))?;
-                let mut summary = EmailSummary::from(main).with_revision(main);
-                summary.date = main.date;
-                summary.match_terms = parsed.words();
-                (summary.snippet, summary.match_reason) =
-                    matching_snippet(main, &summary.match_terms, regional.locale.starts_with("it"));
+                let members: Vec<&Email> = members.iter().filter_map(|id| heads.get(id)).map(|email| &**email).collect();
+                // A pin holds the whole conversation at the top: every message of a conversation with a
+                // pinned one is in Pins, also a reply that arrived after the pin.
+                let row = conversation::row(&members, conversations.pinned(main))?;
+                let mut summary = rows.remove(&main)?;
+                summary.match_terms.clone_from(&terms);
                 summary.pinned = row.pinned;
                 summary.section = row.section.label().into();
                 if q.threads {
@@ -700,7 +659,7 @@ impl MailService {
                             summary.labels.push(label.clone());
                         }
                     }
-                    summary.conversation_id = name;
+                    summary.conversation_id = anchors.get(&main).copied().unwrap_or(main);
                 }
                 Some(summary)
             })
@@ -768,8 +727,8 @@ impl MailService {
         store: &crate::model::Store,
         text: &str,
         account_id: Option<u32>,
-        _now: i64,
         parsed: &search::ParsedQuery,
+        found: Coverage,
     ) -> AppResult<SearchInfo> {
         let regional = self.context.clock.regional(&store.settings);
         let locale = regional.locale;
@@ -808,22 +767,15 @@ impl MailService {
             .filter(|a| scope.contains(&a.id) && self.context.mail.capabilities(a).remote_search)
             .map(|a| a.id)
             .collect();
-        let (mut local, mut to_index, mut indexed, mut far) = (0usize, 0usize, 0usize, false);
+        let (mut local, mut to_index, mut indexed) = (0usize, 0usize, 0usize);
         store.emails.glances(account_id, |e| {
             local += usize::from(scope.contains(&e.account_id));
-            far |= e.has(mark::REMOTE_ONLY);
             if indexable.contains(&e.account_id) {
                 to_index += 1;
                 indexed += usize::from(e.index_version == crate::domain::indexing::VERSION && !e.has(mark::INDEX_PARTIAL));
             }
         })?;
-        let mut has_unreadable = parsed.needs_content() && far;
-        if parsed.needs_attachment_content() && !has_unreadable {
-            store.emails.walk(account_id, Which::All, Parts::Whole, |e| {
-                has_unreadable = crate::domain::pec::files(e).any(|a| a.inline_text.as_ref().is_none_or(|t| t.is_empty()));
-                !has_unreadable
-            })?;
-        }
+        let has_unreadable = found.words < found.messages;
         let text_missing = history_complete && parsed.needs_content() && indexed < to_index;
         let notice = if let Some(warning) = regional.warning {
             Some(warning)

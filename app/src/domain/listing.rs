@@ -239,6 +239,48 @@ fn counts(row: &conversation::Row) -> Totals {
     Totals { rows: 1, unread: row.unread, priority: (row.unread > 0 && row.section == Section::Priority).into() }
 }
 
+/// The conversations that some messages are in, by number: what a list of results says of them.
+pub struct Conversations {
+    of: HashMap<u64, i64>,
+    pinned: HashSet<i64>,
+    /// Whether the numbers are those of the archive. The others are the message a conversation is named after.
+    kept: bool,
+}
+impl Conversations {
+    /// The ones of the messages `ids`, all of `account` when it is given.
+    pub fn of(emails: &Emails, account: Option<u32>, ids: &[u64]) -> Result<Self, Unreadable> {
+        if let Some((source, accounts, _)) = emails.kept_lists(account)
+            && source.keeps_lists(accounts.as_deref())?
+        {
+            let pins = emails.ids(account, Which::Pinned, |email| holds_pin(&[email]))?;
+            let pinned = source.conversations_of(&pins)?.into_values().collect();
+            return Ok(Self { of: source.conversations_of(ids)?, pinned, kept: true });
+        }
+        let mail = emails.select(account, Which::All, Parts::Heads, |_| true)?;
+        let of: HashMap<u64, i64> = conversation_ids(&mail).into_iter().map(|(id, name)| (id, name as i64)).collect();
+        let pinned = mail.iter().filter(|email| holds_pin(&[&***email])).map(|email| of[&email.id]).collect();
+        Ok(Self { of, pinned, kept: false })
+    }
+    pub fn number(&self, id: u64) -> Option<i64> {
+        self.of.get(&id).copied()
+    }
+    /// Whether a pin holds the whole conversation of this message at the top.
+    pub fn pinned(&self, id: u64) -> bool {
+        self.number(id).is_some_and(|number| self.pinned.contains(&number))
+    }
+    /// The message that the conversation of each of `ids` is named after.
+    pub fn anchors(&self, emails: &Emails, account: Option<u32>, ids: &[u64]) -> Result<HashMap<u64, u64>, Unreadable> {
+        let numbers: Vec<(u64, i64)> = ids.iter().filter_map(|id| Some((*id, self.number(*id)?))).collect();
+        let Some((source, ..)) = emails.kept_lists(account).filter(|_| self.kept) else {
+            return Ok(numbers.into_iter().map(|(id, number)| (id, number as u64)).collect());
+        };
+        let wanted: Vec<i64> = numbers.iter().map(|(_, number)| *number).collect();
+        let named: HashMap<i64, u64> =
+            source.conversations(&wanted)?.into_iter().map(|(number, conversation)| (number, conversation.anchor)).collect();
+        Ok(numbers.into_iter().filter_map(|(id, number)| Some((id, *named.get(&number)?))).collect())
+    }
+}
+
 /// `Conversation::revision` of the conversation of `email`, as `page` gives it now.
 pub fn revision(emails: &Emails, email: &Email) -> Result<String, Unreadable> {
     if let Some((source, accounts, _)) = emails.kept_lists(Some(email.account_id)) {

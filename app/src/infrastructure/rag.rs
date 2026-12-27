@@ -7,9 +7,12 @@ use crate::application::compute::{self, ComputeGateway, EmbeddingItem, codes};
 use crate::application::{AppError, AppResult};
 use crate::attach;
 use crate::domain::embedding::{EmbeddingProfile, Metric, Role};
-use crate::model::{Email, Store};
+use crate::domain::glance::digest;
+use crate::domain::retrieval::{self, Candidate, Coverage, Search};
+use crate::domain::search::ParsedQuery;
+use crate::model::Store;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 pub const RRF_K: f64 = 60.0; // usual constant for rank fusion
@@ -81,76 +84,58 @@ pub fn fuse(semantic: &[Hit], keyword: &[u64], limit: usize) -> Vec<Hit> {
         .collect()
 }
 
-/// The best hits, and what they do not cover: `None` when nothing is missing, else why the results
-/// are words only (D8: the compute server is unreachable, the device was unlinked, another model)
-/// or which vectors could not be compared. The search itself never fails for that.
-pub fn search_disk_reported(store: &Store, query: &str, limit: usize, compute: &dyn ComputeGateway) -> Result<(Vec<Hit>, Option<AppError>), String> {
-    search_disk_at(&Store::data_dir(), store, query, limit, compute)
+/// What a search found: see [`crate::application::ports::SearchReport`].
+pub struct Report {
+    pub hits: Vec<Hit>,
+    pub coverage: Coverage,
+    /// `None` when nothing is missing, else why the results are words only (D8: the compute server is
+    /// unreachable, the device was unlinked, another model) or which vectors could not be compared.
+    pub missing: Option<AppError>,
 }
 
-fn search_disk_at(root: &Path, store: &Store, query: &str, limit: usize, compute: &dyn ComputeGateway) -> Result<(Vec<Hit>, Option<AppError>), String> {
-    let mut prepared = store.clone();
-    super::search_support::resolve_region(&mut prepared);
-    let store = &prepared;
-    let parsed = crate::domain::search::ParsedQuery::parse(store, query, crate::model::now_ts())?;
-    let words = parsed.semantic_words();
-    let mut readers=HashMap::new();
-    let mut lexical=Vec::new();
-    for account in &store.accounts {
-        if let Some(reader)=super::lexical_index::Reader::open(root,account.id).map_err(|e|e.message)? {
-            lexical.extend(reader.rank(store,&parsed,limit).map_err(|e|e.message)?);
-            readers.insert(account.id,reader);
-        }
+/// The best hits for `query` among the messages of `store`, and what they do not cover. The search
+/// itself never fails for that.
+pub fn search_disk_reported(store: &Store, query: &ParsedQuery, limit: usize, compute: &dyn ComputeGateway) -> Result<Report, String> {
+    let root = &Store::data_dir();
+    let question = query.semantic_words();
+    let meaning = !question.trim().is_empty();
+    let words = super::lexical_index::words(root, &retrieval::accounts(store, query, None), query, true).map_err(|error| error.message)?;
+    let search = Search { store, query, account: None, words: &words, text: &super::search_support::cached_attachment_text };
+    let found = search.run(query.order(""), meaning).map_err(|error| error.0)?;
+    let keyword: Vec<u64> = found.matches.iter().map(|found| found.id).collect();
+    let mut coverage = found.coverage;
+    if !meaning {
+        return Ok(Report { hits: fuse(&[], &keyword, limit), coverage, missing: None });
     }
-    lexical.sort_by(|a,b|a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
-    let ranked_ids: HashSet<_> = lexical.iter().map(|(id, _)| *id).collect();
-    let mut allowed = HashMap::new();
-    let mut fallback = Vec::new();
-    let terms = parsed.words();
-    for email in &store.emails {
-        let reader=readers.get(&email.account_id);
-        let indexed=match reader {Some(reader)=>reader.current(email).map_err(|e|e.message)?,None=>false};
-        if indexed {
-            let reader=reader.unwrap();
-            if reader.matches(email,&parsed,true).map_err(|e|e.message)? {allowed.insert(email.id, email);}
-            if reader.matches(email,&parsed,false).map_err(|e|e.message)? && !ranked_ids.contains(&email.id) {fallback.push((email.id,0,email.date));}
-        } else {
-            let candidate=super::search_support::prepare_email(email,&parsed);
-            if parsed.matches(&candidate,store) {fallback.push((email.id,crate::rules::score(&candidate,&terms),email.date));}
-            if parsed.semantic_matches(&candidate,store) {allowed.insert(email.id, email);}
-        }
-    }
-    fallback.sort_by_key(|&(id,score,date)|std::cmp::Reverse((score,date,id)));
-    let mut keyword:Vec<_>=lexical.into_iter().map(|(id,_)|id).collect();
-    keyword.extend(fallback.into_iter().map(|(id,_,_)|id));
-    if words.trim().is_empty() {return Ok((fuse(&[],&keyword,limit),None));}
-    let (best, warning) = by_meaning(root, &allowed, &words, limit, compute).unwrap_or_else(|error| (Vec::new(), Some(error)));
+    let (best, compared, missing) =
+        by_meaning(root, found.candidates, &question, limit, compute).unwrap_or_else(|error| (Vec::new(), 0, Some(error)));
+    coverage.meaning = Some(compared);
     let mut hits = fuse(&best, &keyword, limit);
     hydrate_hits(store, &mut hits);
-    Ok((hits, warning))
+    Ok(Report { hits, coverage, missing })
 }
 
-/// The best passage of each of the `allowed` messages closest to `words`, and what could not be
-/// compared. The question is embedded once, whatever the number of accounts, and only when some
-/// message has vectors of the server's space.
-fn by_meaning(root: &Path, allowed: &HashMap<u64, &Email>, words: &str, limit: usize, compute: &dyn ComputeGateway) -> AppResult<(Vec<Hit>, Option<AppError>)> {
+/// The closest messages, how many were compared and what could not be.
+type Compared = (Vec<Hit>, usize, Option<AppError>);
+
+/// The best passage of each of the `candidates` closest to `words`. The question is embedded once,
+/// whatever the number of accounts, and only when some message has vectors of the server's space.
+fn by_meaning(root: &Path, mut candidates: Vec<Candidate>, words: &str, limit: usize, compute: &dyn ComputeGateway) -> AppResult<Compared> {
+    // Account by account, in the order of its file.
+    candidates.sort_unstable_by_key(|candidate| (candidate.account_id, candidate.id));
     let profile = compute.embedding_profile()?;
-    match ranked_passages(root, allowed, words, limit, compute, &profile) {
+    match ranked_passages(root, &candidates, words, limit, compute, &profile) {
         // The server changed its model in between: once more, with the vectors of the new one.
-        Err(error) if error.code == codes::PROFILE_CHANGED => ranked_passages(root, allowed, words, limit, compute, &compute.embedding_profile()?),
+        Err(error) if error.code == codes::PROFILE_CHANGED => ranked_passages(root, &candidates, words, limit, compute, &compute.embedding_profile()?),
         ranked => ranked,
     }
 }
 
-fn ranked_passages(root: &Path, allowed: &HashMap<u64, &Email>, words: &str, limit: usize, compute: &dyn ComputeGateway, profile: &EmbeddingProfile) -> AppResult<(Vec<Hit>, Option<AppError>)> {
-    let mut by_account: HashMap<u32, Vec<&Email>> = HashMap::new();
-    for email in allowed.values().filter(|email| !email.storage_evicted) {
-        by_account.entry(email.account_id).or_default().push(email);
-    }
+fn ranked_passages(root: &Path, candidates: &[Candidate], words: &str, limit: usize, compute: &dyn ComputeGateway, profile: &EmbeddingProfile) -> AppResult<Compared> {
     let (mut unreadable, mut others, mut mismatch) = (false, super::vector_index::adopting(root), None);
     let mut indexes = Vec::new();
-    for (account, emails) in by_account {
-        let opened = super::vector_index::VectorIndex::open(root, account).and_then(|index| {
+    for messages in candidates.chunk_by(|a, b| a.account_id == b.account_id) {
+        let opened = super::vector_index::VectorIndex::open(root, messages[0].account_id).and_then(|index| {
             index.map(|index| index.comparable(&profile.space).map(|comparable| (index, comparable))).transpose()
         });
         match opened {
@@ -158,7 +143,7 @@ fn ranked_passages(root: &Path, allowed: &HashMap<u64, &Email>, words: &str, lim
                 unreadable |= comparable.unreadable;
                 others |= comparable.others;
                 mismatch = mismatch.or(index.check(&profile.space).err());
-                indexes.extend(comparable.space.map(|space| (index, space, emails)));
+                indexes.extend(comparable.space.map(|space| (index, space, messages)));
             }
             Ok(None) => {}
             Err(error) if error.code == compute::INDEX_UNREADABLE => unreadable = true,
@@ -172,15 +157,14 @@ fn ranked_passages(root: &Path, allowed: &HashMap<u64, &Email>, words: &str, lim
     };
     if indexes.is_empty() {
         // Nothing to compare the question with: it does not leave this computer.
-        return Ok((Vec::new(), mismatch.or(missing(unreadable))));
+        return Ok((Vec::new(), 0, mismatch.or(missing(unreadable))));
     }
     let question = compute.embed(profile, Role::Query, &[EmbeddingItem { title: "", text: words }])?.pop().ok_or_else(|| compute::invalid_answer("no vector"))?;
     let mut best: Vec<Hit> = Vec::new();
-    for (index, space, mut emails) in indexes {
-        // In the order of the file.
-        emails.sort_unstable_by_key(|email| email.id);
-        for email in emails {
-            let closest = match index.closest(space, &profile.space, email.id, &question) {
+    let mut compared = 0;
+    for (index, space, messages) in indexes {
+        for message in messages {
+            let closest = match index.closest(space, &profile.space, message.id, &question) {
                 Ok(Some(closest)) => closest,
                 Ok(None) => continue,
                 Err(error) if error.code == compute::INDEX_UNREADABLE => {
@@ -190,15 +174,12 @@ fn ranked_passages(root: &Path, allowed: &HashMap<u64, &Email>, words: &str, lim
                 Err(error) => return Err(error),
             };
             // The vectors of a content that is no longer this one say nothing about the message.
-            let current = if closest.content_hash.is_empty() {
-                email.search_index.version < 2 || email.search_index.content_hash == email.remote_content_hash
-            } else {
-                closest.content_hash == email.remote_content_hash
-            };
+            let current = if closest.content_hash.is_empty() { message.indexed } else { digest(&closest.content_hash) == message.content };
             if current {
+                compared += 1;
                 let quotable = closest.end > closest.start && closest.source_hash != [0; 32];
                 retain_ranked_hit(&mut best, Hit {
-                    email_id: email.id,
+                    email_id: message.id,
                     attachment_id: closest.attachment_id,
                     score: closest.score,
                     passage: String::new(),
@@ -211,7 +192,7 @@ fn ranked_passages(root: &Path, allowed: &HashMap<u64, &Email>, words: &str, lim
     if let Some(top) = best.first().map(|hit| hit.score).filter(|_| profile.space.metric == Metric::Cosine) {
         best.retain(|hit| hit.score >= top - SCORE_WINDOW);
     }
-    Ok((best, missing(unreadable)))
+    Ok((best, compared, missing(unreadable)))
 }
 
 /// Keeps `best` as the `limit` closest messages, the closest first.
@@ -298,6 +279,7 @@ pub fn context_from_hits(store: &Store, hits: &[Hit]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Email;
 
     fn hit(id: u64, score: f32) -> Hit {
         Hit {

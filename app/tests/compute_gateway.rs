@@ -6,6 +6,7 @@ use qamille::application::compute::codes;
 use qamille::application::indexing_ports::{IndexContent, IndexMedia};
 use qamille::application::ports::SearchGateway;
 use qamille::domain::model::{Account, Attachment, Email, Store};
+use qamille::domain::search::ParsedQuery;
 use qamille::infrastructure::compute_factory;
 use qamille::infrastructure::fake_compute::FakeCompute;
 use qamille::infrastructure::gateways::LocalSearch;
@@ -62,7 +63,7 @@ fn indexing_and_search_go_through_the_compute_gateway() {
     assert!(calls.iter().any(|c| c == "chunks"), "{calls:?}");
     assert!(calls.iter().any(|c| c.starts_with("documents:")), "passages are embedded in batches: {calls:?}");
 
-    let hits = search.search(&store, "bonifico pagata ottobre", 10).unwrap();
+    let hits = search.search(&store, &ParsedQuery::parse(&store, "bonifico pagata ottobre", 0).unwrap(), 10).unwrap().hits;
     assert_eq!(hits.first().map(|h| h.email_id), Some(1), "the closest passage wins");
     assert!(hits.first().is_some_and(|hit| hit.passage.contains("pagata")), "the passage is quoted from its verified source");
     assert!(fake.calls().iter().any(|c| c == "query"));
@@ -94,7 +95,7 @@ fn indexing_and_search_go_through_the_compute_gateway() {
     assert_eq!(search.index_document(&store, &content(&paused), &cancel).err().expect("a failure").code, "external");
     // Without vectors for the query, search keeps the exact-word results.
     *fake.fail.lock().unwrap() = Some((codes::UNREACHABLE, "down".into()));
-    let lexical = search.search(&store, "Cefalù", 10).unwrap();
+    let lexical = search.search(&store, &ParsedQuery::parse(&store, "Cefalù", 0).unwrap(), 10).unwrap().hits;
     assert_eq!(lexical.first().map(|h| h.email_id), Some(2));
     *fake.fail.lock().unwrap() = None;
 
@@ -142,7 +143,7 @@ fn indexing_and_search_go_through_the_compute_gateway() {
     std::fs::write(Store::path(), serde_json::to_vec(&store).unwrap()).unwrap();
     let report = search.index_lexical(&store, &content(&words_only), &cancel).unwrap();
     assert!(report.indexed, "the words part needs no server");
-    let hits = search.search(&store, "falegname", 10).unwrap();
+    let hits = search.search(&store, &ParsedQuery::parse(&store, "falegname", 0).unwrap(), 10).unwrap().hits;
     assert_eq!(hits.first().map(|h| h.email_id), Some(6), "found by words without a server");
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -363,8 +363,8 @@ fn historical_index_content_reconciles_pending_sent_before_normal_sync() {
     }
     struct Search;
     impl SearchGateway for Search {
-        fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
-            Ok(vec![])
+        fn search(&self, _: &Store, _: &qamille::domain::search::ParsedQuery, _: usize) -> AppResult<SearchReport> {
+            Ok(SearchReport::default())
         }
         fn installed(&self) -> bool {
             true

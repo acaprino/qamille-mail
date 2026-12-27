@@ -1209,7 +1209,7 @@ mod tests {
     use crate::{
         application::ports::{
             AttachmentGateway, Clock, EventSink, MailGateway, OutgoingMessage, RemoteAction,
-            SearchHit, SecretStore, SyncBatch,
+            SearchReport, SecretStore, SyncBatch,
         },
         domain::model::{Attachment, Store},
         infrastructure::repository::MemoryRepository,
@@ -1309,8 +1309,8 @@ mod tests {
     }
     struct ReadySearch;
     impl SearchGateway for ReadySearch {
-        fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
-            Ok(vec![])
+        fn search(&self, _: &Store, _: &crate::domain::search::ParsedQuery, _: usize) -> AppResult<SearchReport> {
+            Ok(SearchReport::default())
         }
         fn installed(&self) -> bool {
             true
@@ -1837,8 +1837,8 @@ mod tests {
             self.words.lock().unwrap().push(content.email.id);
             Ok(DocumentIndexReport { indexed: true, warnings: vec![] })
         }
-        fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
-            Ok(vec![])
+        fn search(&self, _: &Store, _: &crate::domain::search::ParsedQuery, _: usize) -> AppResult<SearchReport> {
+            Ok(SearchReport::default())
         }
         fn installed(&self) -> bool {
             self.installed.load(Ordering::SeqCst)

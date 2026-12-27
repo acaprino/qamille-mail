@@ -7,14 +7,16 @@
 use qamille::{
     application::{
         AppError, AppResult, ServiceContext,
-        compute::{self, ComputeGateway, ComputeHealth, EmbeddingItem, SpeechSegment, codes},
+        compute::{self, ComputeGateway, codes},
         indexing::MailIndexService,
         indexing_ports::{IndexContent, IndexMedia, IndexPage, IndexSource},
         ports::*,
     },
     domain::{
-        embedding::{EmbeddingProfile, Metric, Role, VectorSpace},
+        embedding::{Metric, VectorSpace},
         indexing::{FolderProgress, VERSION, VectorCoverage},
+        retrieval::Coverage,
+        search::ParsedQuery,
         storage::StorageLimit,
     },
     infrastructure::{
@@ -32,7 +34,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    ops::Range,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -42,6 +43,9 @@ use std::{
 
 #[path = "support/quiet_context.rs"]
 mod quiet_context;
+#[path = "support/halfway.rs"]
+mod halfway;
+use halfway::Halfway;
 use quiet_context::TestClock;
 
 static TURN: Mutex<()> = Mutex::new(());
@@ -152,8 +156,10 @@ impl World {
         vector_index::coverage(&self.root, account)
     }
     fn ask(&self, question: &str) -> Answer {
-        let (hits, missing) = self.search.search_reported(&self.store(), question, 10).unwrap();
-        Answer { hits, missing: missing.map(|error| error.code) }
+        let store = self.store();
+        let query = ParsedQuery::parse(&store, question, 0).unwrap();
+        let report = self.search.search_reported(&store, &query, 10).unwrap();
+        Answer { hits: report.hits, coverage: report.coverage, missing: report.missing.map(|error| error.code) }
     }
     /// Messages whose words are indexed and whose vectors are still to make, with no attempt spent.
     fn words_only(&self) -> Vec<u64> {
@@ -170,6 +176,7 @@ impl Drop for World {
 
 struct Answer {
     hits: Vec<SearchHit>,
+    coverage: Coverage,
     missing: Option<&'static str>,
 }
 impl Answer {
@@ -417,53 +424,6 @@ fn e3_a_text_only_service_works_at_once_and_only_the_pictures_are_made_later() {
 }
 
 // --- E4 -------------------------------------------------------------------------------------------
-
-/// A service that acts on its own just before it answers the request for vectors number `at`.
-struct Halfway {
-    service: Arc<FakeCompute>,
-    at: Mutex<Option<(usize, Box<dyn FnOnce(&FakeCompute) + Send>)>>,
-    /// The vector it gives a question, instead of the one of its words.
-    question: Mutex<Option<Vec<f32>>>,
-}
-impl Halfway {
-    fn new(service: Arc<FakeCompute>) -> Arc<Halfway> {
-        Arc::new(Halfway { service, at: Mutex::default(), question: Mutex::default() })
-    }
-    fn at(&self, request: usize, act: impl FnOnce(&FakeCompute) + Send + 'static) {
-        *self.at.lock().unwrap() = Some((request, Box::new(act)));
-    }
-}
-impl ComputeGateway for Halfway {
-    fn embed(&self, profile: &EmbeddingProfile, role: Role, items: &[EmbeddingItem]) -> AppResult<Vec<Vec<f32>>> {
-        let mut at = self.at.lock().unwrap();
-        match at.take() {
-            Some((0, act)) => act(&self.service),
-            Some((left, act)) => *at = Some((left - 1, act)),
-            None => {}
-        }
-        drop(at);
-        let question = self.question.lock().unwrap().clone().filter(|_| role == Role::Query);
-        question.map_or_else(|| self.service.embed(profile, role, items), |vector| Ok(vec![vector]))
-    }
-    fn chunk_text(&self, profile: &EmbeddingProfile, text: &str) -> AppResult<Vec<Range<usize>>> {
-        self.service.chunk_text(profile, text)
-    }
-    fn embed_image(&self, profile: &EmbeddingProfile, mime: &str, bytes: &[u8]) -> AppResult<Vec<f32>> {
-        self.service.embed_image(profile, mime, bytes)
-    }
-    fn extract_document(&self, name: &str, bytes: &[u8]) -> AppResult<String> {
-        self.service.extract_document(name, bytes)
-    }
-    fn health(&self) -> AppResult<ComputeHealth> {
-        self.service.health()
-    }
-    fn transcribe_window(&self, wav: &[u8], model: &str, language: &str, cancel: &AtomicBool) -> AppResult<Vec<SpeechSegment>> {
-        self.service.transcribe_window(wav, model, language, cancel)
-    }
-    fn identity(&self) -> String {
-        self.service.identity()
-    }
-}
 
 /// A message of several requests for vectors.
 fn long_message(id: u64) -> Email {
@@ -851,6 +811,8 @@ fn e9_one_question_serves_every_account_and_the_one_left_behind_answers_with_its
     let mut close = answer.by_meaning();
     close.sort_unstable();
     assert_eq!((close, answer.missing), (vec![11, 21], Some(compute::SEMANTIC_PARTIAL)));
+    // The words were looked for everywhere, the meaning in the two accounts of the space in use.
+    assert_eq!(answer.coverage, Coverage { messages: 6, words: 6, meaning: Some(4) });
     assert_eq!(service.inferences().queries, work.queries + 1, "one vector for the question");
 }
 

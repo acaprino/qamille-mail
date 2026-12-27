@@ -1,5 +1,5 @@
 //! A single validated grammar for desktop, native, semantic and MCP searches.
-use super::{emails::{Parts, Which}, pec};
+use super::{pec, retrieval};
 use crate::model::{Category, Email, Store};
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
 use unicode_normalization::UnicodeNormalization;
@@ -163,6 +163,19 @@ pub struct ParsedQuery {
     pub locale: String,
     center: Option<NaiveDate>,
     words: Vec<String>,
+    /// Whether a condition can let a message of Trash or Spam in.
+    opens_hidden: bool,
+}
+
+/// How the results of a search are ordered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    Newest,
+    Oldest,
+    /// By the days from the date that the query is around.
+    Nearest,
+    /// By how well the words answer.
+    Relevance,
 }
 
 struct Parser<'a> {
@@ -534,6 +547,33 @@ fn collect_words(node: &Node, semantic: bool, negative: bool, output: &mut Vec<S
     }
 }
 
+/// The texts that a word index can be asked for, each with whether only the body counts.
+fn collect_phrases(node: &Node, output: &mut Vec<(bool, String)>) {
+    match node {
+        Node::Atom(Atom::Text(text, _)) => output.push((false, text.clone())),
+        Node::Atom(Atom::Body(text)) => output.push((true, text.clone())),
+        Node::Not(node) => collect_phrases(node, output),
+        Node::And(a, b) | Node::Or(a, b) => {
+            collect_phrases(a, output);
+            collect_phrases(b, output);
+        }
+        _ => {}
+    }
+}
+
+/// `anywhere`, `trash` and `spam`, unless excluded.
+fn opens_hidden(node: &Node) -> bool {
+    match node {
+        Node::Atom(Atom::Folder(name)) => matches!(name.as_str(), "anywhere" | "trash" | "spam"),
+        Node::And(a, b) | Node::Or(a, b) => opens_hidden(a) || opens_hidden(b),
+        _ => false,
+    }
+}
+/// A message that only a query that names its folder finds.
+fn is_hidden(email: &Email) -> bool {
+    ["trash", "spam"].iter().any(|folder| email.folder.eq_ignore_ascii_case(folder))
+}
+
 fn person_matches(value: &str, name: &str, address: &str) -> bool {
     let address = normalized(address);
     // Draft recipients can be stored as `Name <address>`; compare the mailbox.
@@ -715,8 +755,7 @@ fn evaluate_as(node: &Node, email: &Email, now: i64, semantic: bool, negative: b
         }
         Node::Or(a, b) => {
             let a = evaluate_as(a, email, now, semantic, negative, trust);
-            let hidden = matches!(email.folder.to_lowercase().as_str(), "trash" | "spam");
-            if a.0 && (a.1 || !hidden) {
+            if a.0 && (a.1 || !is_hidden(email)) {
                 return a;
             }
             let b = evaluate_as(b, email, now, semantic, negative, trust);
@@ -826,6 +865,7 @@ impl ParsedQuery {
         let mut words = Vec::new();
         collect_words(&root, false, false, &mut words);
         Ok(Self {
+            opens_hidden: opens_hidden(&root),
             root,
             now,
             timezone: zone,
@@ -848,17 +888,26 @@ impl ParsedQuery {
         semantic: bool,
         lookup: &dyn Fn(Option<&str>, &str) -> bool,
     ) -> bool {
-        self.three_valued_matches(email, semantic, lookup, email.search_index.partial)
+        self.verdict(email, semantic, lookup, email.search_index.partial) == Truth::True
+    }
+    /// What is known of `email` before its texts are looked at: `False` when a filter or an excluded
+    /// word leaves it out. The words that a vector stands for are taken as found.
+    pub(super) fn outline(&self, email: &Email) -> Truth {
+        self.verdict(email, true, &|_, _| false, true)
+    }
+    /// Whether the filters let `email` in, whatever its words are.
+    pub fn may_answer(&self, email: &Email) -> bool {
+        self.outline(email) != Truth::False
     }
     /// With `unknown_content`, text absent from headers, cache and `lookup` is
     /// unknown rather than absent: it can neither satisfy nor exclude a match.
-    fn three_valued_matches(
+    pub(super) fn verdict(
         &self,
         email: &Email,
         semantic: bool,
         lookup: &dyn Fn(Option<&str>, &str) -> bool,
         unknown_content: bool,
-    ) -> bool {
+    ) -> Truth {
         fn visit(
             node: &Node,
             email: &Email,
@@ -925,10 +974,7 @@ impl ParsedQuery {
                 }
                 Node::Or(a, b) => {
                     let a = visit(a, email, now, semantic, negative, lookup, unknown);
-                    if a.0 == Truth::True
-                        && (a.1
-                            || !matches!(email.folder.to_lowercase().as_str(), "trash" | "spam"))
-                    {
+                    if a.0 == Truth::True && (a.1 || !is_hidden(email)) {
                         return a;
                     }
                     let b = visit(b, email, now, semantic, negative, lookup, unknown);
@@ -939,28 +985,56 @@ impl ParsedQuery {
                 }
             }
         }
+        let hidden = is_hidden(email);
+        if hidden && !self.opens_hidden {
+            return Truth::False;
+        }
         // An incomplete index can prove presence but cannot prove absence.
         // Preserve Unknown inside its branch so known OR/AND predicates still
         // determine the result, rather than rejecting the entire expression.
         let (matched, scope) = visit(&self.root, email, self.now, semantic, false, lookup, unknown_content);
-        matched == Truth::True
-            && (!matches!(email.folder.to_lowercase().as_str(), "trash" | "spam") || scope)
+        match matched {
+            // The branch that names the folder can still hold, if it waits for a text.
+            Truth::True if hidden && !scope => {
+                if unknown_content && self.needs_content() { Truth::Unknown } else { Truth::False }
+            }
+            known => known,
+        }
     }
     fn match_mode(&self, email: &Email, semantic: bool) -> bool {
         // A missing body is unknown, not an empty string: a negative content
         // predicate must not become true after cache eviction. Headers (sender,
         // recipients, subject, labels) stay known and still prove presence.
         if email.remote_only && requires_source_text(&self.root, semantic, false) {
-            return self.three_valued_matches(email, semantic, &|_, _| false, true);
+            return self.verdict(email, semantic, &|_, _| false, true) == Truth::True;
         }
         let (matched, scope) = evaluate(&self.root, email, self.now, semantic, false);
-        matched && (!matches!(email.folder.to_lowercase().as_str(), "trash" | "spam") || scope)
+        matched && (!is_hidden(email) || scope)
     }
     /// Filters a result of the provider's search (`search_remote`): what the
     /// provider matched is trusted, the rest is checked on the metadata.
     pub fn server_result_matches(&self, email: &Email) -> bool {
         let (matched, scope) = evaluate_server(&self.root, email, self.now);
-        matched && (!matches!(email.folder.to_lowercase().as_str(), "trash" | "spam") || scope)
+        matched && (!is_hidden(email) || scope)
+    }
+    /// The texts that a word index can be asked for, each once, with whether only the body counts.
+    pub fn phrases(&self) -> Vec<(bool, String)> {
+        let mut phrases = Vec::new();
+        collect_phrases(&self.root, &mut phrases);
+        phrases.sort_unstable();
+        phrases.dedup();
+        phrases
+    }
+    /// The order that `sort` names. By default the words decide, then the date the query is around.
+    pub fn order(&self, sort: &str) -> Order {
+        match sort {
+            "newest" | "date" => Order::Newest,
+            "oldest" => Order::Oldest,
+            "nearest" | "closest" => Order::Nearest,
+            _ if !self.words.is_empty() => Order::Relevance,
+            "" if self.center.is_some() => Order::Nearest,
+            _ => Order::Newest,
+        }
     }
     pub fn words(&self) -> Vec<String> {
         self.words.clone()
@@ -969,6 +1043,33 @@ impl ParsedQuery {
         let mut words = Vec::new();
         collect_words(&self.root, true, false, &mut words);
         words.join(" ")
+    }
+    /// The same filters around any of `words` instead of all the free words. `None` when there are no words,
+    /// or the query has no free ones beside its filters because it says itself how they combine.
+    pub fn any_of(&self, words: &[String]) -> Option<Self> {
+        fn terms<'a>(node: &'a Node, output: &mut Vec<&'a Node>) {
+            match node {
+                Node::And(a, b) => {
+                    terms(a, output);
+                    terms(b, output);
+                }
+                other => output.push(other),
+            }
+        }
+        let mut all = Vec::new();
+        terms(&self.root, &mut all);
+        let filters: Vec<&Node> = all.iter().copied().filter(|node| !matches!(node, Node::Atom(Atom::Text(_, false)))).collect();
+        if filters.len() == all.len() {
+            return None;
+        }
+        let any = words
+            .iter()
+            .map(|word| Node::Atom(Atom::Text(normalized(word), false)))
+            .reduce(|a, b| Node::Or(Box::new(a), Box::new(b)))?;
+        let root = filters.into_iter().rev().fold(any, |rest, filter| Node::And(Box::new(filter.clone()), Box::new(rest)));
+        let mut words = Vec::new();
+        collect_words(&root, false, false, &mut words);
+        Some(Self { root, words, ..self.clone() })
     }
     /// Whether the text itself chooses the mailboxes.
     pub fn names_account(&self) -> bool {
@@ -1147,7 +1248,8 @@ fn requires_source_text(node: &Node, semantic: bool, negative: bool) -> bool {
     }
 }
 
-/// All filtering, including the selected account, precedes ranking and pagination.
+/// The messages of `store` that answer `text`, looked for in the texts that they carry. All filtering,
+/// including the selected account, precedes ranking and pagination.
 pub fn execute(
     store: &Store,
     text: &str,
@@ -1156,47 +1258,9 @@ pub fn execute(
     sort: &str,
 ) -> Result<Vec<u64>, String> {
     let query = ParsedQuery::parse_scoped(store, text, now, account_id)?;
-    Ok(execute_parsed(store, &query, account_id, sort))
-}
-
-pub fn execute_parsed(store: &Store, query: &ParsedQuery, account_id: Option<u32>, sort: &str) -> Vec<u64> {
-    let sort = match sort {
-        "date" => "newest",
-        "closest" => "nearest",
-        other => other,
-    };
-    let nearby =
-        sort == "nearest" || (sort.is_empty() && query.words.is_empty() && query.center.is_some());
-    let relevance = sort != "newest" && sort != "oldest" && !nearby && !query.words.is_empty();
-    // Ranking values are computed once per hit, rather than allocating and
-    // parsing the zone repeatedly inside the O(n log n) sorting comparator.
-    let mut matches = Vec::new();
-    let read = store.emails.visit(account_id, Which::All, Parts::Whole, |email| {
-        if query.matches(email, store) {
-            matches.push((
-                (email.id, email.date),
-                if relevance { crate::rules::score(email, &query.words) } else { 0 },
-                if nearby || relevance { query.distance(email.date) } else { 0 },
-            ));
-        }
-    });
-    store.emails.note(read);
-    matches.sort_by(|a, b| {
-        let main = if nearby {
-            a.2.cmp(&b.2)
-        } else if relevance {
-            b.1.cmp(&a.1).then(a.2.cmp(&b.2))
-        } else {
-            std::cmp::Ordering::Equal
-        };
-        main.then(if sort == "oldest" {
-            a.0.1.cmp(&b.0.1)
-        } else {
-            b.0.1.cmp(&a.0.1)
-        })
-        .then(b.0.0.cmp(&a.0.0))
-    });
-    matches.into_iter().map(|((id, _), _, _)| id).collect()
+    let search = retrieval::Search { store, query: &query, account: account_id, words: &Default::default(), text: &|_| None };
+    let found = search.run(query.order(sort), false).map_err(|error| error.0)?;
+    Ok(found.matches.into_iter().map(|found| found.id).collect())
 }
 
 #[cfg(test)]

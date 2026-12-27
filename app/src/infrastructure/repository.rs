@@ -1011,13 +1011,8 @@ mod tests {
             assert_eq!(saved.accounts[0].search_index.state, "paused");
             assert_eq!(saved.email(2).unwrap().search_index.version, 3);
             assert_eq!(saved.drafts[0].body, "unique saved draft");
-            assert!(
-                super::super::lexical_index::Reader::open(&fixture.root, 2)
-                    .unwrap()
-                    .unwrap()
-                    .current(saved.email(2).unwrap())
-                    .unwrap()
-            );
+            let reader = super::super::lexical_index::Reader::open(&fixture.root, 2).unwrap().unwrap();
+            assert!(reader.contents().unwrap().contains_key(&2));
             assert!(
                 !std::fs::read_dir(fixture.root.join("search-lexical"))
                     .unwrap()
@@ -1048,13 +1043,9 @@ mod tests {
             .write_cleanup_intent(&std::collections::HashSet::from([1]))
             .unwrap();
         std::fs::remove_file(vector).unwrap();
-        assert!(
-            super::super::lexical_index::Reader::open(&fixture.root, 1)
-                .unwrap()
-                .unwrap()
-                .current(before.email(1).unwrap())
-                .unwrap()
-        );
+        let reader = super::super::lexical_index::Reader::open(&fixture.root, 1).unwrap().unwrap();
+        assert!(reader.contents().unwrap().contains_key(&1));
+        drop(reader);
         let restarted = JsonStoreRepository::new(fixture.root.join("store.json"));
         restarted.reconcile_storage().unwrap();
         let saved = restarted.read().unwrap();

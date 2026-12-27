@@ -962,8 +962,6 @@ export async function previewCommand(
     case 'discard_draft':
       store.drafts = store.drafts.filter((d) => d.id !== args.id);
       return;
-    case 'send_draft':
-      throw new Error('Browser preview cannot send mail. Open the desktop app to send.');
     case 'sync_mail':
       return { added: 0, errors: [] };
     case 'save_settings': {

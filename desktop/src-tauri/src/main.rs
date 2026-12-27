@@ -280,7 +280,6 @@ fn main() {
             create_draft,
             save_draft,
             discard_draft,
-            send_draft,
             pick_attachments,
             attach_mail_to_draft,
             attach_files_to_draft,

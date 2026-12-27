@@ -89,11 +89,6 @@ pub async fn discard_draft(
     })
     .await
 }
-#[tauri::command]
-pub async fn send_draft(state: State<'_, DesktopState>, id: u64) -> AppResult<()> {
-    let s = state.drafts.clone();
-    blocking(move || s.send(id)).await
-}
 /// Messages dropped on the composer, each attached as its own `.eml` file
 /// (the original message when the provider has it, as "Download .eml" does).
 /// `existing` are the draft's current attachments: everything together must

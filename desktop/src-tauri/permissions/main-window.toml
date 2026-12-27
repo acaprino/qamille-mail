@@ -149,7 +149,6 @@ permissions = [
   "allow-create-draft",
   "allow-save-draft",
   "allow-discard-draft",
-  "allow-send-draft",
   "allow-pick-attachments",
   "allow-attach-mail-to-draft",
   "allow-attach-files-to-draft",

@@ -317,14 +317,24 @@ See the [rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-desig
    the characters that the configured service can read (`AssistantGateway::room`).
    Few messages of one conversation are taken, so that a long one leaves room for
    the others. What does not fit is named in `Answer::left_out`. A passage is
-   quoted only after its source hash and offsets match.
+   quoted only after its source hash and offsets match. `application/meetings.rs`
+   gives the passages of the meetings that are included in the searches, each with
+   its version, segment and audio position. When the answer arrives, its messages
+   and passages are checked again. If one changed, the question starts over once.
 5. **Vectors.** `vector_index.rs` keeps one SQLite database per account,
    `search-vectors/<account>.sqlite`. A row holds all the vectors of one message,
    of one space, and is replaced in one transaction. Two spaces are never
    compared. New vectors are written only in the confirmed space, so a server
    that changes its model waits for the person. `legacy_vectors.rs` reads the
    files of older versions, which are moved here without embedding anything.
-6. **Recovery.** The vectors of a message are written before its words, and the
+6. **Summaries.** `application/summaries.rs` writes the summaries of the
+   conversations in the background, only for the accounts whose owner agreed to
+   the configured service. `infrastructure/summary_store.rs` keeps them with their
+   queue and their vectors in `conversation-summaries/<account>.sqlite`. A summary
+   holds while every message it was written from is there and says the same. It
+   suggests messages to read, which pass the same checks as the ones found by the
+   search. Its own text is shown to the person and never given to the assistant.
+7. **Recovery.** The vectors of a message are written before its words, and the
    checkpoint last. A pass that finds the vectors already there asks for nothing.
    Missing, damaged or incompatible vectors reduce semantic coverage. Keyword
    search and the mail store remain accessible.

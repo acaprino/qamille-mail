@@ -314,18 +314,41 @@ su un PC Windows.
 
 ## 5. Aggiungere sintesi e riunioni
 
-- [ ] Modellare consenso, coda deduplicata, costo, revoca e stato delle sintesi
+- [x] Modellare consenso, coda deduplicata, costo, revoca e stato delle sintesi
   per account. Registrare dipendenze dalle revisioni dei membri e del generatore.
   Rifiutare lavori ormai superati anche se il servizio risponde con successo.
-- [ ] Collegare `application/meetings.rs`, `domain/meeting.rs` e l'assistente.
+  → `application/summaries.rs`, `domain/summary.rs` e `infrastructure/summary_store.rs`
+- [x] Collegare `application/meetings.rs`, `domain/meeting.rs` e l'assistente.
   Mantenere separati i permessi su email e registrazioni. Conservare versione,
   segmento e posizione audio, con riapertura sulla fonte corretta.
-- [ ] Verificare ricerca di sola posta, confronto con una riunione autorizzata,
+- [x] Verificare ricerca di sola posta, confronto con una riunione autorizzata,
   correzione della trascrizione, revoca e cancellazione. Aggiungere i casi a
   `app/tests/meetings.rs` e `meeting_mcp.rs`. Usare il simulatore del generatore.
 
 **Uscita.** C5–C8. Con sintesi spente il contatore del generatore in background
 resta a zero. La revoca rimuove i derivati senza cancellare note o indici originali.
+
+### Evidenze della fase 5
+
+Le prove sono nell'[esecuzione 52149360110](https://github.com/acaprino/qamille-mail/actions/runs/52149360110).
+Le sintesi sono in `app/tests/summaries.rs`, le riunioni in `app/tests/meetings.rs`.
+
+- **C5 e C6 con le sintesi.** `c6_a_summary_that_looks_like_the_answer_does_not_pass_the_filters` e
+  `a_summary_suggests_the_messages_to_read_and_is_never_the_evidence`. Una sintesi propone messaggi da
+  leggere, e la risposta cita soltanto i messaggi.
+- **C7 con le riunioni.** `c7_a_transcript_corrected_during_the_answer_is_read_again`,
+  `c7_a_meeting_left_out_or_deleted_during_the_answer_is_not_a_source` e
+  `an_answer_from_sources_that_keep_changing_is_not_given`.
+- **C8.** `c8_without_consent_nothing_is_asked_and_the_mail_is_found_as_before` e
+  `c8_without_a_service_or_with_its_quota_used_up_the_search_goes_on`.
+- **Revoca e lavori superati.** `turning_them_off_hides_and_deletes_them_also_during_a_request` e
+  `a_summary_of_a_conversation_that_changed_meanwhile_is_refused`.
+- **Sola posta e confronto.** `a_question_about_mail_reads_no_meeting_and_a_comparison_reads_both`.
+- **MCP.** `meeting_tools_read_canonical_versions_exclude_tombstones_and_bound_pages`
+  in `app/tests/meeting_mcp.rs` copre data, trascrizione corretta, esclusione e cancellazione.
+
+**Da eseguire su Windows.** AI-11–AI-14 del [playbook](../../playbook/rubrica.md#assistente) e
+il passo sui riassunti di `desktop/tests/live/assistente.mjs`, che gira nella release.
 
 ## 6. Misure e decisione sull'acceleratore
 

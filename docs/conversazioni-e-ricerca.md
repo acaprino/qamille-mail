@@ -56,12 +56,17 @@ dell’account.
 - **Controlla la data.** L'assistente mostra le fonti in ordine cronologico e distingue
   proposta, modifica e conferma. Se due fonti si contraddicono, puoi aprirle entrambe.
   Una mail successiva sulla data dei lavori, da sola, non cambia l'importo.
-- **Decidi se usare le sintesi.** Le sintesi automatiche delle conversazioni sono
-  facoltative e disattivate all'inizio. Attivandole autorizzi un'elaborazione in
-  background con il servizio AI configurato, che può consumare credito. Aiutano a
-  ritrovare un argomento. Le citazioni rimandano sempre agli originali. Se disattivi
-  la funzione, Qamille elimina le sintesi automatiche e i loro vettori e conserva
-  gli indici dei messaggi.
+- **Confronta posta e riunioni.** Nella domanda nomina la riunione, per esempio
+  «Quale sconto abbiamo proposto in riunione per il preventivo PRV-418?». L'assistente
+  legge anche appunti, trascrizioni e verbali delle riunioni incluse nella ricerca.
+  Se una fonte viene corretta o esclusa mentre scrive, ricomincia da ciò che resta.
+- **Decidi se usare i riassunti.** Si accendono per ogni account in **Impostazioni →
+  Assistente → Riassunti delle conversazioni** e all'inizio sono spenti. La pagina
+  dice quale servizio riceve il testo e quante richieste può fare al giorno, perché
+  possono consumare credito. Aiutano l'assistente a ritrovare un argomento e si leggono
+  sopra il messaggio aperto. Le citazioni rimandano sempre agli originali. Puoi
+  metterli in pausa. Se li spegni, Qamille li elimina con i loro vettori e conserva
+  gli indici dei messaggi. Se cambi servizio, chiede di nuovo prima di inviare altro.
 
 ## Che cosa funziona senza server
 
@@ -108,10 +113,11 @@ aspetta che si chiuda e riparte al primo avvio di Qamille successivo.
 
 ## Dove vanno i dati
 
-Archivio, indici, collegamenti e sintesi salvate rimangono sul dispositivo. Trattali
+Archivio, indici, collegamenti e riassunti salvati rimangono sul dispositivo. Trattali
 come la posta stessa. Per calcolare i vettori, il server configurato riceve le parti
 da elaborare e il testo delle ricerche per significato. Per rispondere, il servizio AI
-riceve la domanda e i passaggi selezionati. Un agente collegato tramite MCP può
+riceve la domanda e i passaggi selezionati. Con i riassunti accesi riceve anche il
+testo delle conversazioni degli ultimi 90 giorni, tranne la posta certificata. Un agente collegato tramite MCP può
 consultare soltanto le fonti concesse al suo profilo.
 
 [Indicizzazione e spazio](indicizzazione-completa.md) · [Server sul PC](server-sul-pc.md) ·

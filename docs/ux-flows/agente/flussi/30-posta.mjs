@@ -667,8 +667,8 @@ flowchart TD
         },
       },
     ],
-    variants: ['Nell’anteprima `summarize_mail` estrae la seconda e la terza riga non vuota del testo. Non interroga il provider.', 'Se il provider chiede un consenso o una chiave che manca, l’errore rimanda alle impostazioni.'],
-    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/Settings.tsx'],
+    variants: ['Nell’anteprima `summarize_mail` estrae la seconda e la terza riga non vuota del testo. Non interroga il provider.', 'Se il provider chiede un consenso o una chiave che manca, l’errore rimanda alle impostazioni.', 'Se per l’account sono accesi i «Riassunti delle conversazioni», sopra il testo c’è anche «Riassunto della conversazione», chiuso. Ogni riga apre le email da cui viene.'],
+    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/ConversationSummary.tsx', 'desktop/src/components/Settings.tsx'],
   },
   {
     id: 'posta-stampa-esporta',

@@ -111,8 +111,8 @@ Rete, estrazione, embedding e generazione di testo avvengono fuori transazione.
 ### Scelte della realizzazione
 
 Lo schema 10 ([`sqlite_conversations.sql`](../../app/src/infrastructure/sqlite_conversations.sql))
-contiene tutte le relazioni della tabella tranne `context_sources`, che nasce con
-il contesto. [`conversation_store.rs`](../../app/src/infrastructure/conversation_store.rs)
+contiene tutte le relazioni della tabella tranne `context_sources`, che sta
+[con le sintesi](#scelte-della-realizzazione-delle-sintesi). [`conversation_store.rs`](../../app/src/infrastructure/conversation_store.rs)
 le mantiene con queste scelte.
 
 - **Scadenza.** Posticipi e promemoria spostano l'intera conversazione tra le viste.
@@ -235,7 +235,46 @@ proposte, decisioni e smentite e riporta il disaccordo se le fonti non lo risolv
 - **PEC.** La posta certificata è esclusa dalle domande generiche prima della
   ricerca. Resta disponibile nelle azioni su un singolo messaggio aperto.
 - **Cambi durante la domanda.** Dopo la ricerca i messaggi si rileggono. Se uno manca
-  o dice altro, la ricerca riparte una volta sull'archivio aggiornato.
+  o dice altro, la ricerca riparte una volta sull'archivio aggiornato. Lo stesso
+  controllo si ripete su email e riunioni quando arriva la risposta. Se cambiano anche
+  la seconda volta, la domanda termina con `sources_changed` senza risposta.
+
+### Scelte della realizzazione delle sintesi
+
+Nell'interfaccia si chiamano «Riassunti delle conversazioni».
+[`domain/summary.rs`](../../app/src/domain/summary.rs) contiene le regole,
+[`application/summaries.rs`](../../app/src/application/summaries.rs) il lavoro in
+background e [`summary_store.rs`](../../app/src/infrastructure/summary_store.rs) un
+database per account in `conversation-summaries/`.
+
+- **Consenso.** Vale per un account e per il servizio mostrato, con il suo indirizzo.
+  Se il servizio cambia, il lavoro si ferma finché la persona non sceglie di nuovo.
+  La posta certificata resta esclusa. Spegnere elimina il database dell'account.
+- **Costo.** Si riassumono le conversazioni con almeno due messaggi degli ultimi 90
+  giorni, dopo 10 minuti senza novità, le più recenti prima. Il limite è di 50 richieste
+  al giorno per account, comprese quelle fallite, con 12.000 caratteri ciascuna. Dopo
+  un errore il servizio riposa 15 minuti e la conversazione attende da un'ora a tre
+  giorni. Dopo cinque errori attende una modifica.
+- **Revisione.** Riassume ciò che i messaggi dicono. Lettura, etichette e spostamenti
+  non la cambiano. Bozze, Spam e Cestino ne sono fuori. `context_sources` conserva i
+  messaggi di ogni sintesi con la loro revisione. Se uno manca o dice altro, la sintesi
+  smette subito di comparire e viene poi cancellata.
+- **Pubblicazione.** Prima di salvare si controllano di nuovo consenso, servizio e
+  revisione. Una riga che non nomina messaggi letti viene scartata.
+- **Uso.** Una domanda può ricevere i messaggi di due conversazioni suggerite, tre per
+  ciascuna. Si leggono e si filtrano come gli altri. Il testo della sintesi non entra
+  nel contesto. Quando cambia lo spazio vettoriale si rifanno solo i vettori delle sintesi.
+
+### Scelte della realizzazione delle riunioni
+
+- **Ambito.** Una domanda che nomina solo la posta non legge riunioni. Le altre
+  ricevono al massimo otto passaggi delle riunioni incluse nella ricerca, scelti per
+  numero di parole della domanda.
+- **Riferimento.** Ogni passaggio porta riunione, data, versione, segmento e posizione
+  audio. Si legge solo la versione in uso della trascrizione.
+- **Collegamenti.** Nessuna relazione tra una riunione e una conversazione viene
+  salvata, perché oggi nessuna schermata permette di confermarla. Il confronto nasce
+  dalla domanda.
 
 ## 5. Consistenza, portabilità e controllo degli accessi
 

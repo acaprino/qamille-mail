@@ -13,8 +13,9 @@ Le conversazioni e i loro conteggi sono in `store.sqlite`. L'indice
 delle parole è in `search-lexical/`. Quello per significato è in `search-vectors/`.
 Negli archivi precedenti si trova in `search-index/` e `rag_index.bin`, da cui
 Qamille lo sposta al primo avvio senza ricalcolarlo. Conserva questi dati insieme
-alle fonti e alle registrazioni. La cartella può contenere anche sintesi delle
-conversazioni. Proteggila come proteggeresti la posta.
+alle fonti e alle registrazioni. Se hai acceso i riassunti delle conversazioni,
+sono in `conversation-summaries/`, un file per account. Proteggi tutta la cartella
+come proteggeresti la posta.
 
 Prima di aggiornare Qamille chiudi anche i client MCP che lo usano. Finché ne
 resta uno aperto, l'archivio mantiene il formato precedente e la posta funziona

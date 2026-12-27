@@ -3,6 +3,7 @@
 //! that nothing happened. No error and no log line of this module names an address, a token or what was asked for.
 //! The figures, the shapes and their sources are in docs/provider/gmail.md.
 mod batch;
+mod content;
 mod gateway;
 mod ledger;
 mod mailbox;
@@ -81,6 +82,10 @@ impl<'a> Call<'a> {
     pub fn spare(account: &'a Account) -> Self {
         Self { account, urgency: Urgency::Background, cancel: None, patience: Duration::from_secs(5) }
     }
+    /// The same request, that `cancel` stops.
+    pub fn unless(self, cancel: &'a AtomicBool) -> Self {
+        Self { cancel: Some(cancel), ..self }
+    }
     /// A person asked for something long: it can wait for the next minute of the quota.
     pub fn long(account: &'a Account) -> Self {
         Self { patience: Duration::from_secs(65), ..Self::interactive(account) }
@@ -155,13 +160,13 @@ pub struct GmailApi {
     /// The data folder when it is not Qamille's own.
     root: Option<PathBuf>,
     batches: Mutex<HashMap<String, Arc<Mutex<Batch>>>>,
+    shelf: content::Shelf,
 }
 
 impl Default for GmailApi {
     fn default() -> Self {
         Self {
             agent: ureq::Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(30)))
                 .tls_config(crate::infrastructure::tls::system())
                 .http_status_as_error(false)
                 .max_redirects(0)
@@ -170,6 +175,7 @@ impl Default for GmailApi {
             clock: Arc::new(SystemClock),
             root: None,
             batches: Mutex::default(),
+            shelf: content::Shelf::default(),
         }
     }
 }
@@ -209,13 +215,16 @@ impl GmailApi {
 
     /// `path` follows `/gmail/v1/users/me`, and holds only identifiers already checked.
     pub fn read(&self, call: &Call, method: Method, path: &str) -> AppResult<Value> {
+        self.answer(call, method, path)?.json()
+    }
+    fn answer(&self, call: &Call, method: Method, path: &str) -> AppResult<Answer> {
         let request = Request { method, verb: "GET", path, body: None, read: true };
         let mut progress = Progress::default();
         loop {
             let access = self.access(call, method, progress.rejected.as_ref())?;
             self.pay(call, &[method])?;
             match self.ask(call, &access, &request) {
-                Ok(answer) => return answer.json(),
+                Ok(answer) => return Ok(answer),
                 Err(refusal) => self.after(call, &mut progress, access, &refusal)?,
             }
         }
@@ -381,9 +390,16 @@ impl GmailApi {
             .method(request.verb)
             .uri(oauth::google(&format!("{HOST}{place}{}", request.path)))
             .header("Authorization", format!("Bearer {}", access.token()));
+        let time = Some(request.method.time());
         let response = match &request.body {
-            Some((kind, bytes)) => self.agent.run(builder.header("Content-Type", *kind).body(bytes.as_slice()).map_err(unasked)?),
-            None => self.agent.run(builder.body(()).map_err(unasked)?),
+            Some((kind, bytes)) => {
+                let request = builder.header("Content-Type", *kind).body(bytes.as_slice()).map_err(unasked)?;
+                self.agent.run(self.agent.configure_request(request).timeout_global(time).build())
+            }
+            None => {
+                let request = builder.body(()).map_err(unasked)?;
+                self.agent.run(self.agent.configure_request(request).timeout_global(time).build())
+            }
         };
         let response = response.map_err(|error| unanswered(&error))?;
         let (head, body) = response.into_parts();

@@ -728,11 +728,15 @@ pub use crate::domain::search_remote::RemoteScope;
 
 /// Where a provider search stopped: the folder, its generation and the lowest
 /// UID already shown. A changed generation starts again from the first page.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct RemoteCursor {
     pub folder: String,
     pub uid_validity: u32,
     pub before_uid: u32,
+    /// Where a mailbox read by identity goes on, in the words of its provider, instead of the three above.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub page: String,
 }
 
 #[derive(Clone, Debug, Default)]

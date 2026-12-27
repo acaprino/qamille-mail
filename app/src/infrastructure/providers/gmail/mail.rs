@@ -739,10 +739,10 @@ pub(super) fn search_in<T: std::io::Read + std::io::Write>(
     }
     let next = page.last().and_then(|(index, last)| {
         if found[*index].1.iter().any(|uid| uid < last) {
-            return Some(RemoteCursor { folder: folders[*index].0.clone(), uid_validity: found[*index].0, before_uid: *last });
+            return Some(RemoteCursor { folder: folders[*index].0.clone(), uid_validity: found[*index].0, before_uid: *last, ..Default::default() });
         }
         (index + 1..folders.len()).find(|i| !found[*i].1.is_empty())
-            .map(|i| RemoteCursor { folder: folders[i].0.clone(), uid_validity: found[i].0, before_uid: u32::MAX })
+            .map(|i| RemoteCursor { folder: folders[i].0.clone(), uid_validity: found[i].0, before_uid: u32::MAX, ..Default::default() })
     });
     let mut emails = Vec::new();
     for (index, (folder, logical)) in folders.iter().enumerate() {
@@ -1164,7 +1164,7 @@ mod tests {
         assert!(!commands.contains("BODY.PEEK[]"), "never a body: {commands}");
         assert!(commands.contains("UID FETCH 12,9 "), "the newest first: {commands}");
         assert_eq!((page.total, page.mailbox_total), (3, 3000));
-        assert_eq!(page.next, Some(crate::application::ports::RemoteCursor { folder: "[Gmail]/Tutti i messaggi".into(), uid_validity: 5, before_uid: 9 }));
+        assert_eq!(page.next, Some(crate::application::ports::RemoteCursor { folder: "[Gmail]/Tutti i messaggi".into(), uid_validity: 5, before_uid: 9, ..Default::default() }));
         assert_eq!(page.emails.len(), 2);
         let inbox = page.emails.iter().find(|e| e.uid == Some(12)).unwrap();
         assert_eq!((inbox.folder.as_str(), inbox.labels.clone(), inbox.remote_global_id), ("Inbox", vec!["Clienti".to_string()], Some(112)));

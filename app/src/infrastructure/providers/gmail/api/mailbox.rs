@@ -25,13 +25,13 @@ pub(super) fn token(value: &str) -> AppResult<&str> {
 fn identity(value: &Value) -> AppResult<u64> {
     value["id"].as_str().and_then(identity_of).ok_or_else(unreadable)
 }
-fn text(value: &Value) -> String {
+pub(super) fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 fn texts(value: &Value) -> Vec<String> {
     value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
 }
-fn items(value: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn items(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
@@ -87,7 +87,7 @@ fn mailboxes(value: &str) -> String {
 }
 
 /// The message as a list has it: headers only, read by the common reader (ADR-0017).
-fn row(message: &Value, account_id: u32) -> AppResult<Email> {
+pub(super) fn row(message: &Value, account_id: u32) -> AppResult<Email> {
     let id = identity(message)?;
     let mut header = String::new();
     for one in items(&message["payload"]["headers"]) {
@@ -121,23 +121,44 @@ impl GmailApi {
 }
 
 fn call(account: &Account, pace: Pace) -> Call<'_> {
-    if pace == Pace::Asked { Call::long(account) } else { Call::spare(account) }
+    match pace {
+        Pace::Now => Call::interactive(account),
+        Pace::Asked => Call::long(account),
+        Pace::Spare => Call::spare(account),
+    }
+}
+
+impl ApiGateway {
+    /// A page of the list of messages, chosen by `filter` and after `place`.
+    fn list(&self, account: &Account, filter: &str, place: &str, size: usize, pace: Pace) -> AppResult<Page> {
+        let mut path = format!("/messages?maxResults={size}&{filter}");
+        if !place.is_empty() {
+            path.push_str(&format!("&pageToken={}", token(place)?));
+        }
+        refused_sign_in::attempt(account, || {
+            let answer = self.api.read(&call(account, pace), Method::Messages, &path)
+                // The only part of this request that can go stale is its place.
+                .map_err(|error| if !place.is_empty() && error.message.starts_with("http status: 400") { AppError::new(PAGE_EXPIRED, "Gmail no longer knows this page of the list") } else { error })?;
+            let messages = items(&answer["messages"]).map(|one| Ok((identity(one)?, text(&one["threadId"])))).collect::<AppResult<_>>()?;
+            Ok(Page { messages, next: text(&answer["nextPageToken"]) })
+        })
+    }
 }
 
 impl MailboxSource for ApiGateway {
     fn start(&self, account: &Account) -> AppResult<Start> {
         refused_sign_in::attempt(account, || {
             // The profile first: what changes while the rest is read comes after its place in the history.
-            let profile = self.0.profile(&Call::long(account))?;
+            let profile = self.api.profile(&Call::long(account))?;
             let cursor = text(&profile["historyId"]);
             token(&cursor).map_err(|_| unreadable())?;
             let total = profile["messagesTotal"].as_u64().unwrap_or_default().try_into().unwrap_or(u32::MAX);
-            Ok(Start { cursor, total, labels: self.0.catalogue(account)? })
+            Ok(Start { cursor, total, labels: self.api.catalogue(account)? })
         })
     }
 
     fn labels(&self, account: &Account) -> AppResult<Vec<RemoteLabel>> {
-        refused_sign_in::attempt(account, || self.0.catalogue(account))
+        refused_sign_in::attempt(account, || self.api.catalogue(account))
     }
 
     fn changes(&self, account: &Account, cursor: &str) -> AppResult<Changes> {
@@ -147,7 +168,7 @@ impl MailboxSource for ApiGateway {
             let mut place = String::new();
             loop {
                 let path = format!("/history?startHistoryId={start}&maxResults=500{place}");
-                let answer = self.0.read(&Call::long(account), Method::History, &path)
+                let answer = self.api.read(&Call::long(account), Method::History, &path)
                     .map_err(|error| if error.code == "not_found" { AppError::new(CURSOR_EXPIRED, "Gmail no longer keeps the changes since the last look") } else { error })?;
                 if found.cursor.is_empty() {
                     // Of the first page: a later one may already count changes that this reading does not hold.
@@ -176,20 +197,19 @@ impl MailboxSource for ApiGateway {
     }
 
     fn page(&self, account: &Account, label: Option<&str>, place: &str, size: usize, pace: Pace) -> AppResult<Page> {
-        let mut path = format!("/messages?includeSpamTrash=true&maxResults={size}");
+        let mut filter = String::from("includeSpamTrash=true");
         if let Some(label) = label {
-            path.push_str(&format!("&labelIds={}", oauth::encode(token(label)?)));
+            filter.push_str(&format!("&labelIds={}", oauth::encode(token(label)?)));
         }
-        if !place.is_empty() {
-            path.push_str(&format!("&pageToken={}", token(place)?));
-        }
-        refused_sign_in::attempt(account, || {
-            let answer = self.0.read(&call(account, pace), Method::Messages, &path)
-                // The only part of this request that can go stale is its place.
-                .map_err(|error| if !place.is_empty() && error.message.starts_with("http status: 400") { AppError::new(PAGE_EXPIRED, "Gmail no longer knows this page of the list") } else { error })?;
-            let messages = items(&answer["messages"]).map(|one| Ok((identity(one)?, text(&one["threadId"])))).collect::<AppResult<_>>()?;
-            Ok(Page { messages, next: text(&answer["nextPageToken"]) })
-        })
+        self.list(account, &filter, place, size, pace)
+    }
+
+    fn search(&self, account: &Account, query: &str, everywhere: bool, place: &str, size: usize) -> AppResult<Page> {
+        self.list(account, &format!("includeSpamTrash={everywhere}&q={}", oauth::encode(query)), place, size, Pace::Now)
+    }
+
+    fn download(&self, account: &Account, email: &Email) -> AppResult<Email> {
+        self.saved(account, email)
     }
 
     fn headers(&self, account: &Account, ids: &[u64], cursor: &str, pace: Pace) -> Headers {
@@ -198,7 +218,7 @@ impl MailboxSource for ApiGateway {
         let texts: Vec<String> = ids.iter().map(|id| format!("{id:x}")).collect();
         let mut wrong = None;
         let asked = refused_sign_in::attempt(account, || {
-            self.0.headers(&call(account, pace), &texts, &HEADERS, &mut |index, message| {
+            self.api.headers(&call(account, pace), &texts, &HEADERS, &mut |index, message| {
                 let listed = message.map(|message| {
                     let later = message["historyId"].as_str().and_then(|at| at.parse::<u64>().ok()).is_some_and(|at| at > since);
                     row(&message, account.id).map(|email| Listed { email, later })

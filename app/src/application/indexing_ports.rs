@@ -7,6 +7,10 @@ use crate::domain::{
 };
 use std::sync::atomic::AtomicBool;
 
+/// The provider of the mail asked to wait, or its share for this work is spent: no message is at fault, and the account
+/// goes on later from where it is.
+pub const PROVIDER_PAUSED: &str = "index_provider_paused";
+
 pub struct IndexMedia {
     pub attachment_id: u64,
     pub mime: String,

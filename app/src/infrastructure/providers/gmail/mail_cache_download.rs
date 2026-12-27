@@ -785,7 +785,7 @@ pub fn download_attachment(account: &Account, email: &Email, attachment_id: u64)
 /// the parser lists them, and `parse_downloaded_content` pairs each with the
 /// part at the same position. The position of `attachment_id` therefore
 /// selects its part; names and sizes never do, so same-named files stay apart.
-fn attachment_from_original(raw: &[u8], email: &Email, attachment_id: u64) -> Result<Vec<u8>, String> {
+pub(super) fn attachment_from_original(raw: &[u8], email: &Email, attachment_id: u64) -> Result<Vec<u8>, String> {
     let parsed = Message::parse(raw).ok_or("Gmail message could not be read")?;
     let mut loaded = parsed.email(email.id, email.account_id);
     crate::domain::mail_identity::assign_attachment_ids(email, &mut loaded.attachments);
@@ -807,7 +807,7 @@ fn download_content(account: &Account, email: &Email, extract_attachments: bool)
     parse_downloaded_content(raw, email, extract_attachments)
 }
 
-fn parse_downloaded_content(raw: &[u8], email: &Email, extract_attachments: bool) -> Result<Email, String> {
+pub(super) fn parse_downloaded_content(raw: &[u8], email: &Email, extract_attachments: bool) -> Result<Email, String> {
     let parsed = Message::parse(raw).ok_or("Gmail message could not be read")?;
     let mut loaded = parsed.email(email.id, email.account_id);
     use sha2::{Digest, Sha256};

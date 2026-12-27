@@ -22,6 +22,8 @@ pub const PAUSED: &str = "gmail_api_paused";
 /// Who is waiting for an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pace {
+    /// A person, for these very messages: rather than wait long it ends with `PAUSED`.
+    Now,
     /// The list on the screen: the first page and the new mail.
     Asked,
     /// Nobody: it leaves the way to everything else.
@@ -57,6 +59,7 @@ pub struct Page {
 }
 
 /// A message without its content.
+#[derive(Clone)]
 pub struct Listed {
     /// With its identity, its thread, the ids of its labels and the moment it was received; `RemoteSync::row` places it.
     pub email: Email,
@@ -77,6 +80,11 @@ pub trait MailboxSource: Send + Sync {
     fn changes(&self, account: &Account, cursor: &str) -> AppResult<Changes>;
     /// The messages with `label` (`None`: all of them, spam and bin included) after `place`; empty is the first page.
     fn page(&self, account: &Account, label: Option<&str>, place: &str, size: usize, pace: Pace) -> AppResult<Page>;
+    /// The messages that the provider's own search finds for `query`, a page of them after `place`, for a person who
+    /// waits. `everywhere`: spam and bin included.
+    fn search(&self, account: &Account, query: &str, everywhere: bool, place: &str, size: usize) -> AppResult<Page>;
     /// `cursor`: see [`Listed::later`]. What came before an error is not lost.
     fn headers(&self, account: &Account, ids: &[u64], cursor: &str, pace: Pace) -> Headers;
+    /// The whole message, with its files saved on this computer: nobody waits for it.
+    fn download(&self, account: &Account, email: &Email) -> AppResult<Email>;
 }

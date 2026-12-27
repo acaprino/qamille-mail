@@ -3,7 +3,7 @@
 use super::{
     emails::{Emails, Parts, SharedEmail, Unreadable, Which},
     mail_identity::{known, same_message},
-    model::{Email, Store},
+    model::{Attachment, Email, Store},
     rules,
 };
 use std::collections::HashMap;
@@ -188,33 +188,40 @@ pub fn merge(old: &mut Email, email: &Email, seen: Option<&Email>) -> bool {
             changed = true;
         }
     }
-    let id = old.id;
-    let files = || {
-        let mut files = email.attachments.clone();
-        for (index, file) in files.iter_mut().enumerate() {
-            file.id = id.saturating_mul(1000).saturating_add(index as u64);
-        }
-        files
-    };
     // Listed without its structure when the row was written, it names its files now.
     if email.remote_only && old.remote_only && old.attachments.is_empty() && !email.attachments.is_empty() {
-        old.attachments = files();
+        old.attachments = files(old.id, email);
         changed = true;
     }
     if !email.remote_only {
-        let files = files();
-        // An id that would only be given again is no change.
-        let same_files = old.attachments.len() == files.len()
-            && old.attachments.iter().zip(&files).all(|(stored, file)| {
-                (&stored.name, stored.size, &stored.mime, &stored.path, &stored.inline_text)
-                    == (&file.name, file.size, &file.mime, &file.path, &file.inline_text)
-            });
-        changed |= !same_files;
-        old.attachments = files;
-        changed |= put(&mut old.remote_content_hash, &email.remote_content_hash);
-        changed |= put(&mut old.body, &email.body);
-        changed |= put(&mut old.remote_only, &false);
-        changed |= put(&mut old.storage_evicted, &false);
+        changed |= keep(old, email);
     }
+    changed
+}
+
+/// The files of `email` with the ids they have in the row `id`.
+fn files(id: u64, email: &Email) -> Vec<Attachment> {
+    let mut files = email.attachments.clone();
+    for (index, file) in files.iter_mut().enumerate() {
+        file.id = id.saturating_mul(1000).saturating_add(index as u64);
+    }
+    files
+}
+
+/// Brings the content that was downloaded, with its files, into the row `old`. Returns whether the row changed.
+pub fn keep(old: &mut Email, email: &Email) -> bool {
+    let files = files(old.id, email);
+    // An id that would only be given again is no change.
+    let same_files = old.attachments.len() == files.len()
+        && old.attachments.iter().zip(&files).all(|(stored, file)| {
+            (&stored.name, stored.size, &stored.mime, &stored.path, &stored.inline_text)
+                == (&file.name, file.size, &file.mime, &file.path, &file.inline_text)
+        });
+    old.attachments = files;
+    let mut changed = !same_files;
+    changed |= put(&mut old.remote_content_hash, &email.remote_content_hash);
+    changed |= put(&mut old.body, &email.body);
+    changed |= put(&mut old.remote_only, &false);
+    changed |= put(&mut old.storage_evicted, &false);
     changed
 }

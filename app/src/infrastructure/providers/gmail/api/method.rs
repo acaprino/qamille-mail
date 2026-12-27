@@ -1,5 +1,6 @@
 //! What Qamille asks of the Gmail API: the name, the price and the permissions of each request, from Google's
 //! reference and quota table (docs/provider/gmail.md, with the date they were read).
+use std::time::Duration;
 
 /// One name for every price: reading a message costs more when its content comes too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8,6 +9,9 @@ pub enum Method {
     Messages,
     Headers,
     Message,
+    Original,
+    Attachment,
+    Thread,
     History,
     Senders,
     Labels,
@@ -35,6 +39,9 @@ impl Method {
             Self::Messages => ("messages.list", 5, &[MODIFY, "readonly", "metadata"]),
             Self::Headers => ("messages.get(metadata)", 20, &[MODIFY, "readonly", "metadata"]),
             Self::Message => ("messages.get(full)", 60, &[MODIFY, "readonly"]),
+            Self::Original => ("messages.get(raw)", 60, &[MODIFY, "readonly"]),
+            Self::Attachment => ("attachments.get", 20, &[MODIFY, "readonly"]),
+            Self::Thread => ("threads.get(full)", 120, &[MODIFY, "readonly"]),
             Self::History => ("history.list", 2, &[MODIFY, "readonly", "metadata"]),
             Self::Senders => ("settings.sendAs.list", 1, &[MODIFY, "readonly", "settings.basic"]),
             Self::Labels => ("labels.list", 1, &[MODIFY, "readonly", "metadata", "labels"]),
@@ -55,6 +62,13 @@ impl Method {
     }
     pub const fn units(self) -> u32 {
         self.facts().1
+    }
+    /// How long the whole answer can take: one that carries a message of 25 MB is 35 MB of text.
+    pub const fn time(self) -> Duration {
+        Duration::from_secs(match self {
+            Self::Message | Self::Original | Self::Attachment | Self::Thread => 180,
+            _ => 30,
+        })
     }
     /// Whether the permissions Google lists cover this request. A list that is not there cannot be judged: Google will.
     pub fn allowed_by(self, granted: &str) -> bool {

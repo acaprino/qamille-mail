@@ -17,7 +17,8 @@ impl GmailGateway {
     }
     fn with_client(attachments: std::path::PathBuf, client: GmailApi) -> Self {
         let client = std::sync::Arc::new(client);
-        Self { attachments, reader: super::mail_reader::MailReader::default(), over_api: ApiGateway(client.clone()), client }
+        let over_api = ApiGateway { api: client.clone(), attachments: attachments.clone() };
+        Self { attachments, reader: super::mail_reader::MailReader::default(), over_api, client }
     }
     /// With the clock and the counts of a test.
     #[cfg(feature = "test-support")]

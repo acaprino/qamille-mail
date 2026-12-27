@@ -19,7 +19,8 @@ prima di aggiornare l'elenco nel codice.
 
 Nel simulatore provare 500 e 501 destinatari, 50 MB per due e per tre persone, un file con
 estensione vietata anche in maiuscolo e una normale fattura `.xml.p7m`. L'avviso lascia
-la decisione alla persona. Per la misura effettiva fa fede la risposta del gestore.
+la decisione alla persona. Compare nella stessa domanda degli
+[avvisi su allegato e oggetto](../posta-uso-quotidiano.md#3-inviare-senza-oggetto), dopo questi. Per la misura effettiva fa fede la risposta del gestore.
 La prova manuale viene dopo la sostituzione della libreria IMAP.
 
 L’[adapter](../../app/src/infrastructure/providers/pec/aruba.rs) usa 100 MB decimali

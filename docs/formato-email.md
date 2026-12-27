@@ -18,6 +18,7 @@ Il modulo `app/src/domain/message/` lavora in memoria. I client recuperano i dat
   incompleto o base64 impossibile, il vecchio lettore poteva inserire caratteri sostitutivi.
 - Una riga Gmail con intestazioni illeggibili mantiene l'identità sul server e un avviso.
   Una risposta con i soli flag non crea una riga. L'oggetto mancante resta «(no subject)».
+  È una dicitura per la lettura: la risposta, l'inoltro e una bozza importata da Gmail non la copiano nell'oggetto.
 - I numeri delle parti nell'indice restano locali alla busta. La lettura non attraversa un
   messaggio allegato finché non viene aperto. Le prove in [message_bytes.rs](../app/tests/message_bytes.rs)
   si aggiungono al confronto sugli undici messaggi e sulle trentatré risposte IMAP.

@@ -35,7 +35,8 @@ per mancanza di spazio, verifica il limite dell'account e lo spazio libero.
 
 Il [precaricamento intelligente](posta-uso-quotidiano.md#1-passare-da-un-messaggio-allaltro)
 usa soltanto i vicini già presenti sul dispositivo. Scorrere la lista non avvia
-il download di email o allegati vicini.
+il download di email o allegati vicini. Una notifica di Windows scarica invece il
+testo delle email che annuncia, per aprirle subito al clic.
 
 ## Che cosa cambia dopo il primo recupero
 

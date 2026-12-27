@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  filterValues, mailSearchQuery, mailSearchSort, markedParts, removeSearchChip, searchChips,
+  canonicalSearchQuery, filterValues, mailSearchQuery, mailSearchSort, markedParts, removeSearchChip, searchChips,
   withPeople, withSearchDates,
 } from '../src/lib/search.ts';
 
@@ -86,5 +86,17 @@ test('advanced date filters keep typed bounds until cleared or replaced', () => 
     assert.equal(apply('query'), `${bounds} ${sender}`);
     assert.equal(apply('any'), sender);
     assert.equal(apply('between'), `${sender} between:2026-10-10..2026-10-12`);
+  }
+});
+
+test('a date is written the same for every region, whatever its case and also where it is excluded', () => {
+  for (const [typed, written] of [
+    ['On:05/04/2026', 'on:2026-04-05'], ['fattura -on:05/04/2026', 'fattura -on:2026-04-05'], ['before:"05/04/2026"', 'before:2026-04-05'],
+    ['(AFTER:05/04/2026 OR -(between:05/04/2026..06/04/2026 x))', '(after:2026-04-05 OR -(between:2026-04-05..2026-04-06 x))'],
+    ['Around:05/04/2026/3d', 'around:2026-04-05/3d'],
+  ]) assert.equal(canonicalSearchQuery(typed, 'it-IT'), written);
+  assert.equal(canonicalSearchQuery('On:05/04/2026', 'en-US'), 'on:2026-05-04');
+  for (const kept of ['subject:"on:05/04/2026"', '-"on:05/04/2026"', 'a - b --', 'On:99/99/2026', '-(a OR "b  c")']) {
+    assert.equal(canonicalSearchQuery(kept, 'it-IT'), kept);
   }
 });

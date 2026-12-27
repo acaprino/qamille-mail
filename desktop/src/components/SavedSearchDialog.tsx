@@ -5,7 +5,8 @@ import { useState, type RefObject } from 'react';
 import { call, CommandError, errorText } from '../lib/api';
 import { isItalian, tr } from '../lib/i18n';
 import { savedRun, withPeriod } from '../lib/saved-searches';
-import { searchErrorMessage } from '../lib/search';
+import { regionalLocale } from '../lib/regional';
+import { canonicalSearchQuery, searchErrorMessage } from '../lib/search';
 import type { SavedPeriod, SavedSearch, Workspace } from '../lib/types';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
@@ -46,7 +47,9 @@ export default function SavedSearchDialog({ search, workspace, today, opener, on
     if (busy) return;
     setBusy(true);
     try {
-      onsaved(await call<SavedSearch>('save_search', { search: draft }));
+      // A date typed as it reads here would be another day in another region.
+      const query = canonicalSearchQuery(draft.query, regionalLocale());
+      onsaved(await call<SavedSearch>('save_search', { search: { ...draft, query } }));
     } catch (failure) {
       setError(said(failure instanceof Error ? failure.message : String(failure)));
       setChanged(failure instanceof CommandError && failure.code === 'revision_conflict');

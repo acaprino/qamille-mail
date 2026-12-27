@@ -309,14 +309,16 @@ export function canonicalSearchDate(value: string, locale = 'en-US'): string | n
   return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === iso ? iso : null;
 }
 
+/** The dates written as they read in every region, the excluded ones too. */
 export function canonicalSearchQuery(query: string, locale: string): string {
   return queryParts(query)
     .map((part) => {
+      if (/^-./.test(part)) return `-${canonicalSearchQuery(part.slice(1), locale)}`;
       if (part.startsWith('(') && part.endsWith(')'))
         return `(${canonicalSearchQuery(part.slice(1, -1), locale)})`;
-      const token = /^(on|before|after|between|around):(.+)$/.exec(part);
+      const token = /^(on|before|after|between|around):(.+)$/i.exec(part);
       if (!token) return part;
-      const [operator, value] = [token[1], token[2]];
+      const [operator, value] = [token[1].toLowerCase(), unquoted(token[2])];
       if (operator === 'between') {
         const dates = value.split('..').map((date) => canonicalSearchDate(date, locale));
         return dates.length === 2 && dates.every(Boolean) ? `between:${dates.join('..')}` : part;

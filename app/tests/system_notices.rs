@@ -229,6 +229,51 @@ fn mail_arrived_names_only_new_unread_inbox_messages() {
     assert!(h.recorder.system().is_empty());
 }
 
+/// The history job reads All Mail after every sync, and the search index whenever it has time: either may write a
+/// new message before the sync lists it in the Inbox. That sync announces it all the same, once.
+#[test]
+fn mail_arrived_names_also_what_another_listing_wrote_first() {
+    let h = harness(Some(NOW - 600));
+    let mail = MailService::new(h.context.clone());
+    let a = h.account_id;
+    let inbox = |uid: u32, read, received| Email { remote_global_id: Some(uid.into()), ..message(a, uid, "Inbox", read, received) };
+    // All Mail has the same messages under other UIDs.
+    let listed_first = |rows: &[Email]| {
+        let rows = rows.iter().map(|row| Email { uid: row.uid.map(|uid| uid + 9000), remote_folder: Some("[Gmail]/All Mail".into()), ..row.clone() });
+        h.context.repository.upsert_remote_metadata(a, rows.collect()).unwrap();
+    };
+    let closed = inbox(601, false, NOW - 60);
+    listed_first(std::slice::from_ref(&closed));
+    h.download(vec![closed.clone()]);
+    mail.sync().unwrap();
+    assert!(h.recorder.system().is_empty(), "mail that arrived with Qamille closed");
+
+    let rows = vec![
+        closed,
+        inbox(602, false, NOW - 5),
+        // Read elsewhere already.
+        inbox(603, true, NOW - 4),
+        // Older mail the history is still bringing in.
+        inbox(604, false, NOW - 30 * 24 * 3600),
+        // Completed here before the sync.
+        inbox(605, false, NOW - 3),
+    ];
+    listed_first(&rows[1..]);
+    h.context
+        .update(|store| {
+            store.emails.iter_mut().find(|email| email.remote_global_id == Some(605)).unwrap().done = true;
+            Ok(())
+        })
+        .unwrap();
+    assert!(h.recorder.system().is_empty());
+    h.download(rows);
+    mail.sync().unwrap();
+    assert_eq!(h.recorder.system(), vec![AppEvent::MailArrived { account_id: a, ids: vec![h.id_of(602)] }]);
+    h.recorder.clear();
+    mail.sync().unwrap();
+    assert!(h.recorder.system().is_empty(), "announced once");
+}
+
 #[test]
 fn mail_arrived_is_silent_on_the_first_sync_of_an_account() {
     {

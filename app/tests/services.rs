@@ -231,7 +231,7 @@ impl MailGateway for TestMail {
             emails: all[start..end].to_vec(),
             total: all.len() as u32,
             mailbox_total: 48_300,
-            next: (end < all.len()).then(|| RemoteCursor { folder: "[Gmail]/All Mail".into(), uid_validity: 1, before_uid: end as u32 }),
+            next: (end < all.len()).then(|| RemoteCursor { folder: "[Gmail]/All Mail".into(), uid_validity: 1, before_uid: end as u32, ..Default::default() }),
         })
     }
     fn originals(&self, _: &Account, emails: &[Email]) -> AppResult<Vec<Vec<u8>>> {

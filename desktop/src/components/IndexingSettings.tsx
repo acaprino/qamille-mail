@@ -86,6 +86,7 @@ export default function IndexingSettings({ professional }: IndexingSettingsProps
     blocked: tr('Spazio account insufficiente', 'Account storage full'),
     error: tr('In attesa di riprovare', 'Waiting to retry'),
     unlinked: tr('Dispositivo non più collegato al server', 'Device no longer connected to the server'),
+    provider_paused: tr('In attesa del gestore della posta', 'Waiting for the mail provider'),
     model_mismatch: tr("L'indice va rifatto: il server è cambiato", 'The index must be made again: the server changed'),
   };
 

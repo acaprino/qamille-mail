@@ -17,7 +17,8 @@ pub enum AppEvent {
     /// The indexing of an account waits for the compute server (a transient pause: server busy
     /// or unreachable, model downloading, memory) or no longer: the state of its activity in
     /// the single indicator (INV-6), never an error notice.
-    IndexWaiting { account_id: u32, waiting: bool },
+    /// `provider`: it is the mail provider that asked to wait, or its share for the index is spent.
+    IndexWaiting { account_id: u32, waiting: bool, provider: bool },
     /// The indexing of an account has nothing more to do for now, below 100% (messages set aside,
     /// no server for the vectors, a failure, a pause): its activity leaves the indicator.
     IndexIdle { account_id: u32 },
@@ -354,6 +355,7 @@ mod tests {
                 AppEvent::IndexWaiting {
                     account_id: 1,
                     waiting: true,
+                    provider: false,
                 },
                 "index-waiting",
             ),

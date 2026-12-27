@@ -3,7 +3,7 @@
 //! newest messages of the Inbox. The inventory (`backfill`) goes through all the others behind it, a few at a time.
 //! Every answer is written in one transaction with the place it leaves the reading at, and only if nobody has moved
 //! that place meanwhile: what is interrupted starts again from there, and an answer that comes late changes nothing.
-use super::{ARRIVAL_SLACK_SECS, LastMerge, MailService, lock_set};
+use super::{ARRIVAL_SLACK_SECS, LastMerge, MailService, REMOTE_PAGE, lock_set};
 use crate::application::{
     AppError, AppResult,
     events::AppEvent,
@@ -12,6 +12,7 @@ use crate::application::{
 };
 use crate::domain::{
     emails::{Parts, SharedEmail, Which},
+    glance::mark,
     history::HistoryProgress,
     mail_identity::known,
     message_rule,
@@ -22,13 +23,15 @@ use crate::domain::{
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
 };
 
 /// The first list a person sees.
 const FIRST: usize = 25;
 /// The names of the labels are read again this often: a change of name is in no list of changes.
 const LABELS_SECS: i64 = 15 * 60;
+/// The messages downloaded and saved together for an account that keeps all its mail on this computer.
+const DOWNLOADS: usize = 10;
 
 /// The labels of every message, read from the lists of each label: 500 messages for the price of a quarter of one.
 /// Only for the messages that are here already, whose headers need not come again.
@@ -56,6 +59,19 @@ struct Written {
     received: i64,
     new: bool,
     files_unknown: bool,
+}
+
+/// One page of what the provider's own search found, each message with its row here.
+#[derive(Default)]
+pub(super) struct Found {
+    pub rows: Vec<u64>,
+    /// Messages of the page, those that take no row included.
+    pub listed: u32,
+    pub added: usize,
+    /// The next page; empty after the last.
+    pub next: String,
+    /// Why part of this page is missing: it has to be asked for again.
+    pub error: Option<AppError>,
 }
 
 /// What a change of the archive works on: the account goes back in its place when the change ends.
@@ -254,11 +270,17 @@ impl MailService {
         }
         let (account, seen) = self.opened(account_id)?;
         let remote = &account.remote;
-        if remote.cursor.is_empty() || remote.inventory.complete || account.history.stopped_for_space.is_some() {
+        if remote.cursor.is_empty() || !history::inventory_due(&account) {
             return Ok(false);
         }
         let source = self.source(&account)?;
-        let step = if remote.inventory.walked { self.check_unseen(source, &account, &seen) } else { self.walk(source, &account, &seen) };
+        let step = if remote.inventory.complete {
+            self.download_next(source, &account, &seen)
+        } else if remote.inventory.walked {
+            self.check_unseen(source, &account, &seen)
+        } else {
+            self.walk(source, &account, &seen)
+        };
         match step {
             // The provider asked to wait, or this minute's share is spent: the next look comes back here.
             Err(error) if error.code == PAUSED => Ok(false),
@@ -405,6 +427,128 @@ impl MailService {
             self.look(account.id, &mut 0)?;
         }
         Ok(read > 0)
+    }
+}
+
+impl MailService {
+    /// One page of what the provider's own search finds. Only the messages that are not here yet are read, a few at a
+    /// time, and those that came before a stop or an error stay.
+    pub(super) fn find(&self, account_id: u32, query: &str, everywhere: bool, place: &str) -> AppResult<Found> {
+        let (account, _) = self.opened(account_id)?;
+        let page = self.source(&account)?.search(&account, query, everywhere, place, REMOTE_PAGE)?;
+        let ids: Vec<u64> = page.messages.iter().map(|(id, _)| *id).collect();
+        let mut found = Found { listed: ids.len() as u32, next: page.next, ..Default::default() };
+        let mut asked: HashSet<u64> = HashSet::new();
+        // What came in or changed after the last look: the look has to tell of it, so that new mail is new mail.
+        let mut behind = false;
+        let mut tries = 0;
+        while found.error.is_none() {
+            let (account, seen) = self.opened(account_id)?;
+            let here = rows(&seen, account_id, &ids)?;
+            let known = |id: &u64| here.get(id).is_some_and(|rows| rows.iter().any(|row| !row.remote_deleted));
+            let waiting: HashSet<u64> = account.remote.waiting.iter().map(|waiting| waiting.id).collect();
+            behind |= ids.iter().any(|id| waiting.contains(id));
+            let lot: Vec<u64> = ids.iter().copied().filter(|id| !asked.contains(id) && !waiting.contains(id) && !known(id)).take(FIRST).collect();
+            if lot.is_empty() {
+                break;
+            }
+            if self.search_cancel.load(Ordering::Relaxed) {
+                found.error = Some(AppError::new("cancelled", "Server search cancelled"));
+                break;
+            }
+            let Headers { found: came, error } = self.source(&account)?.headers(&account, &lot, &account.remote.cursor, Pace::Now);
+            let read: Vec<u64> = came.iter().map(|(id, _)| *id).collect();
+            let later = came.iter().any(|(_, listed)| listed.as_ref().is_some_and(|listed| listed.later));
+            let written = self.write_mailbox(&account, &seen, |writing| {
+                let now = came.into_iter().filter(|(_, listed)| listed.as_ref().is_some_and(|listed| !listed.later)).collect();
+                let written = writing.enter(now, false)?;
+                message_rule::passed_over(writing.store, account_id);
+                Ok(written.iter().filter(|one| one.new).count())
+            })?;
+            found.error = error;
+            match written {
+                Some(new) => {
+                    found.added += new;
+                    behind |= later;
+                    asked.extend(read);
+                }
+                None if tries < 3 => tries += 1,
+                None => found.error = Some(AppError::new("busy", "The mailbox is being synchronized. Try again in a moment.")),
+            }
+        }
+        if behind && found.error.is_none() {
+            found.error = self.look(account_id, &mut found.added).err();
+        }
+        let (_, seen) = self.opened(account_id)?;
+        let mut here = rows(&seen, account_id, &ids)?;
+        found.rows = ids.iter().filter_map(|id| here.remove(id)).flatten().map(|row| row.id).collect();
+        Ok(found)
+    }
+
+    /// Brings the content of the next messages to this computer, newest first, for an account that keeps all of them.
+    // shortcut: a message that can never be read holds those older than it when a whole group of them fails. Set them aside if the pilot meets one.
+    fn download_next(&self, source: &dyn MailboxSource, account: &Account, seen: &Store) -> AppResult<bool> {
+        let mut left: Vec<(i64, u64)> = Vec::new();
+        seen.emails.glances(Some(account.id), |row| {
+            if row.has(mark::REMOTE_ONLY) && row.global_id.is_some() {
+                left.push((row.date, row.id));
+            }
+        })?;
+        left.sort_unstable_by(|a, b| b.cmp(a));
+        let ids: Vec<u64> = left.into_iter().map(|(_, id)| id).collect();
+        let mut came: Vec<Email> = Vec::new();
+        let mut error = None;
+        let mut asked = 0;
+        for ids in ids.chunks(DOWNLOADS) {
+            for row in seen.emails.pick(ids, Parts::Heads)?.iter().filter(|row| !row.remote_deleted) {
+                asked += 1;
+                match source.download(account, row) {
+                    Ok(email) => came.push(email),
+                    // It is gone: the next look says so.
+                    Err(failed) if failed.code == "not_found" => {}
+                    Err(failed) => {
+                        let over = failed.code == PAUSED || failed.code == "sign_in_expired";
+                        error = Some(failed);
+                        if over {
+                            break;
+                        }
+                    }
+                }
+            }
+            if asked > 0 {
+                break;
+            }
+        }
+        let paths: Vec<String> = came.iter().flat_map(|email| &email.attachments).filter_map(|file| file.path.clone()).collect();
+        let whole = asked == 0;
+        let any = !came.is_empty();
+        let written = self.write_mailbox(account, seen, |writing| {
+            for email in &came {
+                if let Some(row) = writing.store.emails.by_id_mut(email.id).filter(|row| row.remote_only && !row.remote_deleted) {
+                    sync_merge::keep(row, email);
+                    writing.touched.push(email.id);
+                }
+            }
+            writing.account.offline_sync_complete = whole;
+            writing.account.offline_sync_error = error.as_ref().filter(|error| error.code != PAUSED).map(|error| error.message.clone());
+            Ok(())
+        });
+        if !matches!(written, Ok(Some(()))) {
+            // The files are on the disk and no message has them.
+            self.context.update(|store| {
+                for path in &paths {
+                    if !store.cache_removals.contains(path) {
+                        store.cache_removals.push(path.clone());
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        written?;
+        match error {
+            Some(error) if !any => Err(error),
+            _ => Ok(any),
+        }
     }
 }
 
@@ -574,6 +718,7 @@ impl Writing<'_> {
                 }
             }
         }
+        self.account.offline_sync_complete = false;
         self.touched.push(id);
         id
     }

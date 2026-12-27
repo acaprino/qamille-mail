@@ -96,8 +96,8 @@ export function parseAppEvent(payload: unknown): AppEvent | null {
         ? { kind: 'index-progress', account_id: event.account_id, percent: event.percent }
         : null;
     case 'index-waiting':
-      return isId(event.account_id) && typeof event.waiting === 'boolean'
-        ? { kind: 'index-waiting', account_id: event.account_id, waiting: event.waiting }
+      return isId(event.account_id) && typeof event.waiting === 'boolean' && typeof event.provider === 'boolean'
+        ? { kind: 'index-waiting', account_id: event.account_id, waiting: event.waiting, provider: event.provider }
         : null;
     case 'index-idle':
       return isId(event.account_id) ? { kind: 'index-idle', account_id: event.account_id } : null;

@@ -31,12 +31,18 @@ pub fn due(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
         if account.is_pec() {
             capabilities.sync && !account.offline_sync_complete && account.offline_sync_error.is_none()
         } else if account.by_identity() {
-            // What changes later comes with every look: only the inventory is behind it.
-            !account.remote.inventory.complete && account.history.stopped_for_space.is_none()
+            inventory_due(account)
         } else {
             capabilities.history
         }
     }))
+}
+
+/// Whether a mailbox read by identity has work behind the looks, which bring what changes: the inventory, then the
+/// contents of an account that keeps all its mail on this computer.
+pub(super) fn inventory_due(account: &Account) -> bool {
+    let download = account.storage_policy.keep_all_offline && !account.offline_sync_complete && account.offline_sync_error.is_none();
+    account.history.stopped_for_space.is_none() && (!account.remote.inventory.complete || download)
 }
 
 /// Applies the Gmail state of recent messages to the rows that hold them.

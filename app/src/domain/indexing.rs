@@ -1,4 +1,5 @@
 //! Durable progress contains identifiers and counters, never message contents.
+use super::{glance::Glance, model::Account};
 use serde::{Deserialize, Serialize};
 
 pub const VERSION: u32 = 3;
@@ -41,6 +42,12 @@ fn scan_rank(folder: &FolderProgress) -> u8 {
         "Trash" => 3,
         _ => 4,
     }
+}
+
+/// Whether the contents of a message stay out of the index: a mailbox read by identity lists Spam and Trash with
+/// everything else, and the search covers them only when the person asks for it.
+pub fn left_out(account: &Account, email: &Glance) -> bool {
+    account.by_identity() && !account.storage_policy.include_spam_trash && matches!(email.folder, "Spam" | "Trash")
 }
 
 /// Prepares the folders of an account for a scan. With a Gmail All Mail folder

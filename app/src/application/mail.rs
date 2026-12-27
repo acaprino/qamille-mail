@@ -283,6 +283,8 @@ struct ServerResult {
     complete: bool,
     /// At least one account is still missing a successful response.
     failed: bool,
+    /// A provider that does not say how many there are has others.
+    more: bool,
     local_filter: bool,
     at: i64,
 }
@@ -775,7 +777,7 @@ impl MailService {
         let (mut local, mut to_index, mut indexed) = (0usize, 0usize, 0usize);
         store.emails.glances(account_id, |e| {
             local += usize::from(scope.contains(&e.account_id));
-            if indexable.contains(&e.account_id) {
+            if indexable.contains(&e.account_id) && !store.account(e.account_id).is_some_and(|account| crate::domain::indexing::left_out(account, e)) {
                 to_index += 1;
                 indexed += usize::from(e.index_version == crate::domain::indexing::VERSION && !e.has(mark::INDEX_PARTIAL));
             }
@@ -927,7 +929,7 @@ impl MailService {
         };
         let mut next = Vec::new();
         let mut ids = Vec::new();
-        let mut failed = false;
+        let (mut failed, mut more) = (false, false);
         let mut accounts: Vec<_> = cursors.keys().copied().collect();
         accounts.sort_unstable();
         for id in accounts {
@@ -940,6 +942,29 @@ impl MailService {
                 break;
             }
             let Some(account) = store.account(id).cloned() else { continue };
+            if account.by_identity() {
+                let place = start.as_ref().map(|cursor| cursor.page.clone()).unwrap_or_default();
+                let found = self.find(id, &raw, !translated.scopes.is_empty(), &place).unwrap_or_else(|error| by_identity::Found { error: Some(error), ..Default::default() });
+                if let Ok(mut totals) = self.mailbox_totals.lock() {
+                    totals.insert(id, account.history.total);
+                }
+                report.added += found.added;
+                ids.extend(found.rows);
+                if let Some(error) = found.error {
+                    failed = true;
+                    if !self.search_cancel.load(Ordering::Relaxed) {
+                        report.errors.push(format!("{}: {}", account.email, error.message));
+                    }
+                    next.push(AccountCursor { account_id: id, cursor: start });
+                    continue;
+                }
+                *previous.totals.entry(id).or_default() += found.listed;
+                if !found.next.is_empty() {
+                    more = true;
+                    next.push(AccountCursor { account_id: id, cursor: Some(RemoteCursor { page: found.next, ..Default::default() }) });
+                }
+                continue;
+            }
             let request = RemoteSearchRequest {
                 raw: raw.clone(),
                 scopes: translated.scopes.clone(),
@@ -1019,6 +1044,7 @@ impl MailService {
         previous.total = previous.totals.values().copied().fold(0u32, u32::saturating_add);
         previous.complete = !failed && next.is_empty();
         previous.failed = failed;
+        previous.more = more;
         previous.at = now;
         previous.local_filter = translated.needs_local_filter;
         report.ids = previous.ids.clone();
@@ -1047,6 +1073,14 @@ impl MailService {
         }
         let shown = crate::domain::regional::group_digits(result.ids.len() as u64, it);
         let total = crate::domain::regional::group_digits(u64::from(result.total), it);
+        if result.more {
+            return match (it, result.local_filter) {
+                (true, true) => format!("Risultati dal server: {shown}, filtrati su questo computer tra le prime {total} corrispondenze. Ce ne sono altre."),
+                (false, true) => format!("Results from the server: {shown}, filtered on this computer among the first {total} matches. There are more."),
+                (true, false) => format!("Risultati dal server: {shown}. Ce ne sono altri."),
+                (false, false) => format!("Results from the server: {shown}. There are more."),
+            };
+        }
         match (it, result.local_filter) {
             // The server's total counts matches before this computer's filter.
             (true, true) => format!("Risultati dal server: {shown}, filtrati su questo computer tra {total} corrispondenze."),
@@ -1315,9 +1349,10 @@ impl MailService {
         if !account.is_real() || account.is_pec() {
             return Ok(local);
         }
+        let by_identity = account.by_identity();
         let remote_anchor = local
             .iter()
-            .find(|e| !e.message_id.is_empty() || e.uid.is_some())
+            .find(|e| if by_identity { e.remote_global_id.is_some() && !e.remote_deleted } else { !e.message_id.is_empty() || e.uid.is_some() })
             .ok_or_else(|| {
                 AppError::validation("Sync this conversation before printing the complete thread")
             })?;
@@ -1347,7 +1382,8 @@ impl MailService {
                 .filter(|e| {
                     // The original of a certified message is kept here, whatever its server still has.
                     e.account_id == account_id && (crate::domain::pec::original(e).is_some()
-                        || (!e.local_sent && !e.remote_deleted && (!e.message_id.is_empty() || e.uid.is_some())))
+                        || (!e.remote_deleted && if account.by_identity() { e.remote_global_id.is_some() }
+                            else { !e.local_sent && (!e.message_id.is_empty() || e.uid.is_some()) }))
                 })
                 .cloned()
                 .collect();

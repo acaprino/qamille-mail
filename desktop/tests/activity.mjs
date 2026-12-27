@@ -14,6 +14,7 @@ import {
 } from '../src/lib/activity.ts';
 import { applyEvent, parseAppEvent as parseAppEventForTest } from '../src/lib/events.ts';
 import { listedTotal, syncAlert, syncErrors } from '../src/lib/mail-sync.ts';
+import { liveLabel } from '../src/lib/activity-log.ts';
 
 test('a reconnect alert names the mailbox and keeps the full diagnosis available on the sync button', () => {
   const accounts = [{ id: 1, kind: 'Gmail', email: 'one@example.invalid' }, { id: 2, kind: 'Gmail', email: 'two@example.invalid' }];
@@ -274,21 +275,25 @@ test('an index-progress at the same percent is a heartbeat: it moves "last", nev
   assert.equal(isStale(beat[0], 1000 + heartbeatMs + activityStaleMs + 1), true, 'without the next one it goes stale');
 });
 
-test('a pause of the compute server is the state of the indexing activity (INV-6)', () => {
+test('a pause is the state of the indexing activity, and says for whom it waits (INV-6)', () => {
   let list = applyActivityEvent([], indexAt(1, 40), 0);
-  list = applyActivityEvent(list, { kind: 'index-waiting', account_id: 1, waiting: true }, 10);
+  list = applyActivityEvent(list, { kind: 'index-waiting', account_id: 1, waiting: true, provider: false }, 10);
   assert.deepEqual(ids(list), ['index:1']);
   assert.equal(list[0].phase, 'waiting');
   assert.equal(list[0].percent, 40, 'the percent stays');
+  const mail = applyActivityEvent(list, { kind: 'index-waiting', account_id: 1, waiting: true, provider: true }, 15);
+  assert.equal(mail[0].phase, 'waiting-provider');
+  const words = { tr: (it) => it };
+  assert.notEqual(liveLabel(mail[0], words), liveLabel(list[0], words));
   list = applyActivityEvent(list, indexAt(1, 45), 20);
   assert.equal(list[0].phase, 'indexing', 'a moving percent ends the pause');
   // Nothing more to do below 100% (no server, contents set aside, a failure): the activity leaves.
   assert.deepEqual(ids(applyActivityEvent(list, { kind: 'index-idle', account_id: 1 }, 30)), []);
   assert.deepEqual(parseAppEventForTest({ kind: 'index-idle', account_id: 1 }), { kind: 'index-idle', account_id: 1 });
   const none = [];
-  assert.equal(applyActivityEvent(none, { kind: 'index-waiting', account_id: 2, waiting: false }, 0), none, 'nothing to end');
-  assert.deepEqual(parseAppEventForTest({ kind: 'index-waiting', account_id: 1, waiting: true }), { kind: 'index-waiting', account_id: 1, waiting: true });
-  assert.equal(parseAppEventForTest({ kind: 'index-waiting', account_id: 1, waiting: 'yes' }), null);
+  assert.equal(applyActivityEvent(none, { kind: 'index-waiting', account_id: 2, waiting: false, provider: false }, 0), none, 'nothing to end');
+  assert.deepEqual(parseAppEventForTest({ kind: 'index-waiting', account_id: 1, waiting: true, provider: false }), { kind: 'index-waiting', account_id: 1, waiting: true, provider: false });
+  assert.equal(parseAppEventForTest({ kind: 'index-waiting', account_id: 1, waiting: 'yes', provider: false }), null);
 });
 
 test('«In elenco» never counts more messages than its total', () => {

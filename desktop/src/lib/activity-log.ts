@@ -124,6 +124,8 @@ export function liveLabel(activity: Activity, words: Words): string {
     case 'index':
       if (activity.phase === 'waiting')
         return tr('Indicizzazione: in attesa del server di calcolo', 'Indexing: waiting for the compute server');
+      if (activity.phase === 'waiting-provider')
+        return tr('Indicizzazione: in attesa del gestore della posta', 'Indexing: waiting for the mail provider');
       return activity.percent === null
         ? tr('Indicizzazione…', 'Indexing…')
         : tr(`Indicizzazione ${activity.percent}%`, `Indexing ${activity.percent}%`);

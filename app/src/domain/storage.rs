@@ -200,6 +200,11 @@ fn evicts(store: &Store, account_id: u32) -> bool {
         .is_some_and(|account| account.kind == AccountKind::Gmail && !account.storage_policy.keep_all_offline)
 }
 
+/// Whether the provider can give this message back, by the number it has in a folder or by its own identity.
+fn at_provider(by_identity: bool, uid: Option<u32>, global_id: Option<u64>) -> bool {
+    if by_identity { global_id.is_some() } else { uid.is_some() }
+}
+
 fn has_local_state(email: &Email) -> bool {
     !email.labels.is_empty()
         || email.category != crate::model::Category::Personal
@@ -320,7 +325,8 @@ fn usage_accounted(
         let payload = serialized_bytes(&**email).saturating_sub(base);
         metadata = metadata.saturating_add(base);
         content = content.saturating_add(payload);
-        let evictable = evicts && email.uid.is_some() && !protected.holds(email);
+        let evictable = evicts && at_provider(account.by_identity(), email.uid, email.remote_global_id)
+            && !(account.by_identity() && email.remote_deleted) && !protected.holds(email);
         let index_size = message_bytes.get(&email.id).copied().unwrap_or(0);
         extra = extra.saturating_add(index_size);
         if evictable {
@@ -469,10 +475,11 @@ fn evict(
         entry.0 += 1;
         entry.1 = entry.1.max(file.size);
     }
+    let by_identity = store.account(account_id).is_some_and(crate::model::Account::by_identity);
     let mut candidates = Vec::new();
     if evicts(store, account_id) {
         let read = store.emails.glances(Some(account_id), |email| {
-            if email.uid.is_some() && !protected.ids.contains(&email.id) && candidate(email) {
+            if at_provider(by_identity, email.uid, email.global_id) && !protected.ids.contains(&email.id) && candidate(email) {
                 let missing = email.has(mark::DATE_MISSING);
                 candidates.push((missing, if missing { 0 } else { email.date }, email.id));
             }
@@ -488,7 +495,8 @@ fn evict(
         if used <= limit {
             break;
         }
-        let Some(email) = store.emails.by_id_mut(id) else { continue };
+        // What the person deleted elsewhere cannot be asked for again.
+        let Some(email) = store.emails.by_id_mut(id).filter(|email| !by_identity || !email.remote_deleted) else { continue };
         let before_size = serialized_bytes(&**email);
         let remove_metadata = !has_local_state(email);
         email.body.clear();
@@ -533,6 +541,7 @@ fn evict(
             account.history.highest_seen = 0;
             account.history.fetched = 0;
             account.history.stopped_for_space = Some(oldest.unwrap_or(0));
+            account.remote.inventory = Default::default();
         }
     }
     if !report.evicted_ids.is_empty() {
@@ -663,6 +672,24 @@ mod tests {
         let report = enforce_account(&mut store, 1);
         assert_eq!(report.evicted_ids, vec![1, 2]);
         assert!(store.emails.iter().any(|email| email.id == 3));
+    }
+
+    #[test]
+    fn a_mailbox_read_by_identity_gives_up_only_what_its_provider_can_give_back() {
+        let mut store = mailbox();
+        store.accounts[0].oauth_client_id = "client".into();
+        store.accounts[0].remote.transport = crate::domain::remote_sync::Transport::Identities;
+        store.accounts[0].remote.inventory.complete = true;
+        // The first is known by its number in a folder alone, and the second was deleted elsewhere.
+        for id in [2, 3] {
+            store.emails.by_id_mut(id).unwrap().remote_global_id = Some(id);
+        }
+        store.emails[1].remote_deleted = true;
+        require_reclaim(&mut store, 1, 1_000, &HashMap::new());
+        let report = enforce_account(&mut store, 1);
+        assert_eq!((report.evicted_ids, report.blocked), (vec![3], false));
+        assert!([1, 2].iter().all(|id| store.email(*id).unwrap().body.len() == 10_000));
+        assert!(!store.accounts[0].remote.inventory.complete, "it is listed again when there is room");
     }
 
     #[test]

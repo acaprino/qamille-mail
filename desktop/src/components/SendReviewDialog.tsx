@@ -12,13 +12,15 @@ import { questionTitle, warningText, type SendWarning } from '../lib/send-review
 export type SendReviewDialogProps = {
   warnings: SendWarning[];
   attach: () => void;
+  addSubject: () => void;
   back: () => void;
   send: () => void;
 };
 
-export default function SendReviewDialog({ warnings, attach, back, send }: SendReviewDialogProps) {
+export default function SendReviewDialog({ warnings, attach, addSubject, back, send }: SendReviewDialogProps) {
   const correction = useRef<HTMLButtonElement>(null);
   const stay = useRef<HTMLButtonElement>(null);
+  const first = warnings.findIndex(({ kind }) => kind === 'missing_attachment' || kind === 'missing_subject');
   return (
     <Modal aria-labelledby="send-review-title" onClose={back} initialFocus={() => correction.current ?? stay.current}>
       <h2 id="send-review-title">{questionTitle(warnings)}</h2>
@@ -28,8 +30,14 @@ export default function SendReviewDialog({ warnings, attach, back, send }: SendR
             key={index}
             tone="warning"
             title={warningText(warning)}
-            actions={warning.kind === 'missing_attachment' ? (
-              <Button ref={correction} variant="secondary" onClick={attach}>{tr('Allega file', 'Attach files')}</Button>
+            actions={warning.kind === 'missing_attachment' || warning.kind === 'missing_subject' ? (
+              <Button
+                ref={index === first ? correction : undefined}
+                variant="secondary"
+                onClick={warning.kind === 'missing_attachment' ? attach : addSubject}
+              >
+                {warning.kind === 'missing_attachment' ? tr('Allega file', 'Attach files') : tr('Aggiungi oggetto', 'Add subject')}
+              </Button>
             ) : undefined}
           />
         ))}

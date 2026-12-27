@@ -141,6 +141,7 @@ pub struct SendLimits {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SendWarning {
     MissingAttachment,
+    MissingSubject,
     Recipients { actual: usize, limit: usize },
     Field { actual: usize, limit: usize },
     Size { bytes: u64, recipients: usize, limit: u64 },

@@ -1,5 +1,5 @@
-//! What a person may have forgotten, asked once before a message leaves: a promised file. It reads the saved
-//! draft only and follows fixed rules, so the same draft always gives the same answer.
+//! What a person may have forgotten, asked once before a message leaves: a promised file, the subject. It reads the
+//! saved draft only and follows fixed rules, so the same draft always gives the same answer.
 use super::model::{BodyFormat, Draft};
 use super::outbox::SendWarning;
 use super::richdoc::RichDoc;
@@ -28,6 +28,9 @@ const FILE_EXTENSIONS: [&str; 5] = ["pdf", "docx", "xlsx", "pptx", "zip"];
 
 /// Between two words that do not follow each other: a comma, an address, a hyphen.
 const GAP: &str = "";
+/// The marks the app writes before the subject of a message born from another one (`application::drafts`).
+pub const REPLY_MARK: &str = "Re:";
+pub const FORWARD_MARK: &str = "Fwd:";
 
 /// The warnings of every account, always in the same order.
 pub fn warnings(draft: &Draft) -> Vec<SendWarning> {
@@ -35,7 +38,29 @@ pub fn warnings(draft: &Draft) -> Vec<SendWarning> {
     if draft.attachments.is_empty() && promises_file(&authored(draft)) {
         warnings.push(SendWarning::MissingAttachment);
     }
+    if missing_subject(draft) {
+        warnings.push(SendWarning::MissingSubject);
+    }
     warnings
+}
+
+/// The automatic mark counts only in a reply or a forward, which keep their source or its text: in a message written
+/// from nothing «Re:» is a word like any other.
+fn missing_subject(draft: &Draft) -> bool {
+    // Signs without a width are not white space for Unicode, but nobody sees them.
+    let shown = draft.subject.replace(['\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}'], "");
+    let mut words = shown.split_whitespace();
+    let Some(first) = words.next() else { return true };
+    let mark = if draft.reply_to.is_some() {
+        REPLY_MARK
+    } else if !draft.quote.is_empty() {
+        FORWARD_MARK
+    } else {
+        return false;
+    };
+    // The source can carry marks of its own: «Fwd: Re:».
+    first.eq_ignore_ascii_case(mark)
+        && words.all(|word| [REPLY_MARK, FORWARD_MARK].iter().any(|mark| word.eq_ignore_ascii_case(mark)))
 }
 
 /// What the author wrote. The signature and the quoted conversation are other fields of the draft; a draft that comes

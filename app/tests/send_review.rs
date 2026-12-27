@@ -1,8 +1,9 @@
-//! What the composer asks before a send (`docs/playbook/posta-uso-quotidiano.md`, PU04–PU06): a promised file that is
-//! not there.
+//! What the composer asks before a send (`docs/playbook/posta-uso-quotidiano.md`, PU04–PU07 and PU09): a promised file
+//! that is not there, a subject that is not there, and a confirmation that holds for one revision. PU08, with the
+//! limits of a certified provider, is in `pec.rs`.
 use qamille::{
     application::{AppError, AppResult, ServiceContext, drafts::DraftService, mcp_outbox, ports::*, undo::UndoService, mail::MailService},
-    domain::{outbox::SendWarning::{self, MissingAttachment}, send_review},
+    domain::{outbox::SendWarning::{self, MissingAttachment, MissingSubject}, send_review},
     infrastructure::repository::MemoryRepository,
     model::*,
 };
@@ -94,6 +95,13 @@ impl Desk {
         let drafts = DraftService::new(context.clone());
         let undo = UndoService::new(context.clone(), MailService::new(context.clone()), drafts.clone());
         Self { context, gateway, clock, drafts, undo }
+    }
+    /// The program closed and opened again on the same data.
+    fn restarted(&self) -> Self {
+        let saved = serde_json::to_string(&self.context.read().unwrap()).unwrap();
+        let desk = Self::with(serde_json::from_str(&saved).unwrap(), self.gateway.clone(), self.clock.clone());
+        desk.undo.recover_interrupted().unwrap();
+        desk
     }
     fn write(&self, subject: &str, body: &str) -> Draft {
         let draft = self.drafts.create(Some(1), None, false).unwrap();
@@ -236,6 +244,106 @@ fn pu06_only_a_real_file_answers_and_a_missing_one_always_stops_the_send() {
     }
     assert!(desk.drafts.send_warnings(lost.id, lost.updated).is_err(), "an error, not a question");
     assert_eq!((desk.queued(), desk.sent()), (0, 0));
+}
+
+#[test]
+fn pu07_a_subject_is_missing_when_nobody_wrote_one() {
+    let desk = Desk::new();
+    for subject in ["", "   ", "\u{a0}\u{2003}\u{3000}\t", "\u{200b}\u{feff}"] {
+        let draft = desk.write(subject, "Ciao");
+        assert_eq!(desk.asks(&draft), [MissingSubject], "{subject:?}");
+        assert_eq!(desk.refusal(&draft, &[]), "send_confirmation_required");
+        assert_eq!(desk.context.read().unwrap().drafts.iter().find(|d| d.id == draft.id).unwrap().subject, subject, "the field stays as it was");
+    }
+    // Short, or the same word as an automatic mark, but written by the person.
+    for subject in ["OK", "?", "Re:", "Fwd:", "Re"] {
+        assert_eq!(desk.asks(&desk.write(subject, "Ciao")), [], "{subject:?}");
+    }
+
+    let source = desk.context.read().unwrap().emails.iter().next().unwrap().id;
+    let answer = |of: &str, forward| {
+        desk.context.update(|store| {
+            store.email_mut(source).unwrap().subject = of.into();
+            Ok(())
+        }).unwrap();
+        let draft = desk.drafts.create(Some(1), Some(source), forward).unwrap();
+        desk.drafts.save(Draft { to: "cliente@example.com".into(), ..draft }).unwrap()
+    };
+    // «(no subject)» is what the list shows for a message without one.
+    for (of, forward, subject) in [
+        ("", false, "Re: "), ("(no subject)", false, "Re: "), ("(no subject)", true, "Fwd: "),
+        ("Re:", false, "Re:"), ("RE: Re:", false, "RE: Re:"), ("Re:", true, "Fwd: Re:"),
+    ] {
+        let draft = answer(of, forward);
+        assert_eq!(draft.subject, subject);
+        assert_eq!(desk.asks(&draft), [MissingSubject], "{of:?} {forward}");
+    }
+    for (of, forward) in [("Preventivo", false), ("Preventivo", true), ("Re: Preventivo", false)] {
+        assert_eq!(desk.asks(&answer(of, forward)), [], "{of:?} {forward}");
+    }
+    let shortened = desk.drafts.save(Draft { subject: "Re: OK".into(), ..answer("", false) }).unwrap();
+    assert_eq!(desk.asks(&shortened), []);
+    assert_eq!((desk.queued(), desk.sent()), (0, 0), "asking queues nothing");
+}
+
+#[test]
+fn an_accepted_question_holds_for_its_revision_and_its_warnings_only() {
+    let desk = Desk::new();
+    let draft = desk.write("", "In allegato il contratto");
+    let both = [MissingAttachment, MissingSubject];
+    assert_eq!(desk.asks(&draft), both);
+    assert_eq!(desk.refusal(&draft, &[MissingSubject]), "send_confirmation_required", "one of the two was never read");
+
+    // Another window changes the sender or the text before the answer.
+    for change in [
+        Draft { account_id: 2, signature_id: None, ..draft.clone() },
+        Draft { body: "Ti allego la fattura".into(), ..draft.clone() },
+    ] {
+        let current = desk.context.read().unwrap().drafts.iter().find(|d| d.id == draft.id).unwrap().updated;
+        let changed = desk.drafts.save(Draft { updated: current, ..change }).unwrap();
+        assert_eq!(desk.refusal(&draft, &both), "revision_conflict");
+        assert_eq!(desk.drafts.send_warnings(draft.id, draft.updated).unwrap_err().code, "revision_conflict");
+        assert_eq!(desk.asks(&changed), both, "the new question reads the current revision");
+    }
+    let current = desk.context.read().unwrap().drafts.iter().find(|d| d.id == draft.id).unwrap().clone();
+    let fixed = desk.drafts.save(Draft { subject: "Contratto".into(), ..current }).unwrap();
+    assert_eq!(desk.refusal(&fixed, &both), "send_confirmation_required", "the answer was to another question");
+    assert_eq!((desk.queued(), desk.sent()), (0, 0));
+    desk.undo.queue_send(fixed.id, fixed.updated, &[MissingAttachment]).unwrap();
+}
+
+#[test]
+fn pu09_a_double_confirmation_queues_once_and_undo_gives_the_draft_back() {
+    let desk = Desk::new();
+    let draft = desk.write("", "Ciao");
+    desk.clock.0.fetch_add(90_000, Ordering::SeqCst);
+    let pending = desk.undo.queue_send(draft.id, draft.updated, &[MissingSubject]).unwrap();
+    assert_eq!(pending.created_at_ms, desk.clock.now_ms(), "the time to undo starts with the queue, not with the question");
+    assert!(desk.undo.queue_send(draft.id, draft.updated, &[MissingSubject]).is_err());
+    assert_eq!(desk.queued(), 1);
+
+    desk.undo.undo(pending.id).unwrap();
+    desk.wait(60_000);
+    assert_eq!((desk.queued(), desk.sent()), (0, 0));
+    assert_eq!(desk.context.read().unwrap().drafts.iter().find(|d| d.id == draft.id), Some(&draft));
+}
+
+#[test]
+fn pu09_a_confirmed_send_leaves_once_through_a_restart_and_a_retry_without_new_questions() {
+    let desk = Desk::new();
+    let draft = desk.write("", "In allegato il contratto");
+    desk.undo.queue_send(draft.id, draft.updated, &[MissingAttachment, MissingSubject]).unwrap();
+    let desk = desk.restarted();
+    desk.gateway.offline.store(true, Ordering::SeqCst);
+    desk.wait(5_000);
+    assert_eq!(desk.sent(), 0, "the first attempt did not start");
+    let desk = desk.restarted();
+    for _ in 0..3 {
+        desk.wait(600_000);
+    }
+    assert_eq!(desk.sent(), 1);
+    let store = desk.context.read().unwrap();
+    assert!(store.undo_actions.is_empty() && store.drafts.iter().all(|d| d.id != draft.id));
 }
 
 #[test]

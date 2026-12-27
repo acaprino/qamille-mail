@@ -1,6 +1,7 @@
 use super::{AppError, AppResult, ServiceContext, events::AppEvent, ports::{OutgoingMessage, RegionalSettings}};
 use crate::domain::{
     mail_identity::parse_recipient,
+    message::NO_SUBJECT,
     model::{Draft, Email, NO_SIGNATURE, SignatureBinding, Store},
     outbox::SendWarning,
     richtext, rules, send_review,
@@ -156,15 +157,13 @@ pub(crate) fn new_message(
         ..Default::default()
     };
     if let Some(email) = source {
-        let prefix = if forward { "Fwd:" } else { "Re:" };
-        draft.subject = if email
-            .subject
-            .to_lowercase()
-            .starts_with(&prefix.to_lowercase())
-        {
-            email.subject.clone()
+        let prefix = if forward { send_review::FORWARD_MARK } else { send_review::REPLY_MARK };
+        // The words shown for a message without a subject are nobody's subject.
+        let subject = if email.subject == NO_SUBJECT { "" } else { email.subject.as_str() };
+        draft.subject = if subject.to_lowercase().starts_with(&prefix.to_lowercase()) {
+            subject.to_owned()
         } else {
-            format!("{prefix} {}", email.subject)
+            format!("{prefix} {subject}")
         };
         draft.quote = quoted(email, forward, regional);
         if !forward {

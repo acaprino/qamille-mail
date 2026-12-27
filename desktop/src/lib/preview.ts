@@ -358,7 +358,10 @@ const activityMatches = (row: ActivityEntry, filter: ActivityFilter) =>
 function sampleWarnings(draft: Draft | undefined): SendWarning[] {
   const words = (draft?.body ?? '').replace(/<blockquote[^]*<\/blockquote>|<[^>]*>/gi, ' ').replace(/\s+/g, ' ');
   const promised = !draft?.attachments.length && /\b(?:in allegato|allego|please find attached|see attached)\b/i.test(words);
-  return promised ? [{ kind: 'missing_attachment' }] : [];
+  return [
+    ...(promised ? [{ kind: 'missing_attachment' as const }] : []),
+    ...(draft?.subject.trim() ? [] : [{ kind: 'missing_subject' as const }]),
+  ];
 }
 function queue(operation: UndoOperation): UndoAction {
   const view = projected();

@@ -2,7 +2,7 @@
 import { tr } from './i18n';
 
 export type SendWarning =
-  | { kind: 'missing_attachment' }
+  | { kind: 'missing_attachment' | 'missing_subject' }
   | { kind: 'recipients' | 'field'; actual: number; limit: number }
   | { kind: 'size'; bytes: number; recipients: number; limit: number }
   | { kind: 'file'; name: string };
@@ -12,7 +12,7 @@ export type SendQuestion = { revision: number; warnings: SendWarning[] };
 
 /** The provider's advice alone is about certified mail. With anything else the question is about the message. */
 export function questionTitle(warnings: SendWarning[]): string {
-  return warnings.some(({ kind }) => kind === 'missing_attachment')
+  return warnings.some(({ kind }) => kind === 'missing_attachment' || kind === 'missing_subject')
     ? tr('Vuoi controllare il messaggio?', 'Check your message?')
     : tr('Il gestore potrebbe rifiutare la PEC', 'The provider may reject this certified message');
 }
@@ -22,6 +22,8 @@ export function warningText(warning: SendWarning): string {
     case 'missing_attachment':
       return tr('Il testo parla di un allegato, ma la bozza non contiene file.',
         'The text mentions an attachment, but the draft has no files.');
+    case 'missing_subject':
+      return tr('Il messaggio non ha un oggetto.', 'The message has no subject.');
     case 'recipients':
       return tr(`Hai indicato ${warning.actual} destinatari. Il limite è ${warning.limit}.`,
         `You entered ${warning.actual} recipients. The limit is ${warning.limit}.`);

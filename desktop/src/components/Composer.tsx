@@ -111,6 +111,7 @@ export default function Composer(props: ComposerProps) {
   const recipientInput = useRef<HTMLInputElement>(null);
   const ccInput = useRef<HTMLInputElement>(null);
   const bccInput = useRef<HTMLInputElement>(null);
+  const subjectInput = useRef<HTMLInputElement>(null);
   const editor = useRef<RichTextEditorHandle>(null);
 
   const draft = s.draft;
@@ -353,11 +354,11 @@ export default function Composer(props: ComposerProps) {
     if (isLocked() || missingSender || !hasRecipient || !s.ready) return;
     await queue('send', null, true);
   }
-  /** Closes the question on the draft as it was: the focus goes back where the person was writing. */
-  async function backToDraft() {
+  /** Closes the question on the draft as it was: the focus goes to the field to fill, or back where the person was writing. */
+  async function backToDraft(field: HTMLElement | null = m.lastFocus) {
     setQuestion(null);
     await tick();
-    if (p.current.active && !m.unmounted) m.lastFocus?.focus({ preventScroll: true });
+    if (p.current.active && !m.unmounted) field?.focus({ preventScroll: true });
   }
   async function attachAsked() {
     setQuestion(null);
@@ -630,6 +631,7 @@ export default function Composer(props: ComposerProps) {
         )}
         <FieldRow layout="fill" label={tr('Oggetto', 'Subject')}>
           <Input
+            ref={subjectInput}
             aria-label={tr('Oggetto', 'Subject')}
             value={draft.subject}
             onChange={(event) => {
@@ -776,6 +778,7 @@ export default function Composer(props: ComposerProps) {
         <SendReviewDialog
           warnings={question.warnings}
           attach={() => void attachAsked()}
+          addSubject={() => void backToDraft(subjectInput.current)}
           back={() => void backToDraft()}
           send={() => {
             if (isLocked()) return;

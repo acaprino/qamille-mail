@@ -78,7 +78,8 @@ export class GmailApi {
   /**
    * The next `times` requests that match are refused with `error`, a name of REFUSALS. With `hold`
    * the answer is ready but waits for `release()`, its whole batch with it; with `lost` part of it (or all) never leaves.
-   * `batch` is the method of a whole batch, and `skip` requests go well before the first that fails.
+   * `batch` is the method of a whole batch, and `skip` requests go well before the first that fails. With `partial` a
+   * change of many messages leaves out the first `partial` of them, and answers as if it had not.
    */
   fail({ method, email, times = 1, ...how }) { this.failures.push({ method, email, times, ...how }); }
   #failure(name, email) {
@@ -112,6 +113,8 @@ export class GmailApi {
     const attempt = (this.attempts.get(key) ?? 0) + 1;
     this.attempts.set(key, attempt);
     const line = { at: this.google.now(), email: person.email, method: route.name, format, units, attempt, batch, status: 200, bytes: 0, write: method !== 'GET' };
+    const changed = /^messages\.(modify|trash|untrash|batchModify)$/.test(route.name) ? body.ids ?? [route.found[1]] : [];
+    if (changed.length) line.ids = changed;
     this.log.push(line);
     const failure = this.#failure(route.name, person.email);
     let answer;
@@ -122,7 +125,7 @@ export class GmailApi {
       this.#charge(person, units);
       if (failure?.error) throw REFUSALS[failure.error](failure);
       if (!person.scopes.some((scope) => route.scopes.includes(scope))) throw this.#scope();
-      answer = { status: 200, body: this.handle(person, route, format, query, body) };
+      answer = { status: 200, body: this.handle(person, route, format, query, body, failure?.partial) };
       if (answer.body === null) answer.status = 204;
     } catch (error) {
       if (!error.status) throw error;
@@ -171,7 +174,7 @@ export class GmailApi {
     return messages;
   }
 
-  handle({ email, scopes }, route, format, query, body) {
+  handle({ email, scopes }, route, format, query, body, partial = 0) {
     const { google } = this;
     const box = google.mailbox(email);
     const drafts = google.drafts.get(email);
@@ -251,12 +254,15 @@ export class GmailApi {
         const chosen = id ? [find(id)] : body.ids.map((one) => box.byId.get(BigInt(`0x${one}`))).filter(Boolean);
         if (!id && (!body.ids?.length || body.ids.length > 1000)) throw refusal(400, 'Invalid ids', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
         if (chosen.some((message) => message.labels.has('\\Draft'))) throw refusal(400, 'Invalid label operation on a draft', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
-        for (const message of chosen) if (!box.relabel(message, body.addLabelIds, body.removeLabelIds)) throw refusal(400, 'Invalid label', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
+        for (const message of chosen.slice(partial)) if (!box.relabel(message, body.addLabelIds, body.removeLabelIds)) throw refusal(400, 'Invalid label', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
+        // The history has every change, also one undone before anybody looks.
+        box.settle();
         return id ? { id, threadId: hex(chosen[0].thread), labelIds: box.labelIds(chosen[0]) } : null;
       }
       case 'messages.trash': case 'messages.untrash': {
         const message = find(id);
         box.relabel(message, route.name === 'messages.trash' ? ['TRASH'] : [], route.name === 'messages.trash' ? [] : ['TRASH']);
+        box.settle();
         return { id, threadId: hex(message.thread), labelIds: box.labelIds(message) };
       }
       case 'messages.send': return this.#send(email, Buffer.from(body.raw, 'base64url'), body.threadId);

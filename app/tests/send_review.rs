@@ -191,6 +191,9 @@ fn pu05_only_the_words_of_the_author_count() {
         "<ul><li>In allegato il contratto</li></ul>",
         "<p>In allegato il contratto</p><blockquote><p>Nessun allegato</p></blockquote>",
         "<blockquote><p>Domanda</p></blockquote><p>Vedi <a href=\"https://example.com/x\">offerta.pdf</a></p>",
+        // A title between dashes is no forward, and a quotation nobody closed ends nowhere
+        "<div>----- Offerta -----</div><div>In allegato il contratto</div>",
+        "<div><blockquote>Domanda</div><p>In allegato il contratto</p>",
     ] {
         assert_eq!(send_review::warnings(&html(body)), [MissingAttachment], "{body}");
     }
@@ -199,6 +202,8 @@ fn pu05_only_the_words_of_the_author_count() {
         "<p>Grazie</p><blockquote><p>In allegato</p><ul><li>Ti allego la fattura</li></ul><blockquote>See attached</blockquote></blockquote>",
         "<div>Grazie</div><div>-- </div><div>In allegato trovi i nostri orari</div>",
         "<div>Ti inoltro la mail</div><div>---------- Forwarded message ---------</div><div>In allegato</div>",
+        "<div>Eccola</div><div>-----Messaggio originale-----</div><div>In allegato</div>",
+        "<p>Grazie</p><blockquote>Uno<blockquote>Due</blockquote>In allegato</blockquote><p>A presto</p>",
         // Markup and where a link goes
         "<p title=\"in allegato\">Ciao <img alt=\"in allegato\" src=\"data:image/png;base64,AA==\"></p><!-- in allegato --><style>/* in allegato */</style>",
         "<p>Leggi <a href=\"https://example.com/in allegato\">qui</a></p>",

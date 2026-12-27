@@ -116,9 +116,12 @@ fn authored(draft: &Draft) -> String {
     text
 }
 
-/// «---------- Forwarded message ----------», «-----Messaggio originale-----».
+/// «---------- Forwarded message ----------», «-----Messaggio originale-----». Another title between dashes is the author's.
 fn starts_forwarded(line: &str) -> bool {
-    line.starts_with("-----") && line.ends_with("-----") && line.contains(char::is_alphabetic)
+    line.starts_with("-----") && line.ends_with("-----") && matches!(
+        line.trim_matches(['-', ' ']).to_lowercase().as_str(),
+        "forwarded message" | "original message" | "messaggio inoltrato" | "messaggio originale"
+    )
 }
 
 /// A quotation goes with all it holds, lists and headings too.
@@ -129,17 +132,19 @@ fn without_quotations(html: &str) -> String {
         if lower[at..].starts_with("<blockquote") {
             if depth == 0 {
                 out.push_str(&html[from..at]);
+                from = at;
             }
             depth += 1;
         } else if depth > 0 && lower[at..].starts_with("</blockquote") {
             depth -= 1;
-            // The closing tag stays: it ends the line.
-            from = at;
+            if depth == 0 {
+                // The closing tag stays: it ends the line.
+                from = at;
+            }
         }
     }
-    if depth == 0 {
-        out.push_str(&html[from..]);
-    }
+    // A quotation nobody closed hides nothing: the author can have written after it.
+    out.push_str(&html[from..]);
     out
 }
 

@@ -3,14 +3,17 @@
 use super::{ApiGateway, Call, GmailApi, Method};
 use crate::application::{AppError, AppResult, mailbox_ports::*};
 use crate::domain::remote_sync::{RemoteLabel, UNREAD, identity_of, sorted};
-use crate::infrastructure::{oauth, providers::gmail::mail, refused_sign_in};
+use crate::infrastructure::{oauth, providers::gmail::{gmail_drafts, mail}, refused_sign_in};
 use crate::model::{Account, Email};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// What a list and a conversation show without opening the message, and what says that nobody wrote it by hand.
 const HEADERS: [&str; 12] = [
     "From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "List-Unsubscribe", "Precedence", "Auto-Submitted",
 ];
+
+/// The label of what is in the bin.
+const BIN: &str = "TRASH";
 
 pub(super) fn unreadable() -> AppError {
     AppError::external("Gmail sent an answer that cannot be read")
@@ -210,6 +213,39 @@ impl MailboxSource for ApiGateway {
 
     fn download(&self, account: &Account, email: &Email) -> AppResult<Email> {
         self.saved(account, email)
+    }
+
+    fn change(&self, account: &Account, id: u64, on: &[String], off: &[String]) -> AppResult<Vec<String>> {
+        let place = format!("/messages/{id:x}");
+        let labels = |answer: Value| if identity(&answer)? == id { Ok(sorted(texts(&answer["labelIds"]))) } else { Err(unreadable()) };
+        let call = Call::interactive(account);
+        refused_sign_in::attempt(account, || {
+            let mut now = None;
+            // The bin has requests of its own, and what they answer says what is still to do.
+            for (ids, method, verb) in [(off, Method::Untrash, "untrash"), (on, Method::Trash, "trash")] {
+                if ids.iter().any(|label| label == BIN) {
+                    now = Some(labels(self.api.write(&call, method, "POST", &format!("{place}/{verb}"), None)?)?);
+                }
+            }
+            let left = |ids: &[String], given: bool| -> Vec<String> {
+                ids.iter().filter(|label| *label != BIN && now.as_ref().is_none_or(|now| now.contains(label) != given)).cloned().collect()
+            };
+            let (on, off) = (left(on, true), left(off, false));
+            match now {
+                Some(now) if on.is_empty() && off.is_empty() => Ok(now),
+                _ => labels(self.api.write(&call, Method::Modify, "POST", &format!("{place}/modify"), Some(&json!({"addLabelIds": on, "removeLabelIds": off})))?),
+            }
+        })
+    }
+
+    fn change_all(&self, account: &Account, ids: &[u64], on: &[String], off: &[String], pace: Pace) -> AppResult<()> {
+        let ids: Vec<String> = ids.iter().map(|id| format!("{id:x}")).collect();
+        let body = json!({"ids": ids, "addLabelIds": on, "removeLabelIds": off});
+        refused_sign_in::attempt(account, || self.api.write(&call(account, pace), Method::ModifyMany, "POST", "/messages/batchModify", Some(&body)).map(drop))
+    }
+
+    fn add_label(&self, account: &Account, name: &str) -> AppResult<RemoteLabel> {
+        refused_sign_in::attempt(account, || label(&gmail_drafts::manage_label(&self.api, account, "create", name, None)?).ok_or_else(unreadable))
     }
 
     fn headers(&self, account: &Account, ids: &[u64], cursor: &str, pace: Pace) -> Headers {

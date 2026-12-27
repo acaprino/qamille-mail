@@ -293,7 +293,7 @@ fn full_store(data: &Path) -> Store {
                     generation: 3,
                     cursor: "1000042".into(),
                     inventory: Inventory { page: "page-2".into(), apart: vec![u64::MAX - 4], done: 500, walked: true, checked: true, complete: true, unverified: 2 },
-                    waiting: vec![Waiting { id: u64::MAX - 5, arrived: true }],
+                    waiting: vec![Waiting { id: u64::MAX - 5, arrived: true, known: false }],
                     labels: vec![RemoteLabel { id: "Label_1".into(), name: "Clienti".into() }],
                     labels_at: 1_700_000_100,
                     looked_at: Some(1_700_000_200),

@@ -81,8 +81,8 @@ fn a_mailbox_with_gmail_modify_alone_works_with_imap_and_smtp_closed() {
     mail.check_login(&account).unwrap();
     let can = mail.capabilities(&account);
     assert_eq!((can.provider_id.as_str(), can.remote_drafts, can.labels), ("gmail", true, true));
-    assert!(can.sync && can.history && can.remote_search);
-    assert!(!can.send && !can.remote_actions, "what it cannot do yet it does not promise");
+    assert!(can.sync && can.history && can.remote_search && can.remote_actions);
+    assert!(!can.send, "what it cannot do yet it does not promise");
 
     mail.manage_label(&account, "create", "Fatture", None).unwrap();
     mail.manage_label(&account, "rename", "Fatture", Some("Ricevute")).unwrap();
@@ -139,7 +139,7 @@ fn only_the_mailboxes_that_moved_change_their_way() {
     let moved = over_api(bench.person("alba", &["mail"]));
     let stays = bench.person("bruno", &["mail"]);
     let mail = bench.mail();
-    assert!(!mail.capabilities(&moved).remote_actions);
+    assert!(!mail.capabilities(&moved).send);
     // The same address with an app password has IMAP and SMTP only.
     let password = Account { oauth_client_id: String::new(), ..moved.clone() };
     for account in [&stays, &password] {
@@ -147,7 +147,7 @@ fn only_the_mailboxes_that_moved_change_their_way() {
         assert!(can.sync && can.send && can.history && can.remote_actions, "{}", account.email);
     }
     let new = Account { remote: Default::default(), ..moved };
-    assert!(ProviderRegistry::initial(bench.root.clone()).capabilities(&new).remote_actions, "in Qamille itself nobody moves");
+    assert!(ProviderRegistry::initial(bench.root.clone()).capabilities(&new).send, "in Qamille itself nobody moves");
 }
 
 // G05

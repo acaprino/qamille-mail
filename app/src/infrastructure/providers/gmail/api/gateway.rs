@@ -29,6 +29,7 @@ impl MailGateway for ApiGateway {
             provider_id: account.resolved_provider_id().into(),
             sync: true,
             history: true,
+            remote_actions: true,
             remote_search: true,
             native_threads: true,
             remote_drafts: true,

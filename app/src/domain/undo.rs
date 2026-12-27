@@ -80,10 +80,11 @@ pub struct UndoAction {
     pub attempts: u32,
 }
 
-/// The messages with an action that waits in the queue: what is here of them is newer than what a provider says.
+/// The messages with an action that waits in the queue: what is here of them is newer than what a provider says. One that
+/// failed changes nothing any more.
 pub fn messages_waiting(store: &Store) -> std::collections::HashSet<u64> {
     let message = |action: &UndoAction| match &action.operation {
-        UndoOperation::Mail { email_id, .. } => Some(*email_id),
+        UndoOperation::Mail { email_id, .. } if action.status != UndoStatus::Failed => Some(*email_id),
         _ => None,
     };
     store.undo_actions.iter().filter_map(message).collect()

@@ -160,6 +160,15 @@ impl MailboxSource for Mail {
     fn download(&self, _: &Account, _: &Email) -> AppResult<Email> {
         panic!("Notifications must not download")
     }
+    fn change(&self, _: &Account, _: u64, _: &[String], _: &[String]) -> AppResult<Vec<String>> {
+        panic!("Notifications must not change mail")
+    }
+    fn change_all(&self, _: &Account, _: &[u64], _: &[String], _: &[String], _: Pace) -> AppResult<()> {
+        panic!("Notifications must not change mail")
+    }
+    fn add_label(&self, _: &Account, _: &str) -> AppResult<RemoteLabel> {
+        panic!("Notifications must not change mail")
+    }
 }
 fn setup(mail: Arc<Mail>) -> Arc<ServiceContext> {
     let mut store = sample_store();

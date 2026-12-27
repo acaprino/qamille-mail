@@ -46,6 +46,9 @@ pub struct Waiting {
     /// It came in after the last look: when it is written it is new mail.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub arrived: bool,
+    /// Its row has the provider's words already, and shows them when the action of the person on it ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub known: bool,
 }
 
 /// The walk of the whole mailbox, page by page from the newest message.
@@ -115,18 +118,21 @@ impl RemoteSync {
     /// Adds a message to read, once.
     pub fn wait_for(&mut self, id: u64, arrived: bool) {
         match self.waiting.iter_mut().find(|waiting| waiting.id == id) {
-            Some(waiting) => waiting.arrived |= arrived,
-            None => self.waiting.push(Waiting { id, arrived }),
+            Some(waiting) => *waiting = Waiting { id, arrived: arrived || waiting.arrived, known: false },
+            None => self.waiting.push(Waiting { id, arrived, known: false }),
+        }
+    }
+    /// Notes a message whose row waits only for the end of an action.
+    pub fn hold(&mut self, id: u64) {
+        if self.waiting.iter().all(|waiting| waiting.id != id) {
+            self.waiting.push(Waiting { id, arrived: false, known: true });
         }
     }
     fn name(&self, id: &str) -> Option<&str> {
         self.labels.iter().find(|label| label.id == id).map(|label| label.name.as_str())
     }
-    /// The id of a label by its name; a label is found whatever the case, as at the provider.
     pub fn label_id(&self, name: &str) -> Option<&str> {
-        let same = |label: &&RemoteLabel| label.name == name;
-        let alike = |label: &&RemoteLabel| label.name.to_lowercase() == name.to_lowercase();
-        self.labels.iter().find(same).or_else(|| self.labels.iter().find(alike)).map(|label| label.id.as_str())
+        named(&self.labels, name).map(|label| label.id.as_str())
     }
     fn names(&self, ids: &[String]) -> Vec<String> {
         ids.iter().filter_map(|id| self.name(id)).map(str::to_owned).collect()
@@ -157,8 +163,9 @@ impl RemoteSync {
     }
     /// Brings into its row what the provider says of a message now. `seen` is the row as it was when the
     /// answer was asked for: what changed here since then is newer, and stays. While an action of the
-    /// person on it waits (`held`) only the provider's own words are noted. Returns whether the row shows
-    /// something else now.
+    /// person on it waits (`held`) only the provider's own words are noted, and the labels it no longer has
+    /// leave: nothing would tell them from those given here alone. Returns whether the row shows something
+    /// else now.
     pub fn place(&self, row: &mut Email, state: &RemoteState, seen: Option<&Email>, held: bool) -> bool {
         let before = self.names(&row.remote_labels);
         let (placement, read) = self.placement(&state.labels);
@@ -169,6 +176,17 @@ impl RemoteSync {
         row.remote_labels = state.labels.clone();
         row.remote_generation = self.generation;
         let mut changed = put(&mut row.local_sent, false);
+        if !placement.skip && seen.is_none_or(|was| was.labels == row.labels) {
+            // A label given only here is not in the provider's list, and stays.
+            let mut labels = row.labels.clone();
+            labels.retain(|label| placement.labels.contains(label) || !before.contains(label));
+            for label in placement.labels.iter().filter(|_| !held) {
+                if !labels.contains(label) {
+                    labels.push(label.clone());
+                }
+            }
+            changed |= put(&mut row.labels, labels);
+        }
         if held || placement.skip {
             return changed;
         }
@@ -178,17 +196,6 @@ impl RemoteSync {
         }
         if seen.is_none_or(|was| was.starred == row.starred) {
             changed |= put(&mut row.starred, placement.starred);
-        }
-        if seen.is_none_or(|was| was.labels == row.labels) {
-            // A label given only here is not in the provider's list, and stays.
-            let mut labels = row.labels.clone();
-            labels.retain(|label| placement.labels.contains(label) || !before.contains(label));
-            for label in placement.labels {
-                if !labels.contains(&label) {
-                    labels.push(label);
-                }
-            }
-            changed |= put(&mut row.labels, labels);
         }
         // A folder of the person's own is a label for the provider: the message stays there until it has another place.
         let own = placement.folder == "Archive" && !SYSTEM_FOLDERS.contains(&row.folder.as_str());
@@ -217,12 +224,79 @@ impl RemoteSync {
     pub fn renamed<'a>(&self, before: &'a Self) -> Vec<&'a RemoteLabel> {
         before.labels.iter().filter(|label| !label.name.starts_with('\\') && self.name(&label.id) != Some(&label.name)).collect()
     }
+    /// What the provider still has to do so that a message with `labels` is as `wanted` says: the ids to give and those
+    /// to take away. `None`: nobody knows which labels it has.
+    pub fn missing(&self, labels: Option<&[String]>, wanted: &[(String, bool)]) -> (Vec<String>, Vec<String>) {
+        let has = |id: &str| labels.map(|labels| labels.iter().any(|label| label == id));
+        let differs = |on: bool| {
+            let ids = wanted.iter().filter(|(_, want)| *want == on).filter_map(|(name, _)| self.label_id(name));
+            sorted(ids.filter(|id| has(id) != Some(on)).map(str::to_owned))
+        };
+        (differs(true), differs(false))
+    }
     /// The labels of a message after the changes of `labels`: its id, and whether the message has it now.
     pub fn after(before: &[String], labels: &[(String, bool)]) -> Vec<String> {
         let changed: HashSet<&str> = labels.iter().map(|(id, _)| id.as_str()).collect();
         let kept = before.iter().filter(|id| !changed.contains(id.as_str())).cloned();
         sorted(kept.chain(labels.iter().filter(|(_, on)| *on).map(|(id, _)| id.clone())))
     }
+}
+
+/// The label with this name; it is found whatever the case, as at the provider.
+pub fn named<'a>(labels: &'a [RemoteLabel], name: &str) -> Option<&'a RemoteLabel> {
+    let alike = |label: &&RemoteLabel| label.name.to_lowercase() == name.to_lowercase();
+    labels.iter().find(|label| label.name == name).or_else(|| labels.iter().find(alike))
+}
+
+/// The labels, by name, that the commands of the person give to a message or take away from it at the provider: each once,
+/// as the last command leaves it. None when all they change is on this computer. `push_labels`: the labels given here are
+/// the provider's too.
+pub fn wanted(row: &Email, commands: &[(String, Option<String>)], push_labels: bool) -> Vec<(String, bool)> {
+    fn put(wanted: &mut Vec<(String, bool)>, name: &str, on: bool) {
+        wanted.retain(|(known, _)| known.to_lowercase() != name.to_lowercase());
+        wanted.push((name.to_owned(), on));
+    }
+    let moves = |(action, _): &(String, Option<String>)| {
+        matches!(action.as_str(), "archive" | "markAsDone" | "moveToTrash" | "moveToInbox" | "moveToFolder" | "markAsSpam")
+    };
+    let mut wanted = Vec::new();
+    for (action, value) in commands {
+        let value = value.as_deref().unwrap_or_default();
+        match action.as_str() {
+            "markAsSeen" | "markAsUnseen" => put(&mut wanted, UNREAD, action == "markAsUnseen"),
+            "pin" | "unpin" => put(&mut wanted, "\\Starred", action == "pin"),
+            "attachLabel" | "detachLabel" if push_labels => put(&mut wanted, value, action == "attachLabel"),
+            "markAsDone" => {
+                put(&mut wanted, UNREAD, false);
+                if row.pinned || wanted.iter().any(|(name, on)| name == "\\Starred" && *on) {
+                    put(&mut wanted, "\\Starred", false);
+                }
+            }
+            _ => {}
+        }
+    }
+    // Of several moves only the last one leaves the message somewhere.
+    if let Some((action, value)) = commands.iter().rev().find(|command| moves(command)) {
+        let folder = match action.as_str() {
+            "moveToTrash" => "Trash",
+            "moveToInbox" => "Inbox",
+            "markAsSpam" => "Spam",
+            "moveToFolder" => value.as_deref().unwrap_or_default(),
+            _ => "Archive",
+        };
+        for place in ["Inbox", "Trash", "Spam"] {
+            put(&mut wanted, &format!("\\{place}"), folder.eq_ignore_ascii_case(place));
+        }
+        // Any other folder is a label for the provider: from one to another, it changes.
+        let own = |folder: &str| !SYSTEM_FOLDERS.iter().any(|system| system.eq_ignore_ascii_case(folder));
+        if own(folder) {
+            if own(&row.folder) {
+                put(&mut wanted, &row.folder, false);
+            }
+            put(&mut wanted, folder, true);
+        }
+    }
+    wanted
 }
 
 /// The folders the labels of the provider decide; any other folder is the person's own.
@@ -245,7 +319,7 @@ fn put<T: PartialEq>(place: &mut T, value: T) -> bool {
 }
 
 /// The number it had in a folder says nothing any more.
-fn forget_place(row: &mut Email) {
+pub fn forget_place(row: &mut Email) {
     row.uid = None;
     row.remote_folder = None;
     row.remote_uid_validity = None;
@@ -330,7 +404,7 @@ mod tests {
         for wrong in ["", "0", "10000000000000000", "FF", "-1", "+1", "1g", " 1"] {
             assert_eq!(identity_of(wrong), None, "{wrong}");
         }
-        let kept = RemoteSync { waiting: vec![Waiting { id: u64::MAX, arrived: true }], inventory: Inventory { apart: vec![u64::MAX], ..Default::default() }, ..sync() };
+        let kept = RemoteSync { waiting: vec![Waiting { id: u64::MAX, arrived: true, known: false }], inventory: Inventory { apart: vec![u64::MAX], ..Default::default() }, ..sync() };
         let json = serde_json::to_string(&kept).unwrap();
         assert!(json.contains("\"ffffffffffffffff\"") && !json.contains("18446744073709551615"), "{json}");
         assert_eq!(serde_json::from_str::<RemoteSync>(&json).unwrap(), kept);
@@ -357,6 +431,11 @@ mod tests {
         assert!(!sync().place(&mut waiting, &state(&["INBOX", "UNREAD"]), None, true));
         assert_eq!((waiting.folder.as_str(), waiting.read), ("Archive", true), "the action of the person has not left yet");
         assert_eq!(waiting.remote_labels, ["INBOX", "UNREAD"]);
+        let mut labelled = row(&["INBOX", "Label_1"]);
+        sync().place(&mut labelled, &state(&["INBOX", "Label_2"]), None, true);
+        assert!(labelled.labels.is_empty(), "taken away at the provider: {:?}", labelled.labels);
+        sync().place(&mut labelled, &state(&["INBOX", "Label_2"]), None, false);
+        assert_eq!(labelled.labels, ["Fatture"]);
     }
 
     #[test]
@@ -383,6 +462,39 @@ mod tests {
     }
 
     #[test]
+    fn commands_become_labels_and_only_what_is_missing_is_asked_for() {
+        let command = |action: &str, value: Option<&str>| (action.to_owned(), value.map(str::to_owned));
+        let ask = |email: &Email, commands: &[(String, Option<String>)]| sync().missing(Some(&email.remote_labels), &wanted(email, commands, true));
+        let ids = |on: &[&str], off: &[&str]| (state(on).labels, state(off).labels);
+
+        let email = row(&["INBOX", "UNREAD", "Label_1", "Label_2"]);
+        assert_eq!(ask(&email, &[command("archive", None)]), ids(&[], &["INBOX"]), "no label of the person is touched");
+        assert_eq!(ask(&email, &[command("markAsDone", None)]), ids(&[], &["INBOX", "UNREAD"]));
+        assert_eq!(ask(&email, &[command("pin", None), command("markAsDone", None)]), ids(&[], &["INBOX", "UNREAD"]), "done takes the star away");
+        assert_eq!(ask(&email, &[command("archive", None), command("moveToTrash", None)]), ids(&["TRASH"], &["INBOX"]), "the last move counts");
+        assert_eq!(ask(&email, &[command("detachLabel", Some("clienti")), command("mute", None)]), ids(&[], &["Label_1"]));
+        assert_eq!(ask(&email, &[command("moveToFolder", Some("Fatture"))]), ids(&[], &["INBOX"]), "it has that label already");
+        assert!(wanted(&email, &[command("attachLabel", Some("Clienti")), command("snooze", Some("domani"))], false).is_empty(), "of this computer alone");
+
+        let binned = row(&["TRASH", "Label_1"]);
+        assert_eq!(ask(&binned, &[command("archive", None)]), ids(&[], &["TRASH"]));
+        assert_eq!(ask(&binned, &[command("moveToFolder", Some("inbox"))]), ids(&["INBOX"], &["TRASH"]));
+        let filed = Email { folder: "Clienti".into(), ..row(&["Label_1"]) };
+        assert_eq!(ask(&filed, &[command("moveToFolder", Some("Fatture"))]), ids(&["Label_2"], &["Label_1"]));
+        assert_eq!(sync().missing(None, &wanted(&email, &[command("markAsSeen", None)], true)), ids(&[], &["UNREAD"]), "nobody knows what it has");
+    }
+
+    #[test]
+    fn a_message_that_waits_to_be_read_is_not_taken_for_a_known_one() {
+        let mut remote = sync();
+        remote.hold(7);
+        assert!(remote.waiting[0].known);
+        remote.wait_for(7, true);
+        remote.hold(7);
+        assert_eq!(remote.waiting, [Waiting { id: 7, arrived: true, known: false }]);
+    }
+
+    #[test]
     fn drafts_take_no_row_and_a_deleted_message_keeps_what_is_here() {
         assert_eq!(sync().row(Email { remote_labels: vec!["DRAFT".into()], ..Default::default() }), None);
         let mut email = Email { body: "testo".into(), pinned: true, ..row(&["INBOX"]) };
@@ -394,7 +506,7 @@ mod tests {
     fn changes_of_labels_apply_in_their_order_and_a_new_look_keeps_only_the_transport() {
         let on = |id: &str, on| (id.to_owned(), on);
         assert_eq!(RemoteSync::after(&["INBOX".into(), "UNREAD".into()], &[on("INBOX", false), on("Label_1", true)]), ["Label_1", "UNREAD"]);
-        let mut again = RemoteSync { transport: Transport::Identities, cursor: "7".into(), waiting: vec![Waiting { id: 1, arrived: true }], ..sync() };
+        let mut again = RemoteSync { transport: Transport::Identities, cursor: "7".into(), waiting: vec![Waiting { id: 1, arrived: true, known: false }], ..sync() };
         again.begin("8".into(), Vec::new(), 5);
         assert_eq!((again.transport, again.generation, again.cursor.as_str(), again.waiting.len()), (Transport::Identities, 4, "8", 0));
     }

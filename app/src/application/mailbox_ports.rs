@@ -1,6 +1,6 @@
 //! A mailbox whose provider gives every message one identity: the list of its messages, their headers and what changed
 //! since the last look (docs/specs/2026-12-27-gmail-api-design.md, 3 and 4). The places of a page and of the changes are
-//! the provider's own words. Nothing here changes the mailbox.
+//! the provider's own words. What changes the mailbox gives and takes away labels, and nothing here deletes a message.
 use super::{AppError, AppResult};
 use crate::domain::{
     model::{Account, Email},
@@ -11,6 +11,9 @@ use crate::domain::{
 pub const HEADERS_AT_ONCE: usize = 100;
 /// The identities of a page of the inventory: the most Gmail gives.
 pub const PAGE: usize = 500;
+/// The messages one request changes: the most Gmail takes is a thousand, and a request that is lost puts all of its own in
+/// doubt.
+pub const CHANGED_AT_ONCE: usize = 200;
 /// The changes from there are no longer kept: only a new look at the whole mailbox says what is in it.
 pub const CURSOR_EXPIRED: &str = "cursor_expired";
 /// The place of a page says nothing any more: the walk starts again from the first.
@@ -87,4 +90,11 @@ pub trait MailboxSource: Send + Sync {
     fn headers(&self, account: &Account, ids: &[u64], cursor: &str, pace: Pace) -> Headers;
     /// The whole message, with its files saved on this computer: nobody waits for it.
     fn download(&self, account: &Account, email: &Email) -> AppResult<Email>;
+
+    /// Gives a message the labels `on`, takes away `off`, all by their ids, and answers those it has then.
+    fn change(&self, account: &Account, id: u64, on: &[String], off: &[String]) -> AppResult<Vec<String>>;
+    /// The same change for up to `CHANGED_AT_ONCE` messages. The answer does not say which of them took it.
+    fn change_all(&self, account: &Account, ids: &[u64], on: &[String], off: &[String], pace: Pace) -> AppResult<()>;
+    /// Makes a label of the person.
+    fn add_label(&self, account: &Account, name: &str) -> AppResult<RemoteLabel>;
 }

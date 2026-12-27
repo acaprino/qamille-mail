@@ -2,7 +2,7 @@
 // playbook PU16). The document as a whole, in a browser, is tests/mail-html.mjs and tests/live/posta.mjs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { blockCss, isRemote } from '../src/lib/remote-images.ts';
+import { blockCss, isRemote, withoutPictures } from '../src/lib/remote-images.ts';
 
 test('PU16 an address of the web is remote, one the message carries is not', () => {
   for (const address of ['https://a.example/x.png', ' HTTP://a.example/x.png', '//a.example/x.png', '\\\\a.example\\x.png', '\n\tht\ttps://a.example'])
@@ -42,4 +42,14 @@ test('what the message carries keeps its bytes', () => {
     blockCss('a{background:url(data:image/png;base64,AA//BB==)}b{background:url(https://a.example/x)}').css,
     'a{background:url(data:image/png;base64,AA//BB==)}b{background:url(about:invalid)}',
   );
+});
+
+test('PU16 an answer of the assistant asks for no picture, whatever the mail it quotes holds', () => {
+  // The second: a backslash before the mark escapes it, and one more would free it again.
+  for (const [quoted, drawn] of [
+    ['Fattura ![](https://a.example/x.gif)', 'Fattura !\\[](https://a.example/x.gif)'],
+    ['\\![](https://a.example/x.gif)', '\\!\\[](https://a.example/x.gif)'],
+    ['[![a](https://a.example/x.gif)](https://a.example/)', '[!\\[a](https://a.example/x.gif)](https://a.example/)'],
+    ['Ciao! [Apri](https://a.example/)', 'Ciao! [Apri](https://a.example/)'],
+  ]) assert.equal(withoutPictures(quoted), drawn);
 });

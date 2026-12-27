@@ -53,3 +53,7 @@ export function blockRemote(doc: Document): boolean {
   }
   return pictures;
 }
+
+/** An answer of the assistant without the pictures its Markdown would ask the web for: it may quote what a sender wrote. The
+ *  bracket is escaped and not the mark before it, which a backslash of the sender would free again. */
+export const withoutPictures = (markdown: string) => markdown.replaceAll('![', '!\\[');

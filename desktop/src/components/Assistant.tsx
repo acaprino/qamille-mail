@@ -11,6 +11,7 @@ import { backendText, tr } from '../lib/i18n';
 import type { Answer, SearchHit } from '../lib/types';
 import type { MeetingHit } from '../lib/meetings';
 import { clockTime } from '../lib/meetings';
+import { withoutPictures } from '../lib/remote-images';
 import AssistantResult, { type AssistantResultTab } from './AssistantResult';
 
 export type AssistantProps = {
@@ -158,7 +159,7 @@ function AssistantChat({ openSource, openMeeting }: {
       id: `answer-${turn.id}`,
       from: 'assistant',
       text: turn.answer
-        ? [backendText(turn.answer.text), partial(turn.answer)].filter(Boolean).join('\n\n')
+        ? withoutPictures([backendText(turn.answer.text), partial(turn.answer)].filter(Boolean).join('\n\n'))
         : turn.stopped
           ? tr('Interrotto', 'Stopped')
           : turn.error === undefined ? tr('Sto leggendo i messaggi pertinenti…', 'Reading the relevant messages…') : '',

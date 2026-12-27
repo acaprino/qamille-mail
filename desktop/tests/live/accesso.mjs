@@ -189,6 +189,7 @@ export default [
     await again.waitFor({ state: 'hidden', timeout: 60000 });
     await app.folder('Posta in arrivo');
     await app.row('Dopo il nuovo accesso').waitFor({ timeout: 60000 });
+    await app.button(/^Chiudi la notifica: Sincronizzazione non completata/).first().waitFor({ state: 'hidden' });
   }],
   ['Con una password per le app revocata «Ricollega» chiede quella nuova, e la posta torna subito', async (app) => {
     const password = app.google.passwords.get(OTHER);
@@ -213,6 +214,8 @@ export default [
     await again.waitFor({ state: 'hidden', timeout: 60000 });
     await app.folder('Posta in arrivo');
     await app.row('Con la password nuova').waitFor({ timeout: 60000 });
+    await app.button(/^Chiudi la notifica: Sincronizzazione non completata/).first().waitFor({ state: 'hidden' });
+    assert.ok(!app.session.consoleProblems.some((line) => line.includes('showing notices one at a time')), 'the notification column stayed healthy');
   }],
   ['Una sincronizzazione non riuscita si legge, l’avviso si chiude e «Riprova» porta la posta', async (app) => {
     const failed = app.page.getByText('Sincronizzazione non riuscita', { exact: true });

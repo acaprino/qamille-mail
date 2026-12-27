@@ -25,6 +25,8 @@ const hour = (event, side = 'start') => event[side].dateTime?.slice(11, 16);
 const hours = (event) => [hour(event), hour(event, 'end')];
 /** A day as the calendar names it: «martedì 22 dicembre 2026». */
 const named = (day, options = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) => new Intl.DateTimeFormat('it-IT', options).format(new Date(`${day}T12:00:00`));
+// Month cells can announce the event count after the date.
+const monthButton = (day, prefix = '') => new RegExp(`^${prefix}${named(day)}(?:, [0-9]+ (?:evento|eventi))?$`);
 
 async function enter(app) {
   await app.place('Calendario');
@@ -167,7 +169,7 @@ export default [
     await until('that event is open', async () => (await title(app).inputValue()) === 'Visita dal notaio');
     await app.button('Annulla', sheet(app)).click();
     const other = `${date(0).slice(0, 8)}${date(0).endsWith('15') ? '16' : '15'}`;
-    await app.button(named(other)).click();
+    await app.button(monthButton(other)).click();
     await app.page.locator('[data-slot="schedule"][data-view="day"]').waitFor();
     await column(app, other).waitFor();
     // In the week the number chooses the day that «Giorno» then shows.
@@ -221,7 +223,7 @@ export default [
     for (const [view, days, place, wanted] of [
       ['Settimana', 3, (on) => hourOf(app, on, 16), ['16:00', '17:00']],
       ['Giorno', 4, (on) => app.page.locator(`[data-slot="schedule-all-day-cell"][data-date="${on}"]`).getByRole('button'), undefined],
-      ['Mese', 5, (on) => app.button(`Aggiungi un evento: ${named(on)}`), ['09:00', '10:00']],
+      ['Mese', 5, (on) => app.button(monthButton(on, 'Aggiungi un evento: ')), ['09:00', '10:00']],
       ['Mese', 6, (on) => app.page.locator(`[data-slot="schedule-month-day"][data-date="${on}"]`), ['09:00', '10:00']],
     ]) {
       const [on, name] = [date(days), `Preso dalla griglia ${days}`];
@@ -689,7 +691,7 @@ export default [
       await app.page.locator('[data-slot="schedule"][data-view="month"]').waitFor();
       if (await app.button('Oggi').isEnabled()) await app.button('Oggi').click();
       const [one] = [15, 16].map((n) => `${date(0).slice(0, 8)}${n}`).filter((d) => named(d) !== other);
-      await app.button(named(one)).click();
+      await app.button(monthButton(one)).click();
       await slot(app, 'schedule-month-agenda').getByRole('heading', { name: named(one) }).waitFor();
       await app.button(`Aggiungi un evento: ${named(one, { month: 'short', day: 'numeric' })}`).click();
       await title(app).fill('Dalla finestra stretta');

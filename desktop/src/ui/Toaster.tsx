@@ -4,7 +4,7 @@
 // and kind as one on screen is not added again. The column holds up to ten,
 // the newest at the bottom; more push the oldest out. The region's name and the words come from Sigrid's words
 // (its Italian and English, in SigridRoot), so `Toaster` takes no labels. Drawn by Sigrid's Toasts (Ark's toast).
-import { useSyncExternalStore } from 'react';
+import { Component, useSyncExternalStore } from 'react';
 import { Toasts, type ToastItem } from '@acaprino/sigrid/components';
 import { tr } from '../lib/i18n';
 
@@ -68,8 +68,28 @@ export function notify(message: string, error = false, actions: NoticeAction[] =
   return () => dismiss(id);
 }
 
+// If measuring the column fails, keep the rest of the window alive. Present the newest
+// notice on its own until it is dismissed, then the next. The store still owns every action.
+class NoticeBoundary extends Component<{ items: ToastItem[] }, { single: boolean }> {
+  state = { single: false };
+  static getDerivedStateFromError() { return { single: true }; }
+  static getDerivedStateFromProps({ items }: { items: ToastItem[] }, { single }: { single: boolean }) {
+    return single && !items.length ? { single: false } : null;
+  }
+  componentDidCatch() {
+    console.warn('Qamille: showing notices one at a time after a layout error');
+  }
+  render() {
+    const { items } = this.props;
+    if (this.state.single) {
+      return <Toasts key={items.at(-1)?.id} items={items.slice(-1)} animated={false} durationMs={STATUS_MS} onDismiss={dismiss} />;
+    }
+    return <Toasts items={items} durationMs={STATUS_MS} onDismiss={dismiss} />;
+  }
+}
+
 // The words are Sigrid's (WordsProvider in SigridRoot): the props are kept so the callers need not change.
 export default function Toaster(_props: { label?: string; closeLabel?: string }) {
   const items = useSyncExternalStore(subscribe, () => notices);
-  return <Toasts items={items} durationMs={STATUS_MS} onDismiss={dismiss} />;
+  return <NoticeBoundary items={items} />;
 }

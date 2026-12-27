@@ -14,6 +14,8 @@ version the files hold is the release's notes on GitHub; the pull request into m
 - Search finds signed invoices (`.xml.p7m`) by the words inside them again.
 - When Gmail returns an unreadable message structure, Qamille can still retrieve the text and embedded pictures
   from the original message.
+- Reconnect a Gmail account that uses an app password directly from Settings. The sync warning clears when
+  the mailbox works again.
 - A mailbox warning such as “disk almost full” no longer interrupts a successful search, download, flag change
   or save to Sent.
 

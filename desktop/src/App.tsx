@@ -289,7 +289,6 @@ function MainWindow() {
       afterLeave: null as (() => void) | null,
       // The window close waiting for the unsaved-settings question (the `settings` close guard).
       closeAnswer: null as ((leave: boolean) => void) | null,
-      reportedSyncError: '',
       // Accounts whose typed `sync-progress` the UI has seen: a snapshot pulled at startup never
       // overrides them (see seedSyncActivities).
       syncEventAccounts: new Set<number>(),
@@ -1821,19 +1820,14 @@ function MainWindow() {
     return () => clearTimeout(v.prefetchTimer);
   }, [orderKey, mailView, workspaceReady]);
 
-  // Errors stay separate alerts (ADR-0007 decision 7): one per distinct error text, again after a
-  // sync without errors cleared it. Progress and completion get no toast; the indicator has them.
+  // The text already covers every failing account. Retire this alert when the diagnosis
+  // changes or clears, so reconnecting does not stack obsolete sign-in errors over the form.
+  // Dismissing an unchanged error leaves it dismissed and keeps the account diagnosis.
   const errors = syncErrorList();
   const syncErrorText = errors.join('\n');
   useEffect(() => {
-    const text = syncErrorText;
-    if (!text) {
-      v.reportedSyncError = '';
-      return;
-    }
-    if (text === v.reportedSyncError) return;
-    v.reportedSyncError = text;
-    notify(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${backendText(text)}`, true);
+    if (!syncErrorText) return;
+    return showNotice(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${backendText(syncErrorText)}`, true);
   }, [syncErrorText]);
 
   // A message opened as shown-only stops being one when the view or the account changes.

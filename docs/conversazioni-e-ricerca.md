@@ -81,9 +81,12 @@ i due vettori devono appartenere allo stesso spazio.
 
 - Cambiare etichetta, leggere, archiviare o riunire due conversazioni conserva gli
   embedding validi. Una nuova risposta richiede di indicizzare solo i contenuti nuovi.
-- Quando cambia la rappresentazione numerica, Qamille avvisa e propone di ricostruire
-  la parte interessata dell'indice. Puoi continuare a cercare per parole. Cambiare
-  soltanto il modello che scrive le risposte lascia intatti i vettori della posta.
+- Quando cambia la rappresentazione numerica, Qamille avvisa in **Impostazioni →
+  Ricerca** e dice quante email sono da rifare. Decidi tu quando premere
+  **Reindicizza**. Fino ad allora cerchi per parole. Cambiare soltanto il modello che
+  scrive le risposte lascia intatti i vettori della posta.
+- Se una parte dell'indice non è leggibile, la stessa pagina lo segnala.
+  **Reindicizza** rifà solo le email interessate.
 - Trasferendo Qamille, conserva [tutta la cartella dei dati](portable.md).
   Un cambio di computer con lo stesso servizio compatibile mantiene gli indici validi.
 

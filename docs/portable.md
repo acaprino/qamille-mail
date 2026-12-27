@@ -10,8 +10,9 @@ stessa cartella. La posta è nel database `store.sqlite`; `store.json`, se c'è,
 lasciare fuori messaggi più recenti, allegati e credenziali.
 
 Le conversazioni e i loro conteggi sono in `store.sqlite`. L'indice
-delle parole è in `search-lexical/`. Quello per significato usa `search-index/`
-e, negli archivi precedenti, anche `rag_index.bin`. Conserva questi dati insieme
+delle parole è in `search-lexical/`. Quello per significato è in `search-vectors/`.
+Negli archivi precedenti si trova in `search-index/` e `rag_index.bin`, da cui
+Qamille lo sposta al primo avvio senza ricalcolarlo. Conserva questi dati insieme
 alle fonti e alle registrazioni. La cartella può contenere anche sintesi delle
 conversazioni. Proteggila come proteggeresti la posta.
 

@@ -88,14 +88,19 @@ La scelta del servizio di chat è indipendente.
 1. Prima di attivare il servizio, il server verifica con dati sintetici i ruoli
    domanda e documento, dimensione, valori, metrica, normalizzazione e modalità
    disponibili. Una configurazione rifiutata lascia attiva la precedente.
-2. Il client autenticato legge `embedding_profile` da `GET /health`. L'adattatore
-   del modello gestisce segmentazione e preparazione delle richieste. Ogni lotto
-   è vincolato al profilo controllato. Un cambio in corso restituisce
-   `409 embedding_profile_changed` nel protocollo v2.
-3. Un nuovo spazio vettoriale rende necessario ricalcolare i vettori interessati.
-   Lo stesso spazio verificato consente il riuso, anche se cambia l'indirizzo.
-   In assenza di compatibilità il client conserva posta, conversazioni e BM25.
-4. Le immagini sono facoltative. Il servizio le dichiara solo se può confrontarle
+2. Il pannello chiede quanti valori ha un vettore del modello (da 1 a 4096, 256 se
+   il campo è vuoto) e, facoltativi, i prompt per la domanda e per il documento,
+   dove `{text}` e `{title}` indicano il testo e il titolo. Senza prompt valgono
+   quelli di EmbeddingGemma 2.
+3. Il client autenticato legge `embedding_profile` da `GET /health`. Il server
+   divide i testi e applica i prompt. Ogni lotto è vincolato al profilo
+   controllato. Un cambio in corso restituisce `409 embedding_profile_changed`.
+4. Lo spazio dei vettori prende il nome dal modello e dalla lunghezza, per esempio
+   `bge-m3@1024`. I prompt propri aggiungono la loro impronta. Un nuovo spazio
+   rende necessario ricalcolare i vettori interessati. Lo stesso spazio consente
+   il riuso, anche se cambia l'indirizzo. In assenza di compatibilità il client
+   conserva posta, conversazioni e BM25.
+5. Le immagini sono facoltative. Il servizio le dichiara solo se può confrontarle
    con le domande testuali. Un servizio di solo testo resta utilizzabile per la
    posta e il testo estratto dai documenti.
 
@@ -109,17 +114,18 @@ a ciascun calcolo.
 - **Recupero dello storico.** Se `embedding-models.json` manca o è illeggibile, il server cerca la copia `embedding-models.json.bak`. Anche `embedding-settings.json` conserva la generazione e il vettore della frase di prova del modello attivo. Per ripristinare anche i modelli usati in passato conserva tutti e tre i file nel backup.
 - **I token contati** per utente sono quelli che il servizio dichiara (`usage`); se non ne dichiara, il server ne stima uno ogni quattro byte di testo, così i contatori e le quote che li usano non restano a zero.
 
-API: `GET`, `PUT` (`{"provider": "openai-compatible", "base_url", "model", "api_key"?, "remove_api_key"?}`; `"provider": "builtin"` equivale a `DELETE`) e `DELETE` su `/admin/api/embedding`, dietro la chiave amministratore come le altre rotte `/admin/api`. La risposta: `provider`, `base_url`, `model` (il nome scritto), `api_key` (`{"hint"}` o `null`), `dimensions`, `active` (`{"model", "dimensions"}`: il nome dichiarato alle app), `builtin` (`{"model", "state"}`) e `last_error` (`{"message", "at"}` o `null`).
+API: `GET`, `PUT` (`{"provider": "openai-compatible", "base_url", "model", "api_key"?, "remove_api_key"?, "dimensions"?, "query_template"?, "document_template"?}`; `"provider": "builtin"` equivale a `DELETE`) e `DELETE` su `/admin/api/embedding`, dietro la chiave amministratore come le altre rotte `/admin/api`. La risposta: `provider`, `base_url`, `model` (il nome scritto), `api_key` (`{"hint"}` o `null`), `dimensions`, `query_template` e `document_template` (o `null`), `active` (`{"model", "dimensions", "v1"}`: il nome dichiarato alle app, e se vale anche per quelle che conoscono solo il protocollo v1), `builtin` (`{"model", "state"}`) e `last_error` (`{"message", "at"}` o `null`).
 
 #### Compatibilità con il protocollo v1
 
 I vincoli seguenti riguardano il percorso v1. Un client v1 usa il servizio solo
-se il server può produrre fedelmente quel profilo. Le installazioni v2 trattano
-il numero di componenti e la segmentazione come proprietà del profilo.
+con vettori da 256 valori e senza prompt propri. Con altre scelte `GET /health` non
+dichiara il blocco `embedding`, `POST /v1/embeddings` risponde `503 model_missing`
+e quel client cerca solo per parole.
 
-- **Vettori v1 di 256 valori.** Il server chiede al servizio `dimensions: 256` e prima di salvare lo prova con una chiamata, che ha 20 secondi per rispondere: un modello che restituisce un'altra lunghezza, o un servizio che non risponde in tempo, è rifiutato e nulla cambia (un secondo salvataggio mentre il primo prova è rifiutato subito). Anche dopo, un vettore di un'altra lunghezza non raggiunge mai un'app (`503 paused_after_failure`, una pausa che non costa tentativi); il server non taglia i vettori più lunghi.
+- **Lunghezza dei vettori.** Il server chiede al servizio la lunghezza scritta nel pannello (`dimensions`) e prima di salvare lo prova con una chiamata, che ha 20 secondi per rispondere. Se il servizio rifiuta quel parametro, la prova si ripete senza. Un modello che restituisce un'altra lunghezza, o un servizio che non risponde in tempo, è rifiutato e nulla cambia (un secondo salvataggio mentre il primo prova è rifiutato subito). Anche dopo, un vettore di un'altra lunghezza non raggiunge mai un'app (`503 paused_after_failure`, una pausa che non costa tentativi); il server non taglia i vettori più lunghi.
 - **Cambio di identità in v1.** `GET /health` dichiara il modello in uso; l'app che ha un indice fatto con un altro modello si ferma, lo dice e propone di reindicizzare. Lo stesso tornando al modello locale. Il nome del modello ha al massimo 40 caratteri ASCII senza spazi né `#`; non può essere `embeddinggemma-2` né cominciare con `whisper-` o `llm-` (i nomi dei modelli di questo server). Se dietro lo stesso nome i vettori cambiano (un'altra build, lo stesso nome su un altro servizio), il server se ne accorge al salvataggio confrontando il vettore della frase di prova con quello dell'ultima volta che quel nome è stato salvato, anche se nel frattempo si è tornati al modello locale o si è usato un altro modello (il ricordo dei nomi sta in `embedding-models.json`, senza segreti), e dichiara `nome#1`, `nome#2`…: per le app è un altro modello. Senza un nuovo salvataggio non lo vede: dopo aver aggiornato il modello nel servizio, salva di nuovo dal pannello.
-- **Dopo un cambio, 11 minuti senza vettori.** L'app controlla il modello una volta per messaggio e poi chiede i vettori a lotti: per 11 minuti dopo un cambio fatto dal pannello `POST /v1/embeddings` e la rotta delle immagini rispondono `429 rate_limited` (una pausa che non costa tentativi), così un messaggio cominciato con il modello di prima non finisce con vettori di due modelli. Alla ripresa l'app vede il modello nuovo. La fine della pausa è scritta in `embedding-models.json`: un riavvio durante la pausa non la toglie, e un riavvio da solo non ne apre una (non cambia modello). Le app da questa versione mandano con ogni lotto il modello che hanno controllato (`X-Qamille-Embedding-Model`): se non è più quello in uso il server risponde `429 rate_limited` con `retry_after_s: 10` e l'app ricomincia il messaggio dal controllo, anche dopo una pausa più lunga di 11 minuti (un portatile sospeso a metà messaggio). Le app di prima non lo mandano e hanno solo la pausa.
+- **Dopo un cambio, 11 minuti senza vettori v1.** L'app controlla il modello una volta per messaggio e poi chiede i vettori a lotti: per 11 minuti dopo un cambio fatto dal pannello `POST /v1/embeddings` e la rotta delle immagini rispondono `429 rate_limited` (una pausa che non costa tentativi), così un messaggio cominciato con il modello di prima non finisce con vettori di due modelli. Alla ripresa l'app vede il modello nuovo. La fine della pausa è scritta in `embedding-models.json`: un riavvio durante la pausa non la toglie, e un riavvio da solo non ne apre una (non cambia modello). Le app da questa versione mandano con ogni lotto il modello che hanno controllato (`X-Qamille-Embedding-Model`): se non è più quello in uso il server risponde `429 rate_limited` con `retry_after_s: 10` e l'app ricomincia il messaggio dal controllo, anche dopo una pausa più lunga di 11 minuti (un portatile sospeso a metà messaggio). Le app di prima non lo mandano e hanno solo la pausa.
 - **Con un modello remoto le immagini non si cercano per significato**: `POST /qamille/v1/embeddings/image` risponde `422 document_unreadable` (solo quell'immagine) prima di leggere il file, perché i loro vettori verrebbero da un altro modello; `GET /health` lo dichiara (`capabilities.image_embeddings: false`). Durante la pausa dopo un cambio la rotta risponde prima la pausa (`429`), così un messaggio cominciato con il modello locale si ferma invece di finire senza le sue immagini; finita la pausa, `422`.
 - **Il modello locale resta installato**: il suo tokenizer taglia i passaggi (`POST /qamille/v1/chunks`) anche con un modello remoto. Senza, il pannello non salva; e se sparisce dopo, `/health` dichiara mancante anche il modello remoto.
 

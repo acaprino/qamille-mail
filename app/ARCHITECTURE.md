@@ -300,17 +300,25 @@ See the [rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-desig
    remains available independently.
 3. **Computation.** `ComputeGateway` negotiates the embedding profile with
    the server. Its adapter owns tokenization, query and document preparation,
-   and supported modalities. Index readers verify the vector space, shape,
-   metric and normalization before comparison. The legacy format has a
-   separate reader. Changing a conversation never requires embedding the
-   original passages again.
+   and supported modalities. `domain/embedding.rs` holds the profile and
+   checks what the server declares. No model name, vector length or prompt
+   is known to the app. A job keeps one profile from start to end. A server
+   without the contract v2 is reached through the v1 part of `http_compute.rs`.
+   Changing a conversation never requires embedding the original passages again.
 4. **Context.** The assistant follows permitted links from ranked messages
    to replies and versioned meeting segments. It checks access, revision,
    source hash and offsets before quoting text. Optional generated summaries
    can suggest sources. The original source supports the citation.
-5. **Recovery.** Indexing writes immutable segments, then commits the active
-   reference and checkpoint together. Missing or incompatible segments reduce
-   semantic coverage. Keyword search and the mail store remain accessible.
+5. **Vectors.** `vector_index.rs` keeps one SQLite database per account,
+   `search-vectors/<account>.sqlite`. A row holds all the vectors of one message,
+   of one space, and is replaced in one transaction. Two spaces are never
+   compared. New vectors are written only in the confirmed space, so a server
+   that changes its model waits for the person. `legacy_vectors.rs` reads the
+   files of older versions, which are moved here without embedding anything.
+6. **Recovery.** The vectors of a message are written before its words, and the
+   checkpoint last. A pass that finds the vectors already there asks for nothing.
+   Missing, damaged or incompatible vectors reduce semantic coverage. Keyword
+   search and the mail store remain accessible.
 
 See the [conversation specification](../docs/specs/2026-12-27-conversazioni-e-ricerca-design.md),
 [embedding contract](../docs/specs/2026-12-27-embedding-design.md) and

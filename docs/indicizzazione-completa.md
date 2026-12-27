@@ -33,9 +33,10 @@ restano visibili nel dettaglio dell'account.
 3. Identità remote verificate e impronte del contenuto evitano di indicizzare
    più volte lo stesso messaggio visibile sotto etichette diverse. Un errore
    di una parte lascia proseguire le altre.
-4. La scrittura pubblica il riferimento al segmento valido e il checkpoint
-   insieme. Dopo una sospensione si riparte dall'ultimo avanzamento confermato.
-   Una pausa temporanea del servizio preserva i tentativi della fonte.
+4. Ogni messaggio pubblica insieme tutti i suoi vettori, poi le parole e infine
+   l'avanzamento. Dopo una sospensione si riparte dall'ultimo avanzamento
+   confermato e si riusano i vettori già salvati. Una pausa temporanea del
+   servizio preserva i tentativi della fonte.
 
 ## Memoria e spazio
 
@@ -55,11 +56,12 @@ bozze, operazioni pendenti e copie offline esplicitamente protette.
 | --- | --- | --- |
 | Appartenenze e righe delle conversazioni | `store.sqlite` | All'arrivo di posta e quando cambiano legami, stato o visibilità. |
 | Parole e posizioni | `search-lexical/<account>.sqlite` | Quando cambia il testo indicizzabile o la fonte viene rimossa. |
-| Vettori dei passaggi | Segmenti locali in `search-index/` e relativo manifesto | Per gli ingressi nuovi, modificati o incompatibili con lo spazio in uso. |
+| Vettori dei passaggi | `search-vectors/<account>.sqlite` | Per gli ingressi nuovi, modificati o incompatibili con lo spazio in uso. |
 | Riferimenti a riunioni e sintesi facoltative | Dati locali con permessi, revisione e origine | Quando cambia una dipendenza o l'utente revoca l'accesso. |
 
 La migrazione delle conversazioni riusa gli identificativi della posta. L'app
-verifica provenienza, formato e compatibilità dei segmenti storici prima di usarli.
+verifica provenienza e formato dei vettori storici (`search-index/`,
+`rag_index.bin`) e li sposta nel nuovo database senza ricalcolarli.
 Riunire due gruppi o segnare una mail come letta lascia intatti gli embedding
 delle fonti invariate. Un nuovo messaggio entra in lista anche se la generazione
 del suo vettore è ancora in coda.
@@ -71,13 +73,13 @@ invia i contenuti da elaborare secondo i permessi concessi. I vettori restano
 sul dispositivo. Il modello usato per scrivere le risposte può cambiare
 indipendentemente da quello usato per la ricerca.
 
-Ogni segmento dichiara lo spazio vettoriale, la dimensione, la codifica, la
-metrica e la normalizzazione. Stessa lunghezza o stesso nome da soli non
-garantiscono che due vettori siano confrontabili. Quando un profilo è
-incompatibile, Qamille avvisa e propone la ricostruzione delle sole raccolte
-interessate. Fino alla conferma restano disponibili la posta e la ricerca
-lessicale. Il [contratto degli embedding](specs/2026-12-27-embedding-design.md)
-descrive anche la compatibilità con i server precedenti.
+Ogni messaggio dichiara lo spazio dei suoi vettori, con dimensione e metrica.
+Stessa lunghezza o stesso nome da soli non garantiscono che due vettori siano
+confrontabili. Quando lo spazio cambia, Qamille avvisa, dice quante email sono
+da rifare e aspetta la conferma. Fino ad allora restano disponibili la posta e la
+ricerca lessicale. Se torna il servizio di prima, i vettori rimasti valgono ancora.
+Il [contratto degli embedding](specs/2026-12-27-embedding-design.md) descrive
+anche la compatibilità con i server precedenti.
 
 ### Documenti, immagini e citazioni
 
@@ -86,8 +88,9 @@ nella busta corretta. Il server estrae il testo dei formati supportati e
 divide il contenuto in passaggi. Un'immagine entra nella ricerca visiva
 quando il profilo dichiara uno spazio condiviso fra domanda e immagine.
 Con un servizio di solo testo restano cercabili nome del file e testo
-eventualmente estratto. Una scansione priva di testo leggibile può avere
-copertura visiva e nessuna corrispondenza letterale.
+eventualmente estratto. Se in seguito lo stesso servizio accetta anche le
+immagini, Qamille calcola soltanto quelle mancanti. Una scansione priva di testo
+leggibile può avere copertura visiva e nessuna corrispondenza letterale.
 
 Un passaggio conserva il riferimento alla fonte con intervallo e impronta.
 Prima di mostrare una citazione l'app verifica il contenuto locale o recupera
@@ -134,8 +137,8 @@ effettivo del database è conteggiato nella quota dell'account. Prima delle
 scritture si riserva margine per transazione/journal e si impone un limite alle
 pagine del database. Un fallimento non pubblica il nuovo file. La pulizia
 elimina i record delle mail espulse e compatta l'indice. L'aggiornamento allo
-stato v3 rilegge temporaneamente i contenuti per BM25 e riusa i vettori v2 già
-validi nei file per messaggio, senza ricomputarli.
+stato v3 rilegge temporaneamente i contenuti per BM25 e riusa i vettori già
+validi, senza ricomputarli.
 
 Fonti: [SQLite FTS5](https://www.sqlite.org/fts5.html),
 [identificativi Gmail](https://developers.google.com/workspace/gmail/imap/imap-extensions).

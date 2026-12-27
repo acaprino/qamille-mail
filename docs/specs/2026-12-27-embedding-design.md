@@ -121,24 +121,29 @@ compatibilità dello spazio. Gli ID di gruppo e le etichette della posta restano
 fuori dall'ingresso dei passaggi originali. Nessun riuso fra autorizzazioni diverse
 che renda osservabile un contenuto escluso.
 
-- **Manifesto locale.** Per account o raccolta e tipo di fonte registra versione
-  del formato, spazio, dimensione, codifica, metrica, normalizzazione, generazione,
-  stato e percorso relativo dei segmenti. Ogni segmento conserva un'identità
-  verificabile e i riferimenti alle fonti. Si controllano dimensioni e lunghezze
-  con aritmetica verificata prima della lettura. I file dei vettori non contengono
-  una copia dei testi. Eventuali sintesi salvate hanno una propria politica di accesso.
-- **Pubblicazione.** Un lavoro scrive un segmento temporaneo nella stessa area dati,
-  lo rende durevole e lo pubblica con un nome univoco. Una transazione SQLite verifica
-  sorgente, profilo, quota e generazione e aggiorna insieme riferimento, copertura e
-  avanzamento. Il lettore usa solo segmenti pubblicati. Un riavvio ripulisce gli
-  orfani e riprende i lavori pendenti. Un errore conserva l'ultima versione valida.
-- **Recupero.** Una domanda usa esclusivamente segmenti compatibili e autorizzati.
+- **Dove stanno.** Ogni account ha un database, `search-vectors/<account>.sqlite`,
+  accanto a quello delle parole. Una riga contiene tutti i vettori di un messaggio,
+  di un solo spazio. Lo spazio registra identità, dimensione e metrica. Ogni
+  passaggio conserva parte, intervallo, impronta della fonte e impronta
+  dell'ingresso. Quantità e lunghezze si controllano prima di ogni confronto. Il
+  database non contiene testi. Eventuali sintesi salvate hanno una propria politica
+  di accesso.
+- **Pubblicazione.** I vettori si calcolano fuori da ogni blocco. Una transazione
+  sostituisce la riga del messaggio e, subito dopo, si scrivono le sue parole. La
+  quota si verifica prima di entrambe. Un'interruzione lascia la riga precedente
+  oppure quella nuova. Se i vettori sono salvati e le parole no, alla ripresa si
+  scrivono le parole senza altre richieste al servizio.
+- **Cambio di spazio.** Il database ricorda lo spazio confermato, cioè quello in cui
+  si scrivono i vettori nuovi. Se il server ne dichiara un altro, l'indicizzazione
+  si ferma e chiede conferma. Dopo la conferma ogni messaggio conserva i vettori
+  precedenti finché i nuovi li sostituiscono. I due spazi convivono a livello di
+  messaggio, quindi non serve lo spazio per due indici completi.
+- **Recupero.** Una domanda usa esclusivamente vettori compatibili e autorizzati.
   Durante una ricostruzione i risultati compatibili sono dichiarati parziali.
   Il cambio di spazio conserva l'indice lessicale e mette in pausa i confronti
-  incompatibili. Il nuovo profilo riparte dopo conferma dell'utente. La vecchia
-  generazione viene ritirata quando i lettori l'hanno rilasciata. Se la quota
-  impedisce la coesistenza si propone di liberare spazio o ricostruire a lotti
-  con copertura parziale esplicita. Nessuna cancellazione silenziosa della posta.
+  incompatibili. Una riga danneggiata toglie dalla ricerca per significato il solo
+  messaggio. Un database danneggiato si conserva come `<account>.unreadable` e la
+  ricerca prosegue con le parole. Nessuna cancellazione silenziosa della posta.
 - **Ricerca.** La scansione esatta a memoria limitata è il riferimento di correttezza.
   Per raccolte grandi l'indice di vicini approssimati è un acceleratore locale
   sostituibile, partizionato per autorizzazioni e spazio. Si applicano i filtri prima
@@ -147,6 +152,12 @@ che renda osservabile un contenuto escluso.
   piccolo, indice assente, obsoleto o danneggiato. Si includono le modifiche successive
   all'ultima costruzione. Perdita o ricostruzione dell'acceleratore non richiede
   inferenza. La scelta della libreria dipende dalle [misure del piano](../superpowers/plans/2026-12-27-conversazioni-e-ricerca.md#6-misure-e-decisione-sullacceleratore).
+
+**Perché un database.** La prima stesura prevedeva file immutabili, un manifesto e
+una generazione attiva da scambiare. Una transazione SQLite dà la stessa garanzia,
+senza file orfani da cercare, senza due archivi da tenere d'accordo e senza un
+secondo indice completo durante una ricostruzione. È anche lo stesso meccanismo
+dell'indice delle parole.
 
 ### Ricerca su più account
 
@@ -181,14 +192,22 @@ Altrimenti disattiva quell'elaborazione con un errore riconoscibile e preserva
 la ricerca lessicale. Un profilo v2 malformato non autorizza un ripiego su v1.
 
 **File precedenti.** La migrazione censisce `rag_index.bin` e
-`search-index/<account>/<email>.bin`. Verifica ogni segmento, inclusi formato,
-identità, dimensioni e fonte. Il segmento valido per email precede il record
-monolitico duplicato. Per `SLRAG05` si risolve l'identità registrata con il
-profilo storico. Per `SLRAG03` e `SLRAG04` si richiede provenienza documentata.
-L'assenza di identità non assegna implicitamente il modello corrente. Un riferimento
-incompleto non può alimentare una citazione. Si isolano i soli segmenti incompatibili
-o illeggibili con un motivo visibile. La sola migrazione SQL effettua zero richieste
-di embedding.
+`search-index/<account>/<email>.bin`. Verifica formato, identità, dimensioni e
+lunghezza del vettore, poi sposta i vettori nel database dell'account a lotti
+riprendibili. Il file per email precede il record duplicato di `rag_index.bin`.
+
+- `SLRAG05` contiene il nome del modello. Lo spazio è `<modello>@256`, lo stesso
+  che un server dichiara per quel modello con la preparazione v1.
+- `SLRAG03` e `SLRAG04` non contengono il nome. Provengono da versioni in cui il
+  modello era una costante del programma, `embeddinggemma-2`, con 256 componenti.
+  Una lunghezza diversa rende ignota la provenienza e il file resta da parte.
+- Un riferimento senza intervallo o impronta trova il messaggio e non alimenta
+  una citazione.
+- Un file troncato, di formato sconosciuto o di provenienza ignota diventa
+  `<email>.unreadable`. **Ricerca** lo segnala. **Reindicizza** ricalcola solo i
+  messaggi che ne hanno bisogno e poi rimuove il file.
+
+La sola migrazione effettua zero richieste di embedding.
 
 ## 5. Prove di contratto
 
@@ -200,6 +219,6 @@ di embedding.
 | E4 | Profilo mutato fra due lotti o prima della risposta alla domanda | Nessun segmento misto e nessun risultato ottenuto da spazi incompatibili. |
 | E5 | Indici duplicati, dimensione errata, valori non finiti, sovraccarico, intervalli UTF-8 invalidi | Nessun avanzamento falso. La pausa temporanea è distinta dal contenuto illeggibile. |
 | E6 | Tutti i formati precedenti, file troncato e identità ignota | Riuso verificato, copertura parziale motivata e BM25 operativo. |
-| E7 | Interruzione a ogni confine file/SQLite e disco pieno | Nessun riferimento pubblicato a file incompleti. Ripresa idempotente e quota rispettata. |
+| E7 | Interruzione a ogni confine tra vettori, parole e avanzamento, quota esaurita | Nessun messaggio pubblicato a metà. Ripresa idempotente e quota rispettata. |
 | E8 | Ricerca su un sottoinsieme autorizzato con modifiche recenti e acceleratore indisponibile | Scansione esatta entro il perimetro autorizzato e zero inferenze per ricostruire l'acceleratore. |
 | E9 | Due account condividono il profilo attivo, un terzo conserva vettori di un profilo dismesso | Un solo vettore di domanda, BM25 per il terzo account, copertura parziale e nessuna chiamata al servizio precedente. |

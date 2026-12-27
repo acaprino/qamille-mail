@@ -199,27 +199,64 @@ runner non sostituisce un PC Windows: P19 e REC-12–14 del playbook restano da 
 
 ## 3. Rendere intercambiabile il servizio di embedding
 
-- [ ] Esporre profilo e operazioni v2 in `server/src/embedding.rs`,
+- [x] Esporre profilo e operazioni v2 in `server/src/embedding.rs`,
   `server/src/compute/` e negli adattatori di `compute/src/`. Separare gli
   adattatori che implementano segmentazione, prefissi, immagini e inferenza.
   Verificare profilo e permessi a ogni richiesta. Mantenere v1 isolata.
-- [ ] In `app/src/application/compute.rs` e `infrastructure/http_compute.rs`
+  → il profilo è in `server/src/compute/profile.rs` e si legge da `/health`
+- [x] In `app/src/application/compute.rs` e `infrastructure/http_compute.rs`
   trasportare esplicitamente il profilo per ogni lavoro, anche passando tra
   thread. Togliere dal percorso v2 modello fisso, prefissi, tokenizer specifico
   e lunghezza globale. Gestire la matrice client/server v1 e v2.
-- [ ] In `rag.rs` e `rag_segments.rs` introdurre formato versionato, dimensioni
+  → `domain/embedding.rs` descrive profilo e spazio
+- [x] In `rag.rs` e `rag_segments.rs` introdurre formato versionato, dimensioni
   verificate, lettori storici e manifesto locale. Inventariare ogni segmento.
   Controllare compatibilità prima del riuso e simulare un cambio a metà lotto.
-- [ ] In `application/indexing.rs` gestire pubblicazione atomica, stato parziale
+  → al posto di segmenti e manifesto c'è un database SQLite per account,
+  `infrastructure/vector_index.rs`. I formati precedenti si leggono in
+  `infrastructure/legacy_vectors.rs`. Il motivo è nella
+  [specifica](../../specs/2026-12-27-embedding-design.md)
+- [x] In `application/indexing.rs` gestire pubblicazione atomica, stato parziale
   per modalità, quote, retry e pulizia. Esporre l'impatto previsto prima della
   ricostruzione e la possibilità di rinviarla. Non azzerare BM25.
-- [ ] Verificare con due identità della stessa dimensione, due dimensioni diverse,
+  → `VectorCoverage` in `domain/indexing.rs`, mostrata in Impostazioni › Ricerca
+- [x] Verificare con due identità della stessa dimensione, due dimensioni diverse,
   un servizio testuale e uno multimodale. Contare gli ingressi effettivamente
   inviati al cambio di capacità. Conservare le regole amministrative di rete.
+  → `app/tests/embedding_contract.rs`, `server/tests/embedding_admin.rs`
 
 **Uscita.** E1–E7. Un profilo sconosciuto o incompatibile lascia leggibili posta,
 ricerca lessicale e fonti già disponibili. Nessun vettore viene confrontato per
 la sola coincidenza del nome o della lunghezza.
+
+### Evidenze della fase 3
+
+Le prove dell'app sono nell'[esecuzione 52143504883](https://github.com/acaprino/qamille-mail/actions/runs/52143504883).
+Quelle del server sono anche nell'[esecuzione 52140295339](https://github.com/acaprino/qamille-mail/actions/runs/52140295339).
+Senza altra indicazione, i nomi sono in `app/tests/embedding_contract.rs`.
+
+- **E1.** `e1_any_name_length_and_prompt_takes_the_same_path`. Sul server,
+  `a_model_with_its_own_length_and_prompts_works_through_the_v2_profile_only`.
+- **E2.** `e2_the_space_decides_not_the_length_nor_the_address`.
+- **E3.** `e3_a_text_only_service_works_at_once_and_only_the_pictures_are_made_later`.
+  Conta gli ingressi inviati quando arrivano le immagini.
+- **E4.** `e4_a_change_between_two_requests_never_mixes_two_spaces`. Sul server,
+  `a_change_during_the_work_answers_409_and_the_new_profile_works_at_once`.
+- **E5.** `e5_an_answer_against_the_contract_writes_nothing_and_costs_the_message_nothing`
+  e `e5_a_busy_service_is_a_wait_and_an_unreadable_picture_costs_only_itself`.
+- **E6.** `e6_the_vectors_of_every_older_format_are_moved_and_the_others_are_explained`
+  e `e6_older_vectors_of_another_model_stay_until_the_person_decides`. I vettori
+  validi si spostano senza nuove inferenze.
+- **E7.** `e7_an_interruption_at_any_point_repeats_no_work_and_loses_none`,
+  `e7_a_full_account_publishes_nothing_and_goes_on_when_there_is_room` e
+  `e7_damaged_vectors_leave_the_words_and_are_made_again_on_request`.
+- **E9, prima parte.** `e9_one_question_serves_every_account_and_the_one_left_behind_answers_with_its_words`.
+  La copertura per account è della fase 4.
+
+**Limiti.** Le prove simulano la quota dell'account piena, non un disco fisico pieno.
+Il servizio di embedding è simulato: nessun modello reale è stato confrontato.
+IDX-03–IDX-07 e REC-12 del [playbook](../../playbook/finestre.md) si eseguono su un
+PC Windows e restano da provare.
 
 ## 4. Collegare ricerca, conversazioni e fonti
 

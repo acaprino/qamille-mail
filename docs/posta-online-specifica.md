@@ -98,7 +98,7 @@ e i [casi di collaudo](playbook/posta-uso-quotidiano.md).
 | SRC-01 | La ricerca offline copre i metadati e i termini già indicizzati. La ricerca sul gestore amplia la copertura. | Una corrispondenza indicizzata può comparire senza corpo in cache. Il lettore indica se occorre recuperare la fonte. |
 | SRC-02 | Query visuale e testuale producono una rappresentazione comune; i vincoli non supportati dal provider vengono verificati su contenuti temporanei dei candidati. | Il filtro finale non accetta risultati che violano mittente, data, frase o account. Se il server non restituisce un insieme di candidati completo o il budget ferma il lavoro, l’esito è parziale. Non basta controllare solo la prima pagina. |
 | SRC-03 | Scansione delle cartelle accessibili senza limiti di anzianità. Il servizio configurato elabora i contenuti e le modalità supportate. | Avanzamento, pausa e ripresa per account, checkpoint per cartella e UIDVALIDITY, copertura e quota secondo la [guida](indicizzazione-completa.md). |
-| SRC-04 | I segmenti vettoriali contengono vettori, impronte e riferimenti. FTS5 salva termini e posizioni sul dispositivo. | I file dei vettori sono privi dei testi originali. Quote e cancellazioni comprendono entrambi gli indici. |
+| SRC-04 | Il database dei vettori contiene vettori, impronte e riferimenti. FTS5 salva termini e posizioni sul dispositivo. | Il database dei vettori è privo dei testi originali. Quote e cancellazioni comprendono entrambi gli indici. |
 | SRC-05 | Le citazioni provengono dalla stessa revisione della fonte locale o recuperata online. | Se la fonte manca o è cambiata, il servizio omette la citazione. Un profilo di embedding incompatibile sospende soltanto i confronti interessati. |
 
 La copertura degli allegati dipende dai formati leggibili, dai limiti e dalle
@@ -237,7 +237,7 @@ Per rendere misurabili le quote, i database, WAL, indici, corpi offline e tempor
 | --- | --- |
 | Identità e metadati | `account_ref`; `message(account_id, provider_message_id, thread_id, subject, sender, recipients, sent_at, received_at, date_provenance, size, revision, deleted_at)`; etichette e flag separati. |
 | Posizioni e parti | `mailbox_ref(account_id, mailbox_id, uidvalidity, uid, message_key)`; `part_ref(message_key, content_revision, part_id, mime, filename, size)`. |
-| Sincronizzazione e ricerca | Cursori, copertura, `index_jobs`, generazione dei segmenti e [profilo di embedding](specs/2026-12-27-embedding-design.md). Per le conversazioni valgono le [chiavi di appartenenza e di vista](specs/2026-12-27-conversazioni-e-ricerca-design.md#2-identità-e-schema-logico). |
+| Sincronizzazione e ricerca | Cursori, copertura, `index_jobs`, spazio confermato e [profilo di embedding](specs/2026-12-27-embedding-design.md). Per le conversazioni valgono le [chiavi di appartenenza e di vista](specs/2026-12-27-conversazioni-e-ricerca-design.md#2-identità-e-schema-logico). |
 | Stato non ricostruibile | Preferenze, `account_storage_policy(account_id, storage_limit, keep_all_offline)`, protezioni offline, frontiera di ammissione e versione della politica, attività, promemoria, ID delle schede aperte e `pending_operation` con precondizioni, scadenza Undo ed esito. Questi dati non sono parte della cache sacrificabile. |
 | Bozze | `draft_ref(local_id, account_id, remote_draft_id, remote_message_id, remote_revision, local_revision, sync_state)`; eventuale `draft_recovery` cifrato e distinto dall’indice. |
 

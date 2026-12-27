@@ -39,7 +39,7 @@ try {
     assert.match(source, /export async function previewCommand\(/);
     await route.fulfill({ response, body: source.replace('export async function previewCommand(', 'async function originalPreviewCommand(') + `
       export async function previewCommand(command, args = {}) {
-        if (command === 'prefetch_mail') { window.mailPrefetches.push(args.ids); return; }
+        if (command === 'prefetch_mail') { window.mailPrefetches.push(args.request); return; }
         if (window.delayMail && (command === 'read_mail' || command === 'read_mail_thread')) {
           window.mailReads.push([command, args.id]);
           await new Promise((resolve, reject) => window.mailGates.set(command + ':' + args.id, { resolve, reject }));
@@ -63,10 +63,20 @@ try {
   const [one, two] = [0, 1, 2, 3].filter((index) => index !== open);
   const first = await idAt(one);
   const second = await idAt(two);
-  await expect.poll(() => page.evaluate(id => window.mailPrefetches.some(ids => ids.includes(id)), first), { timeout: 1500 }).toBe(true);
-  await rows.nth(two).locator('[data-mail-open]').hover();
-  await expect.poll(() => page.evaluate(() => window.mailPrefetches.at(-1)?.[0]), { timeout: 1500 }).toBe(second);
-  console.log('PASS Visible messages prefetch automatically; hovered message takes priority');
+  // PU01: the rows beside the open one, and no others, also with the pointer or the focus on another row.
+  const beside = [];
+  for (const index of [open + 1, open - 1]) if (index >= 0 && index < await rows.count()) beside.push(await idAt(index));
+  const asked = () => page.evaluate(() => window.mailPrefetches.map(({ generation, rows }) => ({ generation, ids: rows.map(row => row.id) })));
+  await expect.poll(async () => (await asked()).at(-1)?.ids.toSorted(), { timeout: 1500 }).toEqual(beside.toSorted());
+  const before = (await asked()).length;
+  for (const index of [one, two]) {
+    await rows.nth(index).locator('[data-mail-open]').hover();
+    await page.waitForTimeout(200);
+  }
+  assert.equal((await asked()).length, before, 'The pointer over the list prepares nothing');
+  const generations = (await asked()).map(({ generation }) => generation);
+  assert.ok(generations.every((value, index) => !index || value > generations[index - 1]), 'Each request replaces the one before');
+  console.log('PASS The rows beside the open message are prepared; the pointer over the list asks for nothing');
   await page.evaluate(() => { window.delayMail = true; });
   await rows.nth(one).locator('[data-mail-open]').click();
   await expect(rows.nth(one)).toHaveClass(/(^|\s)selected(\s|$)/, { timeout: 1000 });

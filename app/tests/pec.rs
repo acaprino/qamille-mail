@@ -250,6 +250,9 @@ impl MailGateway for Gateway {
     fn load_body(&self, account: &Account, email: &Email) -> AppResult<Email> {
         self.local.load_body(account, email)
     }
+    fn load_local_body(&self, account: &Account, email: &Email, max_bytes: usize) -> AppResult<Option<Email>> {
+        self.local.load_local_body(account, email, max_bytes)
+    }
     fn originals(&self, account: &Account, emails: &[Email]) -> AppResult<Vec<Vec<u8>>> {
         self.local.originals(account, emails)
     }
@@ -749,7 +752,45 @@ fn aruba_advises_before_sending_without_blocking_ordinary_validation() {
         store.accounts[0].imap_host = "imap.private.example".into();
         Ok(())
     }).unwrap();
-    assert!(drafts.send_warnings(5, 20).unwrap().is_empty());
+    assert_eq!(drafts.send_warnings(5, 20).unwrap(), [SendWarning::MissingSubject], "advice for every mailbox, not of this provider");
+    assert!(mailbox.server().commands.is_empty());
+}
+
+#[test]
+fn pu08_the_general_and_the_provider_warnings_are_one_question_about_one_revision() {
+    use qamille::{application::undo::UndoService, domain::outbox::SendWarning};
+    let mailbox = Mailbox::new(u64::MAX);
+    let drafts = DraftService::new(mailbox.context.clone());
+    let undo = UndoService::new(mailbox.context.clone(), mailbox.mail.clone(), drafts.clone());
+    let many = (0..501).map(|id| format!("test{id}@example.org")).collect::<Vec<_>>().join(",");
+    mailbox.context.update(|store| {
+        store.accounts[0].imap_host = "imap.pec.it".into();
+        store.drafts = vec![Draft { id: 5, account_id: 1, updated: 20, to: many.clone(), body: "In allegato la diffida".into(), ..Default::default() }];
+        Ok(())
+    }).unwrap();
+    let three = [SendWarning::MissingAttachment, SendWarning::MissingSubject, SendWarning::Recipients { actual: 501, limit: 500 }];
+    assert_eq!(drafts.send_warnings(5, 20).unwrap(), three);
+    assert_eq!(serde_json::to_value(&three).unwrap(), serde_json::json!([
+        { "kind": "missing_attachment" }, { "kind": "missing_subject" }, { "kind": "recipients", "actual": 501, "limit": 500 },
+    ]), "the names the page reads");
+
+    // Another window changes the text before the answer: nothing leaves, and the new question is about the new text.
+    let draft = mailbox.context.read().unwrap().drafts[0].clone();
+    let changed = drafts.save(Draft { body: "La diffida segue per posta".into(), ..draft }).unwrap();
+    assert_eq!(undo.queue_send(5, 20, &three).unwrap_err().code, "revision_conflict");
+    let two = drafts.send_warnings(5, changed.updated).unwrap();
+    assert_eq!(two, three[1..]);
+    assert_eq!(undo.queue_send(5, changed.updated, &three).unwrap_err().code, "send_confirmation_required");
+
+    // What cannot be sent is refused, whatever was accepted.
+    let wrong = drafts.save(Draft { to: format!("{many},non un indirizzo"), ..changed }).unwrap();
+    assert!(drafts.send_warnings(5, wrong.updated).unwrap_err().message.contains("non un indirizzo"));
+    assert_eq!(undo.queue_send(5, wrong.updated, &two).unwrap_err().code, "validation");
+    assert!(mailbox.context.read().unwrap().undo_actions.is_empty());
+
+    let right = drafts.save(Draft { to: many, ..wrong }).unwrap();
+    undo.queue_send(5, right.updated, &two).unwrap();
+    assert_eq!(mailbox.context.read().unwrap().undo_actions.len(), 1);
     assert!(mailbox.server().commands.is_empty());
 }
 

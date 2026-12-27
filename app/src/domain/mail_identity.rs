@@ -89,6 +89,29 @@ pub fn same_message(left: &Email, right: &Email) -> bool {
     !left.remote_content_hash.is_empty() && left.remote_content_hash == right.remote_content_hash
 }
 
+/// Changes when what a message says changes, never when it is read, moved or labelled. Only this
+/// process compares it: it is not an identity, and it is never stored.
+pub fn content_revision(email: &Email) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    (email.id, email.account_id, &email.message_id, email.remote_global_id, &email.remote_content_hash).hash(&mut hash);
+    (email.remote_only, email.date, &email.subject, &email.from_addr, &email.body, &email.body_html).hash(&mut hash);
+    for file in &email.attachments {
+        (file.id, &file.name, file.size).hash(&mut hash);
+    }
+    format!("{:016x}", hash.finish())
+}
+
+/// The same, for the messages of one conversation in whatever order they come.
+pub fn members_revision<'a>(members: impl IntoIterator<Item = &'a Email>) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut members: Vec<_> = members.into_iter().map(|email| (email.id, content_revision(email))).collect();
+    members.sort_unstable();
+    let mut hash = DefaultHasher::new();
+    members.hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
+
 /// A recipient as a draft holds it: an address, or `name <address>` where the name may contain any
 /// character. One grammar for checking, sending, and recognising a sent message.
 pub fn parse_recipient(text: &str) -> Result<lettre::message::Mailbox, String> {

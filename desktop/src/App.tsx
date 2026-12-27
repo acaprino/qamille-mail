@@ -70,6 +70,7 @@ import { canArchive, rowCanArchive, rowMenuAction, rowMenuEntries, showRowMenu }
 import { patchExtraRead, repliesOf, threadState } from './lib/groups';
 import { useStore } from './lib/store';
 import { distinctAccountColors } from './lib/account-color';
+import { PRELOAD_WAIT, neighbours, nextGeneration, type PreloadRow, type PreloadView } from './lib/preload';
 import { tick } from './lib/tick';
 import { cn } from './lib/utils';
 import {
@@ -327,7 +328,9 @@ function MainWindow() {
       // rebuilds settle when this is done.
       workspaceSettling: Promise.resolve(),
       searchTimer: undefined as ReturnType<typeof setTimeout> | undefined,
-      prefetchTimer: undefined as ReturnType<typeof setTimeout> | undefined,
+      // What the last preparation was about, and where the open message stood in the list then.
+      preloadScope: '',
+      preloadAt: -1,
       // Rows the events named, read together (see wantRows). `rowsLatest` remembers which read asked
       // for an id last, so an older answer never overwrites a newer one.
       pendingRows: new Set<number>(),
@@ -415,15 +418,6 @@ function MainWindow() {
   }
   // Another message is being read while the reader still shows the previous one.
   const openingOther = () => s.openingId !== null && s.openingId !== s.selected?.id;
-  function prefetch(id?: number) {
-    clearTimeout(v.prefetchTimer);
-    const ids = isMailView()
-      ? [...new Set([...(id === undefined ? [] : [id]), ...s.visibleOrder])].slice(0, 5)
-      : [];
-    v.prefetchTimer = setTimeout(() => {
-      void call('prefetch_mail', { ids }).catch(() => {});
-    }, 120);
-  }
   function notify(message: string, error = false, actions: NoticeAction[] = []) {
     showNotice(message, error, actions);
   }
@@ -1812,13 +1806,38 @@ function MainWindow() {
 
   // Sorting/grouping in MailList supplies the actual visible row order.
   const mailView = isMailView();
-  const orderKey = s.visibleOrder.join(',');
   const workspaceReady = s.startup.phase === 'ready';
+  // The rows beside the open message are prepared from this computer, once the selection has been
+  // still for a moment. Moving the pointer or the focus over the list asks for nothing. Another view
+  // or account frees what was prepared for the one before at once, also when it has no open message.
+  const preloadView: PreloadView = s.search ? 'search' : s.threads ? 'conversations' : 'messages';
+  const preloadScope = [mailView, preloadView, s.view, s.accountId, s.search].join('\n');
+  const preloadAt = mailView ? s.visibleOrder.indexOf(selectedListId() ?? -1) : -1;
+  const preloadRows = neighbours(s.visibleOrder, s.page.items, s.visibleOrder[preloadAt] ?? null);
+  const preloadKey = JSON.stringify([s.visibleOrder[preloadAt], preloadRows]);
   useEffect(() => {
     if (!workspaceReady) return;
-    prefetch();
-    return () => clearTimeout(v.prefetchTimer);
-  }, [orderKey, mailView, workspaceReady]);
+    const ask = (rows: PreloadRow[]) =>
+      void call('prefetch_mail', { request: { generation: nextGeneration(), view: preloadView, rows } }).catch(() => {});
+    if (v.preloadScope && v.preloadScope !== preloadScope) ask([]);
+    v.preloadScope = preloadScope;
+    const prepare = () => {
+      // Going up the list, the next message to open is more likely the one before.
+      const upwards = preloadAt >= 0 && preloadAt < v.preloadAt;
+      v.preloadAt = preloadAt;
+      ask(upwards ? [...preloadRows].reverse() : preloadRows);
+    };
+    const timer = setTimeout(prepare, PRELOAD_WAIT);
+    // Back from the notification area, where what was prepared is freed.
+    const shown = () => {
+      if (document.visibilityState === 'visible') prepare();
+    };
+    document.addEventListener('visibilitychange', shown);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', shown);
+    };
+  }, [preloadKey, preloadScope, workspaceReady]);
 
   // The text already covers every failing account. Retire this alert when the diagnosis
   // changes or clears, so reconnecting does not stack obsolete sign-in errors over the form.
@@ -2005,7 +2024,6 @@ function MainWindow() {
       unsubscribers.forEach((fn) => fn());
       clearTimeout(v.rowsTimer);
       clearTimeout(v.searchTimer);
-      clearTimeout(v.prefetchTimer);
     };
   }, [workspaceReady]);
 
@@ -2324,7 +2342,6 @@ function MainWindow() {
                     selected={listedId}
                     listCursor={listCursor}
                     open={(id) => void open(id)}
-                    prefetch={prefetch}
                     action={(id, choice) => void rowsChoice(id, [id], choice, true)}
                     loadMore={loadMore}
                     rowMenu={(id, at, rows) => void openRowMenu(id, at, rows)}

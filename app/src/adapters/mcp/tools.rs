@@ -855,12 +855,16 @@ fn search_mail(
             threads: a["threads"].as_bool().unwrap_or(false),
             sort: arg(a, "sort").unwrap_or("date_desc").into(),
         })?;
-        items.extend(
-            result
-                .items
-                .into_iter()
-                .map(|e| serde_json::to_value(e).unwrap_or(Value::Null)),
-        );
+        items.extend(result.items.into_iter().map(|e| {
+            let mut row = serde_json::to_value(e).unwrap_or(Value::Null);
+            // Which text a row stands for is the app's own business: it can change while mail is indexed, and
+            // would expire the cursor of a list that is still the same.
+            if let Some(row) = row.as_object_mut() {
+                row.remove("revision");
+                row.remove("members_revision");
+            }
+            row
+        }));
         if let Some(next) = result.next_offset {
             offset = next;
         } else {

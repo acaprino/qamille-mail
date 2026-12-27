@@ -92,7 +92,12 @@ After a selection stays stable for 120 ms, the reader prepares the previous and
 next visible conversations or individual messages using local data only. It
 skips online-only and oversized entries, preserves read flags and uses none of
 the Gmail API or IMAP download allowances. The session cache holds up to 20 messages
-and 16 MiB. Prefetch uses up to 4 MiB per neighbor within that budget.
+and 16 MiB. Prefetch uses up to 4 MiB per neighbor within that budget. It stops
+and frees its memory in the tray or when Windows runs low on memory.
+
+**Send** checks the saved draft for a promised file that is missing, an empty subject
+and the limits of a certified provider. One dialog lists what it finds. The core
+queues the message only for the revision and the warnings that were accepted.
 
 New profiles block remote images until the reader grants access for that opening.
 Upgrades retain the prior loading preference. **Settings → General → Reading**

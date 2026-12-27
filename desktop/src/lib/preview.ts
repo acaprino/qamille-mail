@@ -10,6 +10,7 @@ import { REPLY_CAP, conversationIds, groupConversations, replyRows } from './con
 import { sampleSearch, sampleSnippet } from './preview-search';
 import { previewContacts } from './preview-contacts';
 import { meetingEngine } from './meeting-engine';
+import type { SendWarning } from './send-review';
 import { previewPresets, previewStamp, previewWhen, type ScheduleKind } from './schedule';
 import { applyPreviewStorage, initializePreviewStorage, previewStorageStatus } from './preview-storage';
 import { demoKeepAudio } from './demo-keep-audio';
@@ -162,8 +163,11 @@ const section = (e: Email) =>
     : { Priority: 'Priority', Notification: 'Notifications', Newsletter: 'Newsletters' }[
         e.category
       ] || 'New';
+// What the message says now, like `content_revision` in the backend: reading or moving it changes nothing.
+const revision = (e: Email) => `${e.id}:${e.subject.length}:${e.body.length}`;
 const summary = (e: Email) => ({
   ...e,
+  revision: revision(e),
   message_ids: [e.id],
   snippet: e.body.replace(/\s+/g, ' ').slice(0, 140),
   section: section(e),
@@ -203,6 +207,7 @@ const readRow = (e: Email): MailRow => {
     labels: [...e.labels],
     attachment_count: e.attachments.length,
     due: e.due ?? null,
+    revision: revision(e),
     snoozed_until: e.snoozed_until ?? null,
     set_aside: !!e.set_aside,
     reminder_at: e.reminder_at ?? null,
@@ -349,6 +354,15 @@ const activityIsError = (row: ActivityEntry) => row.kind === 'error' || row.outc
 const activityMatches = (row: ActivityEntry, filter: ActivityFilter) =>
   filter === 'all' ||
   (filter === 'error' ? activityIsError(row) : row.kind === filter);
+/** Enough of the core's rules (`app/src/domain/send_review.rs`) to show the question before a send. */
+function sampleWarnings(draft: Draft | undefined): SendWarning[] {
+  const words = (draft?.body ?? '').replace(/<blockquote[^]*<\/blockquote>|<[^>]*>/gi, ' ').replace(/\s+/g, ' ');
+  const promised = !draft?.attachments.length && /\b(?:in allegato|allego|please find attached|see attached)\b/i.test(words);
+  return [
+    ...(promised ? [{ kind: 'missing_attachment' as const }] : []),
+    ...(draft?.subject.trim() ? [] : [{ kind: 'missing_subject' as const }]),
+  ];
+}
 function queue(operation: UndoOperation): UndoAction {
   const view = projected();
   if (operation.kind === 'mail')
@@ -736,12 +750,17 @@ export async function previewCommand(
       return menu.choice;
     }
     case 'send_warnings':
-      return [];
+      return sampleWarnings(store.drafts.find((d) => d.id === args.id));
     case 'queue_draft_action': {
       const draft_id = Number(args.id);
-      if (store.drafts.find((d) => d.id === draft_id)?.updated !== args.expectedRevision)
+      const draft = store.drafts.find((d) => d.id === draft_id);
+      if (draft?.updated !== args.expectedRevision)
         throw new Error('This draft changed. Reopen it before confirming.');
-      if (args.action === 'send') return queue({ kind: 'send_draft', draft_id });
+      if (args.action === 'send') {
+        if (JSON.stringify(sampleWarnings(draft)) !== JSON.stringify(args.accepted ?? []))
+          throw { message: 'Check the message before sending it.', code: 'send_confirmation_required' };
+        return queue({ kind: 'send_draft', draft_id });
+      }
       if (args.action === 'discard') return queue({ kind: 'discard_draft', draft_id });
       return queue({ kind: 'schedule_draft', draft_id, send_at: Number(args.sendAt) });
     }

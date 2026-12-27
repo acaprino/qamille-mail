@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent, type SyntheticEvent } from 'react';
 import Avatar from '../ui/Avatar';
 import Button from '../ui/Button';
-import ConfirmDialog from '../ui/ConfirmDialog';
 import Icon from '../ui/Icon';
 import { Disclosure, FieldGroup, FieldRow } from '../ui/Field';
 import { ItemList, ItemRow } from '../ui/ItemList';
@@ -9,13 +8,14 @@ import { Heading, Text } from '../ui/Layout';
 import SaveStatus from '../ui/SaveStatus';
 import Note from '../ui/Note';
 import Select from '../ui/Select';
-import { call, errorText } from '../lib/api';
+import { call, CommandError, errorText } from '../lib/api';
 import { accountHex } from '../lib/account-color';
-import { isPec, warningText, type SendWarning } from '../lib/pec';
+import { isPec } from '../lib/pec';
 import { isBlankDraft, senderChoices, senderKey, type ComposerHandle, type ComposerState } from '../lib/composer';
 import { carriesFiles, fileFrame } from '../lib/file-drop';
 import { isItalian, tr } from '../lib/i18n';
 import { carriesMail, droppedMailIds } from '../lib/mail-drag';
+import type { SendQuestion, SendWarning } from '../lib/send-review';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import type { Draft, UndoAction, Workspace } from '../lib/types';
@@ -23,6 +23,7 @@ import { cn } from '../lib/utils';
 import RecipientInput from './contacts/RecipientInput';
 import { hasRecipients, splitRecipients, uniqueRecipients } from '../lib/people';
 import { EMAIL_EDITOR_TOOLBAR, RichTextEditor, type RichTextEditorHandle } from '../ui/RichText';
+import SendReviewDialog from './SendReviewDialog';
 import SignaturePosition from './SignaturePosition';
 import { imeComposing } from '../lib/ime';
 import { Input } from '../ui/Input';
@@ -68,8 +69,9 @@ const openLayer = () => [...document.querySelectorAll(OPEN_LAYER)].some((layer) 
 
 export default function Composer(props: ComposerProps) {
   const { initial, workspace, active, windowClosing, minimize } = props;
+  /** The question open before a send. */
+  const [question, setQuestion] = useState<SendQuestion | null>(null);
   // The callbacks and flags as they are now, for timers, awaits and the handle given to the dock.
-  const [warning, setWarning] = useState<{ revision: number; description: string } | null>(null);
   const p = useRef(props);
   p.current = props;
 
@@ -109,6 +111,7 @@ export default function Composer(props: ComposerProps) {
   const recipientInput = useRef<HTMLInputElement>(null);
   const ccInput = useRef<HTMLInputElement>(null);
   const bccInput = useRef<HTMLInputElement>(null);
+  const subjectInput = useRef<HTMLInputElement>(null);
   const editor = useRef<RichTextEditorHandle>(null);
 
   const draft = s.draft;
@@ -313,7 +316,7 @@ export default function Composer(props: ComposerProps) {
     action: 'send' | 'discard',
     sendAt: number | null,
     commit: boolean,
-    acceptedRevision?: number,
+    answered?: SendQuestion,
   ) {
     if (s.sending) return;
     s.sending = true;
@@ -321,22 +324,24 @@ export default function Composer(props: ComposerProps) {
       if (commit) commitPending();
       if (!(await persist())) return;
       const revision = s.draft.updated;
-      if (action === 'send' && certified && acceptedRevision !== revision) {
+      try {
+        p.current.queued(
+          await call<UndoAction>('queue_draft_action', {
+            id: s.draft.id,
+            expectedRevision: revision,
+            action,
+            sendAt,
+            accepted: answered?.revision === revision ? answered.warnings : [],
+          }),
+        );
+      } catch (e) {
+        // The core queued nothing: this revision raises warnings nobody has read yet.
+        if (!(e instanceof CommandError && e.code === 'send_confirmation_required')) throw e;
         const warnings = await call<SendWarning[]>('send_warnings', { id: s.draft.id, revision });
-        if (m.unmounted) return;
-        if (warnings.length) {
-          setWarning({ revision, description: warnings.map(warningText).join(' ') });
-          return;
-        }
+        if (!warnings.length) throw e;
+        if (!m.unmounted) setQuestion({ revision, warnings });
+        return;
       }
-      p.current.queued(
-        await call<UndoAction>('queue_draft_action', {
-          id: s.draft.id,
-          expectedRevision: revision,
-          action,
-          sendAt,
-        }),
-      );
       p.current.changed();
       p.current.close();
     } catch (e) {
@@ -348,6 +353,17 @@ export default function Composer(props: ComposerProps) {
   async function send() {
     if (isLocked() || missingSender || !hasRecipient || !s.ready) return;
     await queue('send', null, true);
+  }
+  /** Closes the question on the draft as it was: the focus goes to the field to fill, or back where the person was writing. */
+  async function backToDraft(field: HTMLElement | null = m.lastFocus) {
+    setQuestion(null);
+    await tick();
+    if (p.current.active && !m.unmounted) field?.focus({ preventScroll: true });
+  }
+  async function attachAsked() {
+    setQuestion(null);
+    await attach();
+    await backToDraft();
   }
   /** Takes staged files into the draft; a reply after the composer closed only releases them. */
   function adoptImport(imported: Imported) {
@@ -615,6 +631,7 @@ export default function Composer(props: ComposerProps) {
         )}
         <FieldRow layout="fill" label={tr('Oggetto', 'Subject')}>
           <Input
+            ref={subjectInput}
             aria-label={tr('Oggetto', 'Subject')}
             value={draft.subject}
             onChange={(event) => {
@@ -757,20 +774,19 @@ export default function Composer(props: ComposerProps) {
           <Icon name="trash" size={18} />
         </Button>
       </footer>
-      <ConfirmDialog
-        open={warning !== null}
-        onOpenChange={(open) => { if (!open) setWarning(null); }}
-        title={tr('Il gestore potrebbe rifiutare la PEC', 'The provider may reject this certified message')}
-        description={warning?.description ?? ''}
-        cancelLabel={tr('Torna alla bozza', 'Back to draft')}
-        confirmLabel={tr('Invia comunque', 'Send anyway')}
-        destructive={false}
-        onConfirm={() => {
-          if (!warning || isLocked()) return;
-          setWarning(null);
-          void queue('send', null, false, warning.revision);
-        }}
-      />
+      {question && (
+        <SendReviewDialog
+          warnings={question.warnings}
+          attach={() => void attachAsked()}
+          addSubject={() => void backToDraft(subjectInput.current)}
+          back={() => void backToDraft()}
+          send={() => {
+            if (isLocked()) return;
+            setQuestion(null);
+            void queue('send', null, false, question);
+          }}
+        />
+      )}
     </div>
   );
 }

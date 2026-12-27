@@ -371,7 +371,7 @@ fn announce(app: &AppHandle, context: &ServiceContext, mail: &MailService, fact:
                 .collect();
             let notices = notify_rules::new_mail_notices(&items, &account.email, italian);
             // What a click opens is downloaded now, so that the click finds it here.
-            let _ = mail.prefetch(notices.iter().map(|(index, ..)| ordinary[*index].id).collect());
+            let _ = mail.download_announced(notices.iter().map(|(index, ..)| ordinary[*index].id).collect());
             for (index, title, body) in notices {
                 show(app, &title, &body, Tone::Mail,
                     json!({ "kind": "mail", "email_id": ordinary[index].id, "account_id": account_id }), None);

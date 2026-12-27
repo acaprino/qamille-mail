@@ -18,23 +18,36 @@ e [visualizzazione](visualizzazione-posta.md) per i percorsi comuni.
 | --- | --- | --- |
 | PU01 | Con quattro conversazioni locali A, B, C, D passa il mouse su A. Apri B, attendi 120 ms e poi apri C. Ripeti dopo un filtro, in ordine inverso e nella vista messaggi. | Il passaggio del mouse non prepara nulla. Con B stabile si preparano A e C. L'apertura di C riusa il corpo valido. Si segue sempre l'ordine visibile, con un solo vicino al bordo. Nessun vicino cambia stato di lettura. |
 | PU02 | Affianca alla riga locale aperta una mail solo online e una oltre 4 MiB. Ripeti con due vicini di 4 MiB, con quota Gmail IMAP libera ed esaurita, poi offline. | Le prime due voci vengono saltate. Le seconde occupano al massimo 8 MiB complessivi nel budget del lettore. Zero richieste al gestore, al web o all'AI. Nessuna prenotazione o variazione dei byte nella finestra di 24 ore. |
-| PU03 | Cambia riga prima di 120 ms. Ritarda una lettura locale, cambia revisione, revoca l'accesso, cambia account o riduci nella tray. Confronta con l'apertura esplicita a cache fredda. | Solo la selezione stabile genera lavoro utile. Le risposte obsolete vengono scartate e la memoria liberata. La lettura esplicita ha priorità. Registra tempo di apertura, riusi e massimo dei byte residenti. |
+| PU03 | Cambia riga prima di 120 ms. Ritarda una lettura locale, cambia revisione, revoca l'accesso, cambia account, riduci nella tray o simula poca memoria. Confronta con l'apertura esplicita a cache fredda. | Solo la selezione stabile genera lavoro utile. Le risposte obsolete vengono scartate e la memoria liberata. Dalla tray si riprende al ritorno della finestra, dopo la scarsità di memoria alla selezione successiva. La lettura esplicita ha priorità. Registra tempo di apertura, riusi e massimo dei byte residenti. |
 
 ## 2. Avviso per l'allegato dimenticato
 
 | ID | Preparazione e azione | Risultato atteso |
 | --- | --- | --- |
 | PU04 | Con oggetto compilato scrivi «In allegato il contratto». Premi **Invia** senza file, poi **Allega file**. Annulla la scelta e ripeti con un PDF. | L'avviso precede la coda. Annullare conserva testo e selezione. Il PDF appare nella bozza. Solo un altro **Invia** produce una consegna con quel file. |
-| PU05 | Prova «Please find attached», «Ti allego la fattura», «Vedi offerta.pdf», «Nessun allegato» e «Senza allegati». Ripeti la frase positiva solo in firma, citazione, inoltro o URL. | Solo i primi tre testi scritti dall'autore producono l'avviso. Le altre varianti con oggetto e destinatario validi proseguono senza avviso. Nessuna interrogazione AI. |
-| PU06 | Con la stessa promessa prova logo in firma, immagine nel corpo, immagine allegata come file, file mantenuto nell'inoltro, file in importazione e file mancante. | Logo e immagine nel corpo lasciano l'avviso. I due file effettivi lo risolvono. Importazione pendente e file mancante bloccano l'invio anche dopo una precedente conferma. |
+| PU05 | Prova «Please find attached», «Ti allego la fattura», «Vedi offerta.pdf», «Nessun allegato» e «Senza allegati». Ripeti la frase positiva solo in firma, citazione, inoltro o URL. Scrivi «Nessun allegato ieri. Oggi ti allego la fattura». | Solo i primi tre testi scritti dall'autore producono l'avviso. Le altre varianti con oggetto e destinatario validi proseguono senza avviso. La negazione vale solo per la sua frase, quindi l'ultimo testo produce l'avviso. Nessuna interrogazione AI. |
+| PU06 | Con la stessa promessa prova logo in firma, immagine nel corpo, immagine allegata come file, file mantenuto nell'inoltro, file in importazione e file mancante. Ripeti il logo con una bozza iniziata in Gmail. | Logo e immagine nel corpo lasciano l'avviso, anche nella bozza di Gmail. I due file effettivi lo risolvono. Importazione pendente e file mancante bloccano l'invio anche dopo una precedente conferma. |
 
 ## 3. Conferma per l'oggetto mancante
 
 | ID | Preparazione e azione | Risultato atteso |
 | --- | --- | --- |
-| PU07 | Lascia l'oggetto vuoto, con spazi Unicode o con il solo prefisso automatico. Invia da tastiera. Prova **Aggiungi oggetto**, Esc e il testo «OK». | Ogni variante vuota richiede conferma. Il comando porta il focus al campo. Esc lascia la bozza aperta. «OK» è valido. Il testo digitato resta invariato. |
+| PU07 | Lascia l'oggetto vuoto, con spazi Unicode o con il solo prefisso automatico. Invia da tastiera. Prova **Aggiungi oggetto**, Esc e il testo «OK». Rispondi a una mail senza oggetto e scrivi «Re:» in un messaggio nuovo. | Ogni variante vuota richiede conferma. Il comando porta il focus al campo. Esc lascia la bozza aperta. «OK» è valido. La risposta ha solo «Re:» e chiede conferma, il messaggio nuovo con «Re:» no. Il testo digitato resta invariato. |
 | PU08 | Prepara una PEC con un avviso del gestore, oggetto mancante e «in allegato» senza file. Modifica mittente o testo da un'altra finestra prima della conferma. Ripeti con indirizzo non valido. | Un unico dialogo presenta i tre avvisi. La conferma superata non accoda il messaggio. Il nuovo controllo usa la revisione corrente. L'indirizzo errato resta bloccante. |
 | PU09 | Con solo oggetto vuoto fai doppio clic su **Invia comunque**. Usa **Annulla**. Ripeti lasciando scadere il tempo e simula riavvio e riprova. | Un solo elemento in coda e una sola finestra di annullamento. Prima variante con bozza recuperata e zero consegne. Seconda con una consegna, senza nuovi dialoghi in background. |
+
+## Prove automatiche di PU01–PU09
+
+| Casi | Prova | Che cosa resta da fare a mano |
+| --- | --- | --- |
+| PU01–PU03 e C4 | [mail_preload.rs](../../app/tests/mail_preload.rs) per limiti, revisioni, accessi, zero rete e tempi. [preload.mjs](../../desktop/tests/preload.mjs) per l'ordine visibile e la generazione. | Passaggio del mouse, ritorno dalla tray e poca memoria nell'app vera. Contatore Gmail prima e dopo su una casella di prova. |
+| PU04–PU07 | [send_review.rs](../../app/tests/send_review.rs) per frasi, file, oggetti e revisioni. [send-review.mjs](../../desktop/tests/send-review.mjs) per tastiera, focus ed Esc, da lanciare a mano sull'anteprima. | Scelta di un file vero con **Allega file** e ritorno al testo. |
+| PU08 | [pec.rs](../../app/tests/pec.rs) per i tre avvisi insieme e la modifica da un'altra finestra. [send-question.mjs](../../desktop/tests/send-question.mjs) per titolo e testi. | Dialogo con una casella PEC di prova. |
+| PU09 | [send_review.rs](../../app/tests/send_review.rs) per doppia conferma, annullamento, riavvio e riprova. | Doppio clic su una macchina lenta. |
+
+La prova sul programma vero in [scrittura.mjs](../../desktop/tests/live/scrittura.mjs) invia senza
+oggetto e senza il file promesso, usa le due correzioni e conta una sola consegna.
+Gira con la release.
 
 ## 4. Ricerche salvate
 

@@ -377,7 +377,7 @@ fn online_read_cache_evicts_old_entries_at_its_count_and_text_budgets() {
     }
 }
 #[test]
-fn prefetch_loads_before_click_and_a_simultaneous_click_shares_the_download() {
+fn announced_mail_downloads_before_its_click_and_a_simultaneous_click_shares_the_download() {
     use std::sync::mpsc;
     use std::time::Duration;
     let gateway = Arc::new(TestMail::default());
@@ -391,13 +391,13 @@ fn prefetch_loads_before_click_and_a_simultaneous_click_shares_the_download() {
     let (started, entered) = mpsc::channel();
     let (release, proceed) = mpsc::channel();
     *gateway.during_body.lock().unwrap() = Some(Box::new(move || { started.send(()).unwrap(); proceed.recv().unwrap(); }));
-    service.prefetch(vec![id]).unwrap();
-    entered.recv_timeout(Duration::from_secs(2)).expect("Prefetch must download before the user clicks");
+    service.download_announced(vec![id]).unwrap();
+    entered.recv_timeout(Duration::from_secs(2)).expect("The announced message must download before the user clicks");
     let reader = service.clone();
     let click = std::thread::spawn(move || reader.read(id));
     release.send(()).unwrap();
     assert_eq!(click.join().unwrap().unwrap().body, "Downloaded on demand");
-    assert_eq!(gateway.body_loads.load(Ordering::SeqCst), 1, "A click must share the ongoing prefetch");
+    assert_eq!(gateway.body_loads.load(Ordering::SeqCst), 1, "A click must share the ongoing download");
     assert!(!ctx.read().unwrap().email(id).unwrap().read);
     assert!(ctx.read().unwrap().email(id).unwrap().body.is_empty());
     assert!(gateway.applied.lock().unwrap().is_empty());

@@ -3,7 +3,7 @@
 //! A nested part is addressed by the attachment indexes walked from the outer
 //! attachment, so `[]` is the attachment itself and `[1, 0]` is the first
 //! attachment of the second attachment of that message.
-use super::message::Message;
+use super::message::{Message, NO_SUBJECT};
 pub use super::message::is_message;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -82,7 +82,7 @@ pub fn parse(raw: &[u8]) -> Result<AttachedMessage, String> {
             .subject()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("(no subject)")
+            .unwrap_or(NO_SUBJECT)
             .to_string(),
         from_name: email.from_name.trim().to_owned(),
         from_addr: email.from_addr.trim().to_owned(),

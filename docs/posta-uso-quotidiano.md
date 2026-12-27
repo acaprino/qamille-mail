@@ -16,6 +16,14 @@ che tu lo apra. Il precaricamento non consuma la [quota di Gmail](provider/gmail
 di 2 GB per casella in 24 ore per i download IMAP automatici. Anche per gli
 account [migrati alle API](gmail.md) non usa rete o unità di quota.
 
+Il precaricamento parte quando ti fermi su un messaggio. Scorrere la lista con il
+mouse non prepara nulla. Se riduci Qamille nell'area di notifica o Windows ha poca
+memoria, i messaggi preparati vengono liberati. Aprirne uno funziona comunque,
+con la normale attesa.
+
+Il testo delle email annunciate da una notifica di Windows segue un'altra strada.
+Qamille lo scarica quando la notifica compare, così al clic si aprono subito.
+
 ## 2. Controllare gli allegati
 
 Se scrivi «Ti mando il preventivo in allegato» e premi **Invia** senza aggiungere
@@ -27,17 +35,31 @@ L'avviso considera quello che hai scritto tu. Ignora la firma, le citazioni dell
 risposte e gli indirizzi web. Il logo della firma non conta come allegato.
 Se il file è già stato consegnato in un altro modo, puoi scegliere **Invia comunque**.
 
+| Lingua | Parole che fanno comparire l'avviso | Parole che lo evitano nella stessa frase |
+| --- | --- | --- |
+| Italiano | «in allegato», «allego», «ti allego», «vi allego», «trovi allegato», «vedi» e il nome di un file | «nessun allegato», «senza allegati», «non allego», «non ti allego», «non vi allego» |
+| Inglese | «please find attached», «I've attached», «see attached», «see» e il nome di un file | «no attachments» |
+
+I nomi di file riconosciuti finiscono in PDF, DOCX, XLSX, PPTX o ZIP. Maiuscole e
+spazi non contano. Con altre parole, come «ti mando il file», l'avviso non compare.
+Il controllo avviene sul tuo computer e non usa l'AI. Questa è la versione 1 dell'elenco.
+
 ## 3. Inviare senza oggetto
 
 Se l'oggetto è vuoto o contiene solo spazi, **Aggiungi oggetto** riporta il cursore
 nel campo. Qamille ti avvisa anche se è rimasto solo il prefisso automatico di
 una risposta o di un inoltro. **Invia comunque** lascia l'oggetto com'è.
+Un oggetto breve, come «OK», va bene.
 
 Se mancano sia l'oggetto sia il file, li vedi nello stesso avviso. Anche gli
 eventuali avvisi del gestore PEC compaiono lì. La conferma vale per quella
 versione della bozza. Il tempo per **Annulla** inizia solo quando il messaggio
 entra in coda. Un indirizzo errato o un file ancora in caricamento impediscono
 comunque l'invio.
+
+La domanda compare solo quando premi **Invia**. I messaggi programmati, le riprove
+dopo un errore di rete e gli invii chiesti da un [assistente](mcp-specifica.md)
+seguono le loro regole e non aprono finestre.
 
 ## 4. Salvare una ricerca
 

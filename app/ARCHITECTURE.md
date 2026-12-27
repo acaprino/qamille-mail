@@ -143,9 +143,36 @@ next start tries again. The sample workspace (`QAMILLE_DEMO`) always uses JSON.
 
 Each process uses one `SqliteStoreRepository` per workspace. Desktop and MCP
 share the durable projections through SQLite. A change of revision invalidates
-the affected pages and cached bodies. The reader can prefetch the two adjacent
-conversations from local storage within a budget of 4 MiB per entry. This never
-marks a message read, loads remote content or invokes a model. See the
+the affected pages and cached bodies.
+
+### Reader memory and preparation
+
+`application/reader_cache.rs` holds one budget of 16 MiB for the session. It
+keeps up to 20 opened texts and, apart, at most two prepared neighbours of
+4 MiB each. Bytes are reserved before a local copy is read, so work in progress
+counts too. An opened text may take the room of a neighbour. A neighbour never
+evicts an opened text, because that one may have cost a download.
+
+1. The page names the rows beside the open message with their account, revision
+   and conversation revision (`EmailSummary.revision`, `members_revision`, from
+   `domain/mail_identity.rs`). `desktop/src/lib/preload.ts` picks them from the
+   order on screen after 120 ms.
+2. `MailService::preload` accepts only a newer generation and disowns the work of
+   the one before, also when the new list is empty. An explicit opening goes first.
+3. The provider port `load_local_body` returns a text only from local files. Its
+   default is «nothing here»: Gmail and plain IMAP never open a connection for a
+   neighbour. The certified adapter reads originals up to a quarter of the entry
+   limit, since the envelope, its parts and the text are in memory together.
+4. Access, account and revision are checked before reading and again before the
+   text is kept. A missing, oversized or changed entry is skipped in silence.
+
+`pause_preload` frees the neighbours while the window is in the tray or Windows
+signals low memory (`desktop/src-tauri/src/memory.rs`). `forget_account` drops
+everything of a removed account. `preload_stats` counts prepared, reused, skipped
+and discarded entries and the peak of bytes, never addresses or text.
+
+`download_announced` is a separate path: it downloads the texts of the messages a
+Windows notification names, for its click, and uses the network. See the
 [reader contract](../docs/specs/2026-12-27-posta-uso-quotidiano-design.md#1-precaricamento-intelligente).
 
 Saved searches persist the criteria and scope in the local profile. Opening a
@@ -271,13 +298,25 @@ A framing error invalidates both standard commands and extensions.
 ### Delivery advice
 
 `providers/pec/aruba.rs` defines Aruba's documented limits and alternate IMAP
-host. The composer asks `DraftService::send_warnings` for the saved revision.
-The domain checks the subject and attachment references for every mailbox.
-The PEC adapter measures the encoded message with the same writer as delivery.
-One dialog groups the warnings and lets the sender correct the draft or queue
-that revision. A change to the revision, sender or warning set invalidates the
-confirmation. The scheduler, retries and mandatory validation rules remain
-independent of the dialog.
+host. `DraftService::send_warnings` answers for one saved revision: first the
+validation, which is an error and not a question, then the advice.
+
+- `domain/send_review.rs` is a pure function of the draft, for every mailbox. It
+  looks for a promised file among the author's own words and for a missing
+  subject. Its list of expressions has a version. Quotations, signatures,
+  addresses and markup do not count.
+- The PEC adapter measures the encoded message with the same writer as delivery.
+
+The composer's Send calls `UndoService::queue_send` with the revision and the
+warnings the person accepted. Any other set is refused with
+`send_confirmation_required` and nothing is queued. The composer then asks for
+the warnings and shows them in one dialog
+(`desktop/src/components/SendReviewDialog.tsx`). A stale revision is refused with
+`revision_conflict`. The undo window starts when the message is queued.
+
+Scheduled messages, retries, discards and assistants go through
+`queue_draft_revision` or the MCP outbox. They keep the mandatory validation and
+are never asked.
 
 ### Scheduled certified mail
 

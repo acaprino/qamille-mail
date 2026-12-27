@@ -373,7 +373,7 @@ const steps = [
   }],
 
   // Rows and groups of rows.
-  ['Sulla riga: «Completa messaggio», la puntina, e il testo si prepara al passaggio', async (app) => {
+  ['Sulla riga: «Completa messaggio», la puntina, e i vicini del messaggio aperto si preparano', async (app) => {
     // Only a pin of Qamille's goes with the message done: a star given on Gmail stays.
     await fresh(app, ['Riga da completare', 'Riga da fissare']);
     for (const subject of ['Riga da completare', 'Riga da fissare']) {
@@ -392,8 +392,13 @@ const steps = [
     await on(app, 'Riga da fissare', 'has no star', (m) => !starred(m));
     const id = await idOf(app, 'A tutti quanti');
     await answering(app, 'prefetch_mail', null, async (asked) => {
-      await app.row('A tutti quanti').locator('[data-mail-open]').hover();
-      await until('the message under the pointer is asked first', async () => (await asked()).some(({ ids }) => ids[0] === id));
+      await app.row('A tutti quanti').locator('[data-mail-open]').click();
+      await heading(app, 'A tutti quanti');
+      await until('the rows beside the open message are asked, and only those', async () => {
+        const order = await rowsOf(app).evaluateAll((rows) => rows.map((row) => Number(row.dataset.rowId)));
+        const rows = (await asked()).at(-1)?.request.rows ?? [];
+        return rows.length > 0 && rows.every((row) => Math.abs(order.indexOf(row.id) - order.indexOf(id)) === 1);
+      });
     });
   }],
   ['Il menu del tasto destro: ogni voce', async (app) => {

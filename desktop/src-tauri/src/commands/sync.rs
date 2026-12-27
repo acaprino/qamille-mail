@@ -34,9 +34,11 @@ pub async fn sync_now(state: State<'_, DesktopState>) -> AppResult<SyncReport> {
 /// «Rimuovi anche qui» (`remove_here`) or «Tienila solo qui».
 #[tauri::command]
 pub async fn sync_resolve_removal(state: State<'_, DesktopState>, item_id: String, remove_here: bool) -> AppResult<()> {
-    let (sync, accounts) = (state.sync.clone(), state.accounts.clone());
+    let (sync, accounts, mail) = (state.sync.clone(), state.accounts.clone(), state.mail.clone());
     blocking(move || {
-        sync.resolve_removal(&item_id, remove_here, &accounts)?;
+        if let Some(account_id) = sync.resolve_removal(&item_id, remove_here, &accounts)? {
+            mail.forget_account(account_id);
+        }
         Ok(())
     })
     .await
@@ -56,9 +58,10 @@ pub async fn sync_revoke_all(state: State<'_, DesktopState>) -> AppResult<Vec<Ma
 /// Removes a mailbox from this computer; the others are asked about it at the next pass.
 #[tauri::command]
 pub async fn account_remove(state: State<'_, DesktopState>, account_id: u32) -> AppResult<()> {
-    let (sync, accounts) = (state.sync.clone(), state.accounts.clone());
+    let (sync, accounts, mail) = (state.sync.clone(), state.accounts.clone(), state.mail.clone());
     blocking(move || {
         let removed = accounts.remove_account(account_id)?;
+        mail.forget_account(account_id);
         sync.after_local_removal(&removed.provider_id, &removed.email)
     })
     .await

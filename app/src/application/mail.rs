@@ -1,10 +1,12 @@
 use super::{AppError, AppResult, ServiceContext, activity, ports::{RemoteAction, RemoteCursor, RemoteSearchRequest}};
 use super::events::AppEvent;
 use super::mail_sync_status::{MailSyncStatus, SyncPhase, SyncProgress};
+use super::reader_cache::{PreloadKey, ReaderCache};
+pub use super::reader_cache::{PRELOAD_BYTES, PRELOAD_ENTRIES, PRELOAD_ENTRY_BYTES, PreloadStats};
 use crate::domain::activity::{ActivityKind, NewActivity, code};
 use crate::domain::conversation::{REPLY_CAP, ReplyNode, reply_nodes, reply_tree};
 use crate::domain::search;
-use crate::domain::{actions, model::{Account, Email}, rules};
+use crate::domain::{actions, emails::SharedEmail, mail_identity::{content_revision, members_revision}, model::{Account, Email}, rules};
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc, Mutex,
@@ -63,6 +65,18 @@ pub struct EmailSummary {
     /// INV-005), and the newest replies, the ones most likely unread, come last in tree order.
     #[serde(skip_serializing_if = "is_false")]
     pub replies_more_unread: bool,
+    /// What the message says now (`content_revision`): a preparation names the text it wants with it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub revision: String,
+    /// The same for the whole conversation, in the Conversations mode.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub members_revision: String,
+}
+impl EmailSummary {
+    /// Only for the rows the page receives: it reads the whole text of each one.
+    fn with_revision(self, email: &Email) -> Self {
+        Self { revision: content_revision(email), ..self }
+    }
 }
 fn is_false(value: &bool) -> bool {
     !*value
@@ -105,6 +119,10 @@ impl ConversationReply {
         }
     }
 }
+/// A certified message, whose formatted text is read back from its original on this computer.
+fn reads_original(email: &Email) -> bool {
+    !email.remote_only && email.pec.is_some() && email.body_html.is_empty()
+}
 fn list_snippet(e: &Email) -> String {
     if e.remote_only {
         "Available online · Open to download".into()
@@ -140,6 +158,8 @@ impl From<&Email> for EmailSummary {
             replies: Vec::new(),
             replies_more: 0,
             replies_more_unread: false,
+            revision: String::new(),
+            members_revision: String::new(),
         }
     }
 }
@@ -334,10 +354,10 @@ pub struct MailService {
     server_results: Arc<Mutex<std::collections::HashMap<String, ServerResult>>>,
     /// Messages in All Mail per account, from the last provider search.
     mailbox_totals: Arc<Mutex<std::collections::HashMap<u32, u32>>>,
-    reader_payloads: Arc<Mutex<std::collections::VecDeque<Email>>>,
+    reader_cache: Arc<Mutex<ReaderCache>>,
     reader_locks: Arc<Mutex<std::collections::HashMap<u64, std::sync::Weak<Mutex<()>>>>>,
     reader_active: Arc<AtomicUsize>,
-    prefetch_queue: Arc<Mutex<PrefetchQueue>>,
+    announced: Arc<Mutex<AnnouncedQueue>>,
     /// The accounts whose sync merged in this process: from their next sync on, new mail is an arrival
     /// (`AppEvent::MailArrived`). The first one only sets the baseline, so neither a mailbox just added
     /// nor the mail that came while Qamille was closed is announced.
@@ -354,8 +374,35 @@ const ARRIVAL_SLACK_SECS: i64 = 15 * 60;
 fn lock_set(set: &Mutex<std::collections::HashSet<u32>>) -> std::sync::MutexGuard<'_, std::collections::HashSet<u32>> {
     set.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
+/// The messages a Windows notification announced, whose text is downloaded for the click (`download_announced`).
 #[derive(Default)]
-struct PrefetchQueue { ids: std::collections::VecDeque<u64>, running: bool }
+struct AnnouncedQueue { ids: std::collections::VecDeque<u64>, running: bool }
+/// The rows beside the open one, the likelier first, as the page saw them (`MailService::preload`).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct PreloadRequest {
+    /// Grows with every selection and every view; an older one changes nothing.
+    pub generation: u64,
+    /// What a row stands for: a conversation, a message or a search result.
+    pub view: String,
+    pub rows: Vec<PreloadRow>,
+}
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct PreloadRow {
+    pub account_id: u32,
+    pub id: u64,
+    pub revision: String,
+    /// Empty where the row is one message.
+    #[serde(default)]
+    pub members_revision: String,
+}
+/// Why nothing is prepared for a while, whatever the page asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreloadPause {
+    /// The window is in the notification area.
+    Hidden = 1,
+    /// Windows is short of memory.
+    LowMemory = 2,
+}
 /// What `plan_actions` decided under the account lock. The provider phase and the
 /// commit work from this alone, so the store is not re-read between them.
 struct ActionPlan {
@@ -486,10 +533,10 @@ impl MailService {
             search_running: Arc::new(AtomicBool::new(false)),
             server_results: Arc::default(),
             mailbox_totals: Arc::default(),
-            reader_payloads: Arc::new(Mutex::new(std::collections::VecDeque::new())),
+            reader_cache: Arc::default(),
             reader_locks: Arc::new(Mutex::new(std::collections::HashMap::new())),
             reader_active: Arc::new(AtomicUsize::new(0)),
-            prefetch_queue: Arc::new(Mutex::new(PrefetchQueue::default())),
+            announced: Arc::default(),
             synced: Arc::default(),
             sign_in_expired: Arc::default(),
         }
@@ -664,8 +711,7 @@ impl MailService {
                     .into_iter()
                     .skip(q.offset)
                     .take(limit)
-                    .map(summarize)
-                    .map(pinned_with_its_conversation)
+                    .map(|email| pinned_with_its_conversation(summarize(email)).with_revision(email))
                     .collect(),
                 total,
                 next_offset: (end < total).then_some(end),
@@ -713,6 +759,12 @@ impl MailService {
         });
         let mut items: Vec<EmailSummary> =
             summaries.into_iter().skip(q.offset).take(limit).collect();
+        let shown: std::collections::HashMap<u64, usize> = items.iter().enumerate().map(|(at, item)| (item.id, at)).collect();
+        for email in &store.emails {
+            if let Some(&at) = shown.get(&email.id) {
+                items[at].revision = content_revision(email);
+            }
+        }
         for item in &mut items {
             item.conversation_id = conversations[&item.id];
         }
@@ -729,6 +781,7 @@ impl MailService {
                 let Some(main) = group.iter().find(|e| e.id == item.id) else {
                     continue;
                 };
+                item.members_revision = members_revision(group.iter().copied());
                 let nodes = reply_tree(main, group, &q.folder);
                 item.replies_more = nodes.len().saturating_sub(REPLY_CAP);
                 item.replies_more_unread = nodes.iter().skip(REPLY_CAP).any(|n| !n.email.read);
@@ -767,7 +820,7 @@ impl MailService {
             }
             if let Some(email) = store.email(id) {
                 rows.push(MailRow {
-                    summary: EmailSummary::from(email),
+                    summary: EmailSummary::from(email).with_revision(email),
                     snoozed_until: email.snoozed_until,
                     set_aside: email.set_aside,
                     reminder_at: email.reminder_at,
@@ -1167,47 +1220,49 @@ impl MailService {
         let _active = Active(&self.reader_active);
         self.read_inner(id)
     }
+    fn reader_lock(&self, id: u64) -> AppResult<Arc<Mutex<()>>> {
+        let mut locks = self.reader_locks.lock().map_err(|_| AppError::storage("Mail reader lock failed"))?;
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        let lock = locks.get(&id).and_then(std::sync::Weak::upgrade).unwrap_or_else(|| Arc::new(Mutex::new(())));
+        locks.insert(id, Arc::downgrade(&lock));
+        Ok(lock)
+    }
+    /// A poisoned lock still holds a usable cache: every entry is checked against the store.
+    fn reader_cache(&self) -> std::sync::MutexGuard<'_, ReaderCache> {
+        self.reader_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
     fn read_inner(&self, id: u64) -> AppResult<Email> {
-        let lock = {
-            let mut locks = self.reader_locks.lock().map_err(|_| AppError::storage("Mail reader lock failed"))?;
-            locks.retain(|_, lock| lock.strong_count() > 0);
-            let lock = locks.get(&id).and_then(std::sync::Weak::upgrade).unwrap_or_else(|| Arc::new(Mutex::new(())));
-            locks.insert(id, Arc::downgrade(&lock));
-            lock
-        };
+        let lock = self.reader_lock(id)?;
         let _guard = lock.lock().map_err(|_| AppError::storage("Mail reader lock failed"))?;
         let store = crate::domain::undo::project(self.context.read()?);
-        let email = store
-            .email(id)
-            .cloned()
-            .ok_or_else(|| AppError::missing("Message"))?;
+        let Some(email) = store.email(id).cloned() else {
+            self.reader_cache().forget(|cached| cached.id == id);
+            return Err(AppError::missing("Message"));
+        };
         if !email.remote_only {
             // The original of a certified message is on this computer: its formatted text, which
             // the store never keeps, is read back from there.
-            if email.pec.is_some() && email.body_html.is_empty() {
-                if let Some(loaded) = store.account(email.account_id).and_then(|a| self.context.mail.load_body_preview(a, &email).ok()) {
-                    return Ok(Email { body_html: loaded.body_html, ..email });
+            if let Some(account) = store.account(email.account_id).filter(|_| reads_original(&email)) {
+                if self.context.mail.authorize_read(account).is_err() {
+                    self.reader_cache().forget(|cached| cached.id == id);
+                } else if let Some(cached) = self.reader_cache().open(&email) {
+                    return Ok(Email { body_html: cached.body_html, ..email });
+                }
+                if let Ok(loaded) = self.context.mail.load_body_preview(account, &email) {
+                    let email = Email { body_html: loaded.body_html, ..email };
+                    self.reader_cache().remember(&email);
+                    return Ok(email);
                 }
             }
             return Ok(email);
         }
         // Check account access on every read, even when the body is in memory.
         let account = self.context.account(&store, email.account_id)?;
-        self.context.mail.authorize_read(&account)?;
-        let cached = self.reader_payloads.lock().ok().and_then(|mut payloads| {
-            let index = payloads.iter().position(|cached| {
-                cached.id == email.id && cached.account_id == email.account_id
-                    && cached.remote_global_id == email.remote_global_id
-                    // The search index records the hash of a message already open: same message, first hash.
-                    && (cached.remote_content_hash.is_empty() || cached.remote_content_hash == email.remote_content_hash)
-                    && cached.message_id == email.message_id
-                    && cached.uid == email.uid && cached.remote_folder == email.remote_folder
-                    && cached.remote_uid_validity == email.remote_uid_validity
-            })?;
-            let cached = payloads.remove(index)?;
-            payloads.push_back(cached.clone());
-            Some(cached)
-        });
+        if let Err(error) = self.context.mail.authorize_read(&account) {
+            self.reader_cache().forget(|cached| cached.id == id);
+            return Err(error);
+        }
+        let cached = self.reader_cache().open(&email);
         let mut email = email;
         if let Some(cached) = cached {
             email.body = cached.body;
@@ -1219,26 +1274,104 @@ impl MailService {
             email.body_html = loaded.body_html;
             email.attachments = loaded.attachments;
             // Temporary, bounded session cache; the offline repository stays unchanged.
-            if let Ok(mut payloads) = self.reader_payloads.lock() {
-                let bytes = |email: &Email| email.body.len() + email.body_html.len() + email.attachments.iter()
-                    .map(|a| a.name.len() + a.inline_text.as_ref().map_or(0, String::len))
-                    .sum::<usize>();
-                const MAX_BYTES: usize = 16 * 1024 * 1024;
-                let size = bytes(&email);
-                if size <= MAX_BYTES {
-                    payloads.retain(|cached| cached.id != email.id);
-                    while payloads.len() >= 20 || payloads.iter().map(bytes).sum::<usize>() + size > MAX_BYTES {
-                        payloads.pop_front();
-                    }
-                    payloads.push_back(email.clone());
-                }
-            }
+            self.reader_cache().remember(&email);
         }
         email.remote_only = false;
         Ok(email)
     }
-    pub fn prefetch(&self, ids: Vec<u64>) -> AppResult<()> {
-        let mut queue = self.prefetch_queue.lock().map_err(|_| AppError::storage("Mail prefetch lock failed"))?;
+    /// Prepares the rows beside the open one, only from what this computer already has: no server, no
+    /// credential, no write. Each request replaces the one before, also with no rows, and every
+    /// problem is silent: opening the message reads it as always.
+    pub fn preload(&self, request: PreloadRequest) {
+        let wanted: Vec<PreloadKey> = request.rows.into_iter().take(PRELOAD_ENTRIES).map(|row| PreloadKey {
+            view: request.view.clone(),
+            account_id: row.account_id,
+            id: row.id,
+            revision: row.revision,
+            members_revision: row.members_revision,
+        }).collect();
+        let Some(epoch) = self.reader_cache().begin(request.generation, &wanted) else { return };
+        if wanted.is_empty() {
+            return;
+        }
+        let service = self.clone();
+        // One thread per request: a slow disk that holds an old one never delays the neighbours wanted now.
+        let _ = std::thread::Builder::new().name("qamille-mail-preload".into()).spawn(move || {
+            for key in wanted {
+                loop {
+                    if !service.reader_cache().wants(epoch) {
+                        return;
+                    }
+                    // What the person is opening comes first.
+                    if service.reader_active.load(Ordering::SeqCst) == 0 {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                service.prepare(key);
+            }
+        });
+    }
+    fn prepare(&self, key: PreloadKey) {
+        let Ok(lock) = self.reader_lock(key.id) else { return };
+        // Somebody is opening this very message, or an older request is still reading it.
+        let Ok(_guard) = lock.try_lock() else { return };
+        let Some((account, email)) = self.preloadable(&key) else { return };
+        let room = {
+            let mut cache = self.reader_cache();
+            if cache.prepared(&key) || cache.holds(&email) {
+                return;
+            }
+            if email.remote_only {
+                return cache.skip();
+            }
+            // Everything there is to show is already in the store.
+            if !reads_original(&email) {
+                return;
+            }
+            let Some(room) = cache.reserve() else { return cache.skip() };
+            room
+        };
+        let loaded = self.context.mail.load_local_body(&account, &email, room).ok().flatten();
+        // The copy may have taken a while: access, account and content are asked again.
+        let current = self.preloadable(&key).is_some();
+        self.reader_cache().settle(room, key, loaded, current);
+    }
+    /// The message of `key` with its account, if both are still what the page saw. The account comes
+    /// without its password: nothing here signs in.
+    fn preloadable(&self, key: &PreloadKey) -> Option<(Account, SharedEmail)> {
+        let store = crate::domain::undo::project_shared(self.context.read_shared().ok()?);
+        let email = store.emails.shared().find(|email| email.id == key.id)
+            .filter(|email| email.account_id == key.account_id && content_revision(email) == key.revision)?;
+        if !key.members_revision.is_empty() {
+            let groups = crate::domain::mail_export::conversation_ids(&store.emails);
+            let members = store.emails.iter().filter(|member| groups[&member.id] == groups[&key.id]);
+            if members_revision(members) != key.members_revision {
+                return None;
+            }
+        }
+        let account = store.account(key.account_id)?;
+        self.context.mail.authorize_read(account).ok()?;
+        Some((account.clone(), email.clone()))
+    }
+    /// Frees the prepared neighbours and disowns what is being read for them; `resume_preload` ends it.
+    pub fn pause_preload(&self, reason: PreloadPause) {
+        self.reader_cache().pause(reason as u8);
+    }
+    pub fn resume_preload(&self, reason: PreloadPause) {
+        self.reader_cache().resume(reason as u8);
+    }
+    /// Nothing of an account that left stays in the reader's memory.
+    pub fn forget_account(&self, account_id: u32) {
+        self.reader_cache().forget(|cached| cached.account_id == account_id);
+    }
+    pub fn preload_stats(&self) -> PreloadStats {
+        self.reader_cache().stats()
+    }
+    /// Downloads the text of the messages a notification announces, so that its click finds it here.
+    /// Not a preparation of the list: it reads from the server, like the click it comes before.
+    pub fn download_announced(&self, ids: Vec<u64>) -> AppResult<()> {
+        let mut queue = self.announced.lock().map_err(|_| AppError::storage("Announced mail lock failed"))?;
         queue.ids.clear();
         for id in ids.into_iter().take(6) {
             if !queue.ids.contains(&id) { queue.ids.push_back(id); }
@@ -1246,7 +1379,7 @@ impl MailService {
         if queue.running || queue.ids.is_empty() { return Ok(()); }
         queue.running = true;
         let service = self.clone();
-        if let Err(error) = std::thread::Builder::new().name("qamille-mail-prefetch".into()).spawn(move || {
+        if let Err(error) = std::thread::Builder::new().name("qamille-mail-announced".into()).spawn(move || {
             loop {
                 // Finish at most the current text fetch before yielding to a click.
                 if service.reader_active.load(Ordering::SeqCst) > 0 {
@@ -1254,13 +1387,13 @@ impl MailService {
                     continue;
                 }
                 let id = {
-                    let Ok(mut queue) = service.prefetch_queue.lock() else { return };
+                    let Ok(mut queue) = service.announced.lock() else { return };
                     match queue.ids.pop_front() {
                         Some(id) => id,
                         None => { queue.running = false; return; }
                     }
                 };
-                // Prefetch failures stay quiet; an explicit click can retry normally.
+                // Failures stay quiet; an explicit click can retry normally.
                 let _ = service.read_inner(id);
             }
         }) {

@@ -127,7 +127,7 @@ fn parse_at(value: &Value, account: &Account, root: &std::path::Path) -> AppResu
         to: email.to.join(", "),
         cc: email.cc.join(", "),
         bcc,
-        subject: email.subject,
+        subject: parsed.subject().unwrap_or_default().to_owned(),
         body: html.clone().unwrap_or(email.body),
         format: if html.is_some() {
             BodyFormat::Html

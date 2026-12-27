@@ -337,6 +337,29 @@ export default [
     assert.deepEqual((await app.sent('Indirizzo storto')).to, [FRIEND]);
     assert.equal(times(app, 'Indirizzo storto'), 1);
   }],
+  ['Senza oggetto e senza il file promesso «Invia» fa una sola domanda, e parte solo ciò che si conferma', async (app) => {
+    const question = app.page.getByRole('dialog', { name: 'Vuoi controllare il messaggio?' });
+    const noSubject = question.getByText('Il messaggio non ha un oggetto.');
+    const noFile = question.getByText('Il testo parla di un allegato, ma la bozza non contiene file.');
+    await app.write({ to: FRIEND, body: 'In allegato il contratto.' });
+    await app.send();
+    await noSubject.waitFor();
+    await noFile.waitFor();
+    await until('the focus is on the first correction', () => app.button('Allega file', question).evaluate((node) => node === document.activeElement));
+    await app.page.keyboard.press('Escape');
+    await question.waitFor({ state: 'hidden' });
+    await body(app).getByText('In allegato il contratto.').waitFor();
+    await app.send();
+    await app.button('Aggiungi oggetto', question).click();
+    await until('the focus is in the subject', () => app.field('Oggetto', app.composer).evaluate((node) => node === document.activeElement));
+    await app.page.keyboard.type('Domanda prima di inviare');
+    await app.send();
+    await noFile.waitFor();
+    assert.equal(await noSubject.count(), 0, 'the subject is there now');
+    await app.button('Invia comunque', question).dblclick();
+    await app.sent('Domanda prima di inviare');
+    assert.equal(times(app, 'Domanda prima di inviare'), 1);
+  }],
   ['Un nome con le parentesi scelto dai suggerimenti riceve il messaggio', async (app) => {
     await arrives(app, 'Dalla Acme', { from: '"Mario Rossi (Acme)" <mario.rossi@example.invalid>' });
     await app.write({ subject: 'Per la Acme', body: 'Buongiorno Mario.' });

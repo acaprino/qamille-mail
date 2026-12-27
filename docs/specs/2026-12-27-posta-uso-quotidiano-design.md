@@ -62,6 +62,16 @@ apertura di una cartella senza messaggio attivo non scarica i primi elementi.
    subito il lavoro interessato. Un errore nel precaricamento lascia disponibile
    la lettura esplicita e non genera notifiche.
 
+**Precisazioni della realizzazione.** I messaggi già completi nell'archivio e i
+testi già scaricati nella sessione contano come pronti e non si duplicano. Un
+vicino usa solo lo spazio che questi lasciano. L'originale di una PEC si prepara
+fino a 1 MiB, perché busta, parti decodificate, messaggio interno e testo ricavato
+possono occupare insieme quattro volte tanto. Quando finisce la scarsità di
+memoria il lavoro riprende alla selezione successiva. Un vicino chiesto di nuovo
+mentre si legge viene tenuto, senza una seconda lettura. Il testo scaricato per il
+clic su una notifica di Windows resta un download distinto, che usa la rete. Non fa
+parte del precaricamento né dei suoi contatori.
+
 ## 2. Avviso per l'allegato dimenticato
 
 Alla pressione di **Invia**, inclusi scorciatoia e invio PEC, il compositore
@@ -74,9 +84,17 @@ Il primo elenco di espressioni comprende «in allegato», «ti allego», «vi al
 «allego», «trovi allegato», «please find attached», «I've attached» e «see attached».
 Si riconoscono anche «vedi» e «see» seguiti da un nome di file con estensione
 PDF, DOCX, XLSX, PPTX o ZIP. Le negazioni «nessun allegato», «senza allegati»,
-«non allego» e «no attachments» escludono solo la frase corrispondente. Una
-promessa in un'altra frase resta valida. L'elenco è versionato e coperto da
-esempi per lingua.
+«non allego» (anche «non ti allego» e «non vi allego») e «no attachments»
+escludono solo la frase corrispondente. Una promessa in un'altra frase resta
+valida. L'elenco è versionato e coperto da esempi per lingua. La versione 1 è
+nella [guida](../posta-uso-quotidiano.md#2-controllare-gli-allegati) e in
+[`send_review.rs`](../../app/src/domain/send_review.rs).
+
+Firma e testo citato sono campi separati nelle bozze di Qamille. In una bozza
+importata dal gestore stanno nel corpo: li distinguono la citazione, la riga «-- »
+e l'intestazione di un inoltro. Le sue immagini nel testo sono anche fra gli
+allegati: contano come file solo quelle in più rispetto ai richiami `cid:` del corpo.
+In un inoltro fatto da Qamille ogni file dell'originale parte come allegato, quindi conta.
 
 | Caso | Avviso atteso senza file effettivo |
 | --- | --- |
@@ -96,7 +114,10 @@ lascia intatti testo e selezione. L'invio richiede un nuovo gesto esplicito.
 Un oggetto vuoto, composto soltanto da spazi Unicode o da soli prefissi automatici
 di risposta o inoltro produce un avviso. Il campo resta invariato. Si considerano
 i prefissi realmente inseriti dall'app, senza interpretare una parola digitata
-dall'utente come un prefisso.
+dall'utente come un prefisso. L'origine si ricava dai dati già salvati nella bozza:
+il messaggio a cui risponde per «Re:», il testo inoltrato per «Fwd:». In una
+bozza nata da zero le stesse lettere sono un oggetto. La dicitura mostrata per un
+messaggio senza oggetto non diventa l'oggetto della risposta o di una bozza importata.
 
 **Una sola conferma per revisione.** Il servizio unisce gli avvisi generali e
 quelli specifici del gestore, compresi quelli Aruba PEC. Denominazioni stabili
@@ -104,6 +125,10 @@ distinguono `missing_attachment` e `missing_subject`. Il dialogo offre le correz
 pertinenti, **Torna alla bozza** e **Invia comunque**. Esc e chiusura tornano alla
 bozza. Il focus iniziale favorisce la correzione. La conferma è vincolata a ID,
 revisione, mittente e insieme degli avvisi. Ogni cambiamento invalida l'accettazione.
+Il compositore invia con la revisione e l'elenco degli avvisi accettati. Il motore
+li ricalcola e, se non coincidono, rifiuta con `send_confirmation_required` senza
+accodare nulla. Una revisione superata è rifiutata con `revision_conflict`. Il
+cambio di mittente produce una nuova revisione.
 
 L'accodamento verifica la revisione e preserva l'idempotenza. Un doppio clic
 produce al massimo un invio e una finestra di annullamento. I controlli obbligatori

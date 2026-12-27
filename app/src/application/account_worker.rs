@@ -68,7 +68,7 @@ const INDEX_PAGE_ROWS: usize = 60;
 pub const DRAFTS_ACCOUNT: u32 = u32::MAX;
 
 /// Queue order: user actions first, then body reads, then sync, then
-/// prefetch/indexing (ADR-0007 decision 3). Lower discriminant = higher
+/// indexing (ADR-0007 decision 3). Lower discriminant = higher
 /// priority; the queue stores `Reverse` so the smallest pops first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
@@ -106,8 +106,6 @@ pub enum Job {
     Backfill,
     /// Download and cache one body: `MailService::read`.
     ReadBody { email_id: u64 },
-    /// Warm bodies for a scroll selection: `MailService::prefetch`.
-    Prefetch { email_ids: Vec<u64> },
     /// Warm one inbox page: `MailService::list`.
     Index { page: u32 },
     /// A queued draft delivery: `DraftService::send` (runs on the drafts
@@ -131,7 +129,6 @@ fn job_label(job: &Job) -> &'static str {
         Job::SaveSenders { .. } => "save_senders",
         Job::Backfill => "history",
         Job::ReadBody { .. } => "read",
-        Job::Prefetch { .. } => "prefetch",
         Job::Index { .. } => "index",
         Job::SendDraft { .. } => "send",
         Job::DiscardDraft { .. } => "discard",
@@ -150,7 +147,7 @@ fn job_pending_ids(job: &Job) -> &[u64] {
         | Job::SendDraft { pending_ids, .. }
         | Job::DiscardDraft { pending_ids, .. }
         | Job::ScheduleDraft { pending_ids, .. } => pending_ids,
-        Job::Sync | Job::ImportAliases { .. } | Job::SaveSenders { .. } | Job::Backfill | Job::ReadBody { .. } | Job::Prefetch { .. } | Job::Index { .. } => &[],
+        Job::Sync | Job::ImportAliases { .. } | Job::SaveSenders { .. } | Job::Backfill | Job::ReadBody { .. } | Job::Index { .. } => &[],
     }
 }
 
@@ -633,7 +630,6 @@ fn run_job(
             mail.apply_actions(email_id, &refs, &pending_ids)
         }
         Job::ReadBody { email_id } => mail.read(email_id).map(|_| ()),
-        Job::Prefetch { email_ids } => mail.prefetch(email_ids),
         Job::Index { page } => mail
             .list(MailQuery {
                 account_id: Some(account_id),

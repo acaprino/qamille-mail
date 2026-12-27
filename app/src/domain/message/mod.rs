@@ -22,6 +22,8 @@ pub(crate) fn key(value: &str) -> &str {
 }
 
 const DRAFT_ID: &str = "X-Qamille-Draft-Id";
+/// Shown in place of the subject of a message that has none. No draft takes it for a subject.
+pub(crate) const NO_SUBJECT: &str = "(no subject)";
 
 pub struct Message<'a> {
     inner: mail_parser::Message<'a>,
@@ -155,7 +157,7 @@ impl<'a> Message<'a> {
             references,
             to: addresses(msg.to()),
             cc: addresses(msg.cc()),
-            subject: self.subject().unwrap_or("(no subject)").to_string(),
+            subject: self.subject().unwrap_or(NO_SUBJECT).to_string(),
             body,
             body_html,
             date: msg.date().map(|d| d.to_timestamp()).unwrap_or(0),

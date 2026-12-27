@@ -498,6 +498,12 @@ pub trait MailGateway: Send + Sync {
     fn load_body_preview(&self, account: &Account, email: &Email) -> AppResult<Email> {
         self.load_body(account, email)
     }
+    /// The text to show of a message, from a copy this computer already has and within `max_bytes` of
+    /// working memory; `None` without one, or when it is larger. Never contacts a server, renews a
+    /// credential or marks anything: a neighbour is prepared with it (`MailService::preload`).
+    fn load_local_body(&self, _account: &Account, _email: &Email, _max_bytes: usize) -> AppResult<Option<Email>> {
+        Ok(None)
+    }
     /// Recheck access before serving temporary online content from memory.
     fn authorize_read(&self, _account: &Account) -> AppResult<()> { Ok(()) }
     /// Read-only provider search (`X-GM-RAW` for Gmail): metadata only, one page.

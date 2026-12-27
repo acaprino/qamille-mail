@@ -22,19 +22,19 @@ Solo il percorso attivo può eseguire le regole e inviare la bozza confermata.
 
 ## 1. Precaricamento intelligente
 
-**Oggi.** `MailList.tsx` e `App.tsx` possono proporre fino a cinque ID anche
-al passaggio del mouse. `MailService::prefetch` accetta fino a sei ID e chiama
-`read_inner`. Se manca la copia locale, `load_body_preview` può leggere dal server.
+**Prima.** `MailList.tsx` e `App.tsx` potevano proporre fino a cinque ID anche
+al passaggio del mouse. `MailService::prefetch` accettava fino a sei ID e chiamava
+`read_inner`. Se mancava la copia locale, `load_body_preview` poteva leggere dal server.
 
-- [ ] In `desktop/src/components/MailList.tsx` e `desktop/src/App.tsx` estrarre
+- [x] In `desktop/src/components/MailList.tsx` e `desktop/src/App.tsx` estrarre
   la scelta dei vicini dall'ordine visibile. Attendere 120 ms di selezione stabile.
   Passare a `prefetch_mail` identità, revisioni e generazione della vista.
   Annullare la generazione precedente anche se la nuova lista è vuota.
-- [ ] In `desktop/src-tauri/src/commands/mail.rs` e `app/src/application/mail.rs`
+- [x] In `desktop/src-tauri/src/commands/mail.rs` e `app/src/application/mail.rs`
   separare la preparazione dalla lettura esplicita. Offrire al lavoro in coda
   solo copie locali già autorizzate. Ricontrollare accesso e versione al riuso.
   Se mancano dati, saltare la voce senza accedere al gestore.
-- [ ] Contabilizzare le due voci nella cache esistente di 16 MiB. Riservare al
+- [x] Contabilizzare le due voci nella cache esistente di 16 MiB. Riservare al
   massimo 4 MiB per vicino, 8 MiB totali, compresi i dati in preparazione.
   Annullare il lavoro superato e liberare le risorse al cambio di contesto.
   Misurare su dati sintetici tempo di apertura, riusi, byte preparati e scarti.
@@ -44,38 +44,81 @@ anche con contatore Gmail pieno. Su un vicino valido già pronto si evita la sec
 lettura del corpo. Confrontare tempi a cache fredda e calda e picco di memoria
 nelle stesse condizioni.
 
+**Realizzato** in `02651b5`, `eba4345` e `231bd78`. La scelta dei vicini è in
+[`preload.ts`](../../../desktop/src/lib/preload.ts), il budget in
+[`reader_cache.rs`](../../../app/src/application/reader_cache.rs), la lettura locale
+nella porta `load_local_body`. Prove in
+[`mail_preload.rs`](../../../app/tests/mail_preload.rs) (PU01–PU03 e C4) e
+[`preload.mjs`](../../../desktop/tests/preload.mjs).
+
+| Misura del 27 dicembre 2026 su GitHub Actions (Linux, build di prova) | Valore |
+| --- | --- |
+| Apertura a freddo di una PEC simulata con 800 KB di HTML | 19,2 ms |
+| Apertura della stessa mail già preparata | 0,18 ms |
+| Vicini preparati, riusati, saltati e scartati | 1, 1, 1 (oltre il limite) e 0 |
+| Picco di memoria della preparazione, su 8 MiB ammessi | 5,7 MB |
+
+La misura si ripete a ogni Verify nella riga «open: cold» del registro.
+
+- Il download per il clic su una notifica di Windows resta, separato, con il nome
+  `download_announced`. Non è un precaricamento della lista e usa la rete come prima.
+- Gli originali PEC si preparano fino a 1 MiB, per restare entro 4 MiB di lavoro.
+- Da provare a mano nell'app: passaggio del mouse, ritorno dalla tray, poca memoria
+  e contatore Gmail su una casella di prova.
+
 ## 2. Avviso per l'allegato dimenticato
 
-**Oggi.** `Composer.tsx` consulta gli avvisi al momento dell'invio PEC.
-`DraftService::send_warnings` e `SendWarning` forniscono il percorso comune.
+**Prima.** `Composer.tsx` consultava gli avvisi solo al momento dell'invio PEC.
+`DraftService::send_warnings` e `SendWarning` fornivano il percorso comune.
 
-- [ ] In `app/src/application/drafts.rs` e `app/src/domain/outbox.rs` introdurre
+- [x] In `app/src/application/drafts.rs` e `app/src/domain/outbox.rs` introdurre
   `missing_attachment` per tutte le caselle. Valutare sulla revisione salvata
   testo dell'autore e file effettivi. Coprire esempi italiani e inglesi, negazioni,
   inoltri, citazioni, firme e immagini incorporate.
-- [ ] In `desktop/src/components/Composer.tsx` e `desktop/src/lib/pec.ts` mostrare
+- [x] In `desktop/src/components/Composer.tsx` e `desktop/src/lib/pec.ts` mostrare
   insieme gli avvisi generali e PEC, anche da tastiera. Collegare **Allega file**
   al selettore esistente. Conservare il contenuto se l'utente annulla.
-- [ ] Verificare nuovamente la bozza prima dell'accodamento. Una scelta esplicita
+- [x] Verificare nuovamente la bozza prima dell'accodamento. Una scelta esplicita
   può accettare gli avvisi della sola revisione corrente. Un errore di validazione
   resta bloccante. Conservare il comportamento degli invii non interattivi.
 
 **Uscita PU04–PU06.** Ogni caso della tabella nella specifica produce l'avviso
 previsto. Aprire il selettore, chiuderlo o correggere la bozza produce zero invii.
 
+**Realizzato** in `4349704` e `231bd78`. Le frasi sono in
+[`send_review.rs`](../../../app/src/domain/send_review.rs), versione 1. Il controllo
+prima della coda è `UndoService::queue_send`. I testi degli avvisi sono passati da
+`pec.ts` a `send-review.ts` e il dialogo è `SendReviewDialog.tsx`. Prove PU04–PU06 in
+[`send_review.rs`](../../../app/tests/send_review.rs).
+
 ## 3. Conferma per l'oggetto mancante
 
-- [ ] Integrare `missing_subject` nello stesso controllo. Conservare l'origine
+- [x] Integrare `missing_subject` nello stesso controllo. Conservare l'origine
   dei prefissi automatici di risposta e inoltro. Provare spazi Unicode e oggetto
   volutamente breve.
-- [ ] Aggiungere **Aggiungi oggetto** con ritorno del focus al campo. Legare la
+- [x] Aggiungere **Aggiungi oggetto** con ritorno del focus al campo. Legare la
   conferma alla bozza, alla sua revisione, al mittente e agli avvisi presentati.
   In caso di modifica rileggere gli avvisi prima dell'invio.
-- [ ] Proteggere l'accodamento da doppi clic e scorciatoie ripetute. Avviare il
+- [x] Proteggere l'accodamento da doppi clic e scorciatoie ripetute. Avviare il
   tempo di annullamento dopo l'accodamento. Provare ripristino, riavvio e riprova.
 
 **Uscita PU07–PU09.** Un solo dialogo anche con tre avvisi, una sola consegna
 confermata e nessun nuovo dialogo durante il lavoro in background.
+
+**Realizzato** in `f48610d`. Prove PU07 e PU09 in
+[`send_review.rs`](../../../app/tests/send_review.rs), PU08 in
+[`pec.rs`](../../../app/tests/pec.rs), testi in
+[`send-question.mjs`](../../../desktop/tests/send-question.mjs).
+
+- L'origine dei prefissi automatici si ricava da `reply_to` e dalla citazione già
+  salvati nella bozza. Non serve una colonna nuova né una migrazione SQLite.
+- La risposta a una mail senza oggetto parte con «Re:» e non più con «Re: (no subject)».
+  Vale anche per le bozze create dagli strumenti MCP. Una bozza importata da Gmail
+  senza oggetto resta senza oggetto.
+- Il dialogo nell'app vera è provato da
+  [`scrittura.mjs`](../../../desktop/tests/live/scrittura.mjs), che gira con la release.
+  La prova nel browser [`send-review.mjs`](../../../desktop/tests/send-review.mjs) si
+  lancia a mano.
 
 ## 4. Ricerche salvate
 

@@ -1118,16 +1118,18 @@ impl SyncService {
 
     // ---- removals and status --------------------------------------------------------------
 
-    /// «Rimuovi anche qui» (`remove_here`) or «Tienila solo qui».
-    pub fn resolve_removal(&self, item_id: &str, remove_here: bool, accounts: &super::accounts::AccountService) -> AppResult<()> {
+    /// «Rimuovi anche qui» (`remove_here`) or «Tienila solo qui». Returns the account it removed from this computer.
+    pub fn resolve_removal(&self, item_id: &str, remove_here: bool, accounts: &super::accounts::AccountService) -> AppResult<Option<u32>> {
         if !self.read_state()?.removals.iter().any(|r| r.item_id == item_id) {
-            return Ok(());
+            return Ok(None);
         }
+        let mut removed = None;
         if remove_here {
             let store = self.context.read_shared()?;
             let target = store.accounts.iter().find(|a| self::item_id(a.resolved_provider_id(), &a.email) == item_id).map(|a| a.id);
             if let Some(id) = target {
                 accounts.remove_account(id)?;
+                removed = Some(id);
             }
         }
         self.with_state(|state| {
@@ -1137,7 +1139,8 @@ impl SyncService {
             state.removals.retain(|r| r.item_id != item_id);
             state.items.remove(item_id);
             Ok(())
-        })
+        })?;
+        Ok(removed)
     }
     /// A mailbox was removed on this computer: the server's item is deleted at the next pass.
     pub fn after_local_removal(&self, provider_id: &str, email: &str) -> AppResult<()> {

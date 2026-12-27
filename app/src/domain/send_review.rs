@@ -25,6 +25,7 @@ const DENIALS: [&str; 6] = [
 ];
 const FILE: &str = "<file>";
 const FILE_EXTENSIONS: [&str; 5] = ["pdf", "docx", "xlsx", "pptx", "zip"];
+const PICTURE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"];
 
 /// Between two words that do not follow each other: a comma, an address, a hyphen.
 const GAP: &str = "";
@@ -35,13 +36,30 @@ pub const FORWARD_MARK: &str = "Fwd:";
 /// The warnings of every account, always in the same order.
 pub fn warnings(draft: &Draft) -> Vec<SendWarning> {
     let mut warnings = Vec::new();
-    if draft.attachments.is_empty() && promises_file(&authored(draft)) {
+    if !has_file(draft) && promises_file(&authored(draft)) {
         warnings.push(SendWarning::MissingAttachment);
     }
     if missing_subject(draft) {
         warnings.push(SendWarning::MissingSubject);
     }
     warnings
+}
+
+/// A draft that comes from the provider keeps the pictures of its text among its files, and its text asks for them with
+/// `cid:`: that many pictures are no file of their own, like a logo in the signature.
+fn has_file(draft: &Draft) -> bool {
+    if draft.format != BodyFormat::Html {
+        return !draft.attachments.is_empty();
+    }
+    let body = draft.body.to_ascii_lowercase();
+    let shown: std::collections::HashSet<&str> = body.split("src=").skip(1)
+        .filter_map(|value| value.trim_start_matches(['"', '\'']).strip_prefix("cid:"))
+        .filter_map(|value| value.split(['"', '\'', '>', ' ']).next())
+        .collect();
+    let pictures = draft.attachments.iter().filter(|file| {
+        file.rsplit_once('.').is_some_and(|(_, extension)| PICTURE_EXTENSIONS.iter().any(|known| extension.eq_ignore_ascii_case(known)))
+    });
+    draft.attachments.len() > pictures.count().min(shown.len())
 }
 
 /// The automatic mark counts only in a reply or a forward, which keep their source or its text: in a message written

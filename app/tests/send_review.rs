@@ -233,6 +233,15 @@ fn pu06_only_a_real_file_answers_and_a_missing_one_always_stops_the_send() {
     for file in ["foto.png", "contratto.pdf"] {
         assert_eq!(send_review::warnings(&Draft { attachments: vec![file.into()], ..html(logo) }), []);
     }
+    // A draft written in Gmail has the pictures of its text among its files.
+    let linked = "<p>In allegato il contratto</p><img src=\"cid:logo@example.com\"><img src='cid:logo@example.com'>";
+    for (files, asks) in [
+        (vec!["logo.png"], true), (vec!["logo.png", "contratto.pdf"], false), (vec!["logo.png", "foto.jpg"], false),
+        (vec!["contratto.pdf"], false),
+    ] {
+        let draft = Draft { attachments: files.iter().map(|file| file.to_string()).collect(), ..html(linked) };
+        assert_eq!(!send_review::warnings(&draft).is_empty(), asks, "{files:?}");
+    }
     // A forward keeps the files of its source.
     let desk = Desk::new();
     let source = desk.context.read().unwrap().emails.iter().next().unwrap().id;

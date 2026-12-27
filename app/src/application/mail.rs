@@ -1308,13 +1308,13 @@ impl MailService {
                     }
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
-                service.prepare(epoch, key);
+                service.prepare(key);
             }
         });
     }
-    fn prepare(&self, epoch: u64, key: PreloadKey) {
+    fn prepare(&self, key: PreloadKey) {
         let Ok(lock) = self.reader_lock(key.id) else { return };
-        // Somebody is opening this very message.
+        // Somebody is opening this very message, or an older request is still reading it.
         let Ok(_guard) = lock.try_lock() else { return };
         let Some((account, email)) = self.preloadable(&key) else { return };
         let room = {
@@ -1335,7 +1335,7 @@ impl MailService {
         let loaded = self.context.mail.load_local_body(&account, &email, room).ok().flatten();
         // The copy may have taken a while: access, account and content are asked again.
         let current = self.preloadable(&key).is_some();
-        self.reader_cache().settle(epoch, room, key, loaded, current);
+        self.reader_cache().settle(room, key, loaded, current);
     }
     /// The message of `key` with its account, if both are still what the page saw. The account comes
     /// without its password: nothing here signs in.

@@ -343,6 +343,37 @@ fn pu03_the_click_on_a_text_being_prepared_waits_for_it_instead_of_reading_it_tw
 }
 
 #[test]
+fn pu03_a_row_asked_again_while_it_is_read_is_kept_without_reading_it_twice() {
+    let app = App::new((1..=3).map(certified).collect());
+    let (started, reading) = mpsc::channel();
+    let (go_on, slow) = mpsc::channel::<()>();
+    *app.provider.meanwhile.lock().unwrap() = Some(Box::new(move || { started.send(()).unwrap(); slow.recv().unwrap(); }));
+    app.beside(&[2]);
+    reading.recv_timeout(Duration::from_secs(10)).unwrap();
+    // The list was refreshed: same row, new request.
+    app.beside(&[2, 3]);
+    app.prepared(1);
+    go_on.send(()).unwrap();
+    app.prepared(2);
+    assert_eq!((app.provider.prepared.load(SeqCst), app.mail.preload_stats().discarded), (2, 0));
+    app.nothing_on_the_server();
+}
+
+/// The names of the versions are for the list of the app: indexing changes them, and the pages of an assistant go on.
+#[test]
+fn an_assistant_never_sees_which_version_a_row_stands_for() {
+    let app = App::new((1..=3).map(online).collect());
+    let list = |cursor: serde_json::Value| {
+        qamille::mcp::tools::call(app.context.clone(), "list_emails", &serde_json::json!({ "limit": 2, "cursor": cursor })).unwrap()
+    };
+    let first = list(serde_json::Value::Null);
+    let row = first["data"]["items"][0].as_object().unwrap();
+    assert!(row.contains_key("subject") && !row.contains_key("revision") && !row.contains_key("members_revision"), "{row:?}");
+    app.context.update(|store| { store.email_mut(1).unwrap().remote_content_hash = "indexed".into(); Ok(()) }).unwrap();
+    assert_eq!(list(first["data"]["next_cursor"].clone())["data"]["items"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn pu03_what_changed_while_reading_is_not_kept() {
     type Change = fn(&App);
     let changes: [(&str, Change); 5] = [

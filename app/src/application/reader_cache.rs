@@ -70,6 +70,8 @@ pub(super) struct ReaderCache {
     reserved: usize,
     /// The last generation the page asked for: a request that arrives late changes nothing.
     generation: u64,
+    /// The neighbours of that generation, none during a pause: only their texts are kept.
+    wanted: Vec<PreloadKey>,
     /// Grows whenever the work in progress stops being wanted.
     epoch: u64,
     paused: u8,
@@ -134,12 +136,17 @@ impl ReaderCache {
         self.generation = generation;
         self.epoch += 1;
         self.drop_prepared(|(key, _)| !wanted.contains(key));
-        (self.paused == 0).then_some(self.epoch)
+        if self.paused != 0 {
+            return None;
+        }
+        self.wanted = wanted.to_vec();
+        Some(self.epoch)
     }
 
     /// Frees the neighbours and disowns the work in progress. The opened texts stay.
     pub fn release(&mut self) {
         self.epoch += 1;
+        self.wanted.clear();
         self.drop_prepared(|_| true);
     }
 
@@ -178,14 +185,14 @@ impl ReaderCache {
         Some(room)
     }
 
-    /// Ends the preparation that reserved `room`. Its text stays if it fits, it is still wanted and the
-    /// store still says the same (`current`).
-    pub fn settle(&mut self, epoch: u64, room: usize, key: PreloadKey, loaded: Option<Email>, current: bool) {
+    /// Ends the preparation that reserved `room`. Its text stays if it fits, it is still wanted, also by a request
+    /// newer than its own, and the store still says the same (`current`).
+    pub fn settle(&mut self, room: usize, key: PreloadKey, loaded: Option<Email>, current: bool) {
         self.reserved = self.reserved.saturating_sub(room);
         let Some(email) = loaded.filter(|email| size(email) <= room) else {
             return self.skip();
         };
-        if !current || self.epoch != epoch || self.prepared.len() >= PRELOAD_ENTRIES || self.holds(&email) {
+        if !current || !self.wanted.contains(&key) || self.prepared.len() >= PRELOAD_ENTRIES || self.holds(&email) {
             self.stats.discarded += 1;
             return;
         }

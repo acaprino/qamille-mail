@@ -7,7 +7,7 @@ import Button from '../ui/Button';
 import { COLORS } from '../ui/colors';
 import Count from '../ui/Count';
 import Icon from '../ui/Icon';
-import { Dot } from '../ui/Layout';
+import { Dot, Text } from '../ui/Layout';
 import Menu from '../ui/Menu';
 import { NavItem } from '../ui/NavList';
 import { Sidebar as ShellSidebar, SidebarAccount, SidebarGroup, SidebarRow, WorkspaceSwitcher } from '../ui/Sidebar';
@@ -16,9 +16,11 @@ import { desktop } from '../lib/api';
 import { activityCenter, toggleActivityPanel } from '../lib/activity-center';
 import type { Activity } from '../lib/activity';
 import { folderLabel, tr } from '../lib/i18n';
+import { menuPoint, searchMenuEntries, showRowMenu } from '../lib/row-menu';
+import { useSavedCounts } from '../lib/saved-counts';
 import { useStore } from '../lib/store';
 import { viewSidebar } from '../lib/view-sidebar';
-import type { Folder, UndoAction, Workspace } from '../lib/types';
+import type { Folder, SavedSearch, UndoAction, Workspace } from '../lib/types';
 import { chosenName } from '../lib/user-name';
 import ActivityCenter from './ActivityCenter';
 
@@ -39,6 +41,9 @@ export type SidebarProps = {
   showAllActivity: () => void;
   /** The mailboxes, in the settings. */
   openAccounts: () => void;
+  /** The kept search the list shows now. */
+  openSearch: SavedSearch | undefined;
+  onSearch: (search: SavedSearch, action: string) => void;
 };
 
 // What asks for something comes first and needs no heading; the folders that keep the rest are under theirs.
@@ -76,6 +81,8 @@ export default function Sidebar({
   openActivity,
   showAllActivity,
   openAccounts,
+  openSearch,
+  onSearch,
 }: SidebarProps) {
   const center = useStore(activityCenter);
   const extra = useStore(viewSidebar);
@@ -93,7 +100,8 @@ export default function Sidebar({
     { value: 'history', label: historyLabel, icon: 'history', group: 'app', onSelect: openHistory },
     { value: 'settings', label: folderLabel('Settings'), icon: 'settings', group: 'app', onSelect: () => navigate('Settings') },
   ];
-  const { accounts, labels } = workspace;
+  const { accounts, labels, saved_searches: searches } = workspace;
+  const unread = useSavedCounts(workspace);
   const chooser = (
     <WorkspaceSwitcher
       aria-label={tr('Account', 'Account')}
@@ -119,7 +127,7 @@ export default function Sidebar({
     rows.map(([id, name]) => (
       <NavItem
         key={id}
-        active={view === id}
+        active={view === id && !openSearch}
         onClick={() => navigate(id)}
         icon={icon(name)}
         end={workspace.counts[id] ? <Count value={workspace.counts[id]} /> : undefined}
@@ -128,6 +136,18 @@ export default function Sidebar({
         {folderLabel(id)}
       </NavItem>
     ));
+  // How many unread messages a kept search has: «3+» when the mail on this computer is not all there is to look in, nothing
+  // while it is not known.
+  const searchEnd = (search: SavedSearch) => {
+    if (search.problem) return <Icon name="alert" size={14} />;
+    const found = unread.get(search.id);
+    if (!found?.count) return undefined;
+    return found.partial ? <Text variant="note" numeric>{found.count}+</Text> : <Count value={found.count} />;
+  };
+  const searchHint = (search: SavedSearch) =>
+    search.problem ? tr('Da correggere: aprila per vedere che cosa non va', 'Needs a correction: open it to see what is wrong')
+      : unread.get(search.id)?.partial ? tr('Conta i non letti già su questo computer: la ricerca non copre ancora tutta la posta', 'Counts the unread mail already on this computer: the search does not cover all the mail yet')
+        : undefined;
   // A count on the history means an error or a failed action the user has not seen yet. The rail has room for one mark
   // alone: the sign of a problem in place of the clock.
   const unseen = center.unseen > 0;
@@ -195,6 +215,34 @@ export default function Sidebar({
         <>
           <SidebarGroup>{folders(todo)}</SidebarGroup>
           <SidebarGroup label={tr('Cartelle', 'Folders')}>{folders(kept)}</SidebarGroup>
+          {searches.length > 0 && (
+            <SidebarGroup
+              label={tr('Ricerche salvate', 'Saved searches')}
+              icon={rail ? icon('search') : undefined}
+              collapsible
+              defaultOpen
+              rail="menu"
+              currentLabel={openSearch?.name ?? false}
+            >
+              {searches.map((search, index) => (
+                <NavItem
+                  key={search.id}
+                  active={openSearch?.id === search.id}
+                  icon={icon('search')}
+                  end={searchEnd(search)}
+                  hint={searchHint(search)}
+                  onClick={() => onSearch(search, 'open')}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    void showRowMenu(searchMenuEntries(tr, index, searches.length), menuPoint(event, event.currentTarget))
+                      .then((action) => action && onSearch(search, action));
+                  }}
+                >
+                  {search.name}
+                </NavItem>
+              ))}
+            </SidebarGroup>
+          )}
           {/* The labels all have the same mark: on the rail they are one button that opens them as a list to search,
               and the closed heading names the label one is in. */}
           {labels.length > 0 && (
@@ -207,7 +255,7 @@ export default function Sidebar({
               currentLabel={view.startsWith('label:') ? view.slice('label:'.length) : false}
             >
               {labels.map((label, i) => (
-                <NavItem key={label} active={view === `label:${label}`} onClick={() => navigate(`label:${label}`)} icon={<Dot color={labelColors[i % labelColors.length]} />}>
+                <NavItem key={label} active={view === `label:${label}` && !openSearch} onClick={() => navigate(`label:${label}`)} icon={<Dot color={labelColors[i % labelColors.length]} />}>
                   {label}
                 </NavItem>
               ))}

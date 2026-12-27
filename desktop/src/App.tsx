@@ -1,7 +1,8 @@
 import { Activity as KeepMounted, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { CommandPalette, CommandsProvider, useCommand, useCommandPalette, useMotionChoiceCommands } from './ui/Commands';
 import Empty from './ui/Empty';
-import { mailSearchQuery, mailSearchSort, rememberSearch } from './lib/search';
+import { mailSearchQuery, mailSearchSort, rememberSearch, todayISO } from './lib/search';
+import { isOpen, proposal, savedRun } from './lib/saved-searches';
 import { useLand } from './ui/motion';
 import Button from './ui/Button';
 import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
@@ -28,6 +29,8 @@ import SearchBar, { SearchResults } from './components/SearchBar';
 import Reader from './components/Reader';
 import PrintPreview from './components/PrintPreview';
 import HistoryUnreadDialog from './components/HistoryUnreadDialog';
+import SavedSearchDialog from './components/SavedSearchDialog';
+import ConfirmDialog from './ui/ConfirmDialog';
 import { queueSelection } from './lib/undo-notices';
 import Onboarding from './components/Onboarding';
 import LegacyLocalNotice from './components/LegacyLocalNotice';
@@ -96,6 +99,7 @@ import type {
   MailPage,
   MailboxConnection,
   MailRow,
+  SavedSearch,
   SyncPhase,
   Workspace,
   UndoAction,
@@ -155,6 +159,9 @@ interface AppState {
   remoteQuery: string;
   remoteAccount: number | null;
   searchUndo: SearchUndo | null;
+  /** The search being kept or changed, and the kept one about to be deleted. */
+  searchEditor: SavedSearch | null;
+  searchRemoval: SavedSearch | null;
   loading: boolean;
   // Messages whose triage action the backend has not accepted yet (INV-006). Only the controls
   // of these messages are disabled; the set is replaced, never mutated, so views update.
@@ -265,6 +272,8 @@ function MainWindow() {
     remoteQuery: '',
     remoteAccount: null,
     searchUndo: null,
+    searchEditor: null,
+    searchRemoval: null,
     loading: false,
     busyIds: new Set(),
     manualSyncing: false,
@@ -345,6 +354,7 @@ function MainWindow() {
 
   const settingsPanel = useRef<SettingsHandle>(null);
   const searchElement = useRef<HTMLInputElement>(null);
+  const searchOpener = useRef<HTMLElement | null>(null);
   const content = useRef<HTMLDivElement>(null);
   // An attachment open over the message the reader shows (Reader says when).
   const attachmentOpen = useRef(false);
@@ -1235,6 +1245,65 @@ function MainWindow() {
       const list = document.querySelector('.mail-scroll');
       if (list) list.scrollTop = previous.scroll;
     });
+  }
+  const mailToday = () => todayISO(regionalTimeZone());
+  /** The kept search the list shows now. */
+  const openSearch = () => {
+    const { workspace } = s;
+    return isMailView() && s.search
+      ? workspace?.saved_searches.find((search) => isOpen(search, { query: s.search, accountId: s.accountId }, workspace.accounts, mailToday()))
+      : undefined;
+  };
+  /** Runs a kept search. One that cannot run as it was kept opens in its editor: it never becomes a wider search. */
+  function runSearch(search: SavedSearch) {
+    if (search.problem) return editSearch(search);
+    if (!isMailView()) return navigate('Inbox', undefined, () => runSearch(search));
+    const run = savedRun(search, s.workspace?.accounts ?? [], mailToday());
+    clearTimeout(v.searchTimer);
+    setShowReader(false);
+    setSidebarOpen(false);
+    s.filtersOpen = false;
+    s.searchError = '';
+    s.searchInput = s.search = run.query;
+    s.searchSort = search.sort;
+    selectAccount(run.accountId);
+  }
+  function editSearch(search: SavedSearch, opener = document.activeElement as HTMLElement | null) {
+    searchOpener.current = opener;
+    s.filtersOpen = false;
+    s.searchEditor = search;
+  }
+  function keepSearch() {
+    const accounts = s.workspace?.accounts ?? [];
+    editSearch(
+      openSearch() ?? proposal({ query: s.search, accountId: s.accountId, sort: s.searchSort }, accounts, mailToday(), regionalLocale()),
+      searchElement.current,
+    );
+  }
+  async function searchSaved(saved: SavedSearch) {
+    const before = s.searchEditor;
+    const run = !before?.id || !!before.problem || openSearch()?.id === saved.id;
+    s.searchEditor = null;
+    await loadWorkspace();
+    if (run && openSearch()?.id !== saved.id) runSearch(saved);
+  }
+  async function searchAction(search: SavedSearch, action: string) {
+    if (action === 'open') return runSearch(search);
+    if (action === 'edit') return editSearch(search);
+    if (action === 'delete') return void (s.searchRemoval = search);
+    const ids = (s.workspace?.saved_searches ?? []).map(({ id }) => id);
+    const from = ids.indexOf(search.id);
+    ids.splice(from + (action === 'up' ? -1 : 1), 0, ...ids.splice(from, 1));
+    await changeSearches('order_searches', { ids });
+  }
+  async function changeSearches(command: 'order_searches' | 'delete_search', args: Record<string, unknown>) {
+    try {
+      await call(command, args);
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+    // Also after a refusal: something else changed them, and the sidebar shows what they are now.
+    await loadWorkspace();
   }
   async function searchRemote(more = false) {
     if (s.remoteBusy || !s.search || s.search !== s.searchInput.trim()) return;
@@ -2258,6 +2327,8 @@ function MainWindow() {
                 openActivity={openActivity}
                 showAllActivity={() => navigate('Activity')}
                 openAccounts={() => openSettings('Accounts')}
+                openSearch={openSearch()}
+                onSearch={(search, action) => void searchAction(search, action)}
               />
             }
           >
@@ -2277,6 +2348,8 @@ function MainWindow() {
                 onquery={applySearch}
                 onsort={sortSearch}
                 focusSearch={() => searchElement.current?.focus()}
+                saved={openSearch()}
+                onsave={s.search && s.search === s.searchInput.trim() && s.search === s.displayedQuery && !s.searchError ? keepSearch : undefined}
               />
             )}
             <div className="workspace-content" ref={content}>
@@ -2554,6 +2627,36 @@ function MainWindow() {
             s.leaveTarget = null;
             v.afterLeave = null;
             answerClose(false);
+          }}
+        />
+      )}
+      {workspace && s.searchEditor && (
+        <SavedSearchDialog
+          key={s.searchEditor.id}
+          search={s.searchEditor}
+          workspace={workspace}
+          today={mailToday()}
+          opener={searchOpener}
+          onsaved={(saved) => void searchSaved(saved)}
+          onreload={async () => {
+            const id = s.searchEditor?.id;
+            await loadWorkspace();
+            return s.workspace?.saved_searches.find((search) => search.id === id);
+          }}
+          onclose={() => (s.searchEditor = null)}
+        />
+      )}
+      {s.searchRemoval && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => { if (!open) s.searchRemoval = null; }}
+          title={tr(`Eliminare la ricerca «${s.searchRemoval.name}»?`, `Delete the search “${s.searchRemoval.name}”?`)}
+          description={tr('I messaggi che trova restano dove sono.', 'The messages it finds stay where they are.')}
+          confirmLabel={tr('Elimina ricerca', 'Delete search')}
+          onConfirm={() => {
+            const removal = s.searchRemoval;
+            s.searchRemoval = null;
+            if (removal) void changeSearches('delete_search', { id: removal.id, revision: removal.revision });
           }}
         />
       )}

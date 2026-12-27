@@ -30,6 +30,7 @@ import type {
   Email,
   Draft,
   CalendarEvent,
+  SavedSearch,
   Signature,
   SenderSettings,
   UndoAction,
@@ -466,6 +467,19 @@ window.__previewSeed = (count) => {
   }
   window.dispatchEvent(new Event('preview-workspace-changed'));
 };
+const searchesChanged = { message: 'The saved searches changed elsewhere. Reload them and try again.', code: 'revision_conflict' };
+/** Why a kept search cannot run: `SavedSearch::problem` of the backend, for the sample mail. */
+function searchProblem(from: Store, search: SavedSearch): string | null {
+  if (search.accounts && !search.accounts.length) return 'Choose at least one mailbox, or all of them';
+  if (search.accounts?.some((id) => !from.accounts.some((account) => account.id === id)))
+    return 'A mailbox of this search is no longer connected. Choose its mailboxes again.';
+  try {
+    if (search.query) sampleSearch(from, search.query, null, 'date');
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
 // The server search of the preview: which query it answered and how many results came in.
 const remoteSearch = { query: '', shown: 0 };
 window.__previewEdit = (id, fields) => {
@@ -500,6 +514,7 @@ export async function previewCommand(
     case 'workspace_snapshot':
       return structuredClone({
         ...view,
+        saved_searches: (view.saved_searches ?? []).map((search) => ({ ...search, problem: searchProblem(view, search) })),
         regional: {
           time_zone: regionalTimeZone(),
           locale: regionalLocale(),
@@ -943,6 +958,35 @@ export async function previewCommand(
       if (store.drafts.some((d) => d.account_id === account.id && removed?.some((a) => addressOf(a.email) === addressOf(d.from_alias ?? ''))))
         throw new Error('Change the sender of drafts using this alias before removing it');
       Object.assign(account, settings);
+      return;
+    }
+    case 'save_search': {
+      const search = structuredClone(args.search) as SavedSearch;
+      const kept = (store.saved_searches ??= []);
+      search.name = search.name.trim();
+      search.query = search.query.trim();
+      if (!search.query && !search.period) throw new Error('Enter a word or a filter value');
+      const problem = searchProblem(store, search);
+      if (problem) throw new Error(problem);
+      if (kept.some((other) => other.id !== search.id && other.name.toLowerCase() === search.name.toLowerCase()))
+        throw new Error('Another saved search has this name');
+      const at = kept.findIndex((other) => other.id === search.id);
+      if (search.id && kept[at]?.revision !== search.revision) throw searchesChanged;
+      search.id ||= ++store.next_id;
+      search.revision++;
+      if (at < 0) kept.push(search);
+      else kept[at] = search;
+      return structuredClone(search);
+    }
+    case 'delete_search': {
+      const kept = store.saved_searches ?? [];
+      if (!kept.some((search) => search.id === args.id && search.revision === args.revision)) throw searchesChanged;
+      store.saved_searches = kept.filter((search) => search.id !== args.id);
+      return;
+    }
+    case 'order_searches': {
+      const ids = args.ids as number[];
+      store.saved_searches?.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
       return;
     }
     case 'delete_signature': {

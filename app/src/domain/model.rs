@@ -761,6 +761,9 @@ pub struct Store {
     pub next_id: u64,
     #[serde(default)]
     pub signatures: Vec<Signature>,
+    /// In the order the person gave them.
+    #[serde(default)]
+    pub saved_searches: Vec<super::saved_search::SavedSearch>,
 }
 
 impl Store {

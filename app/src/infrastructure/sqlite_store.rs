@@ -81,6 +81,9 @@ const SCHEMA_VERSION: u32 = 10;
 /// The last shape a Qamille that does not know the conversations can write. Started later it refuses
 /// version 10, but one that is already running would go on writing mail without its conversations.
 const SHARED_VERSION: u32 = 9;
+/// The row of `meta` with the searches the person keeps, a short list read and written whole. A Qamille
+/// that does not know them leaves the row as it is, so it needs no new version.
+const SAVED_SEARCHES: &str = "saved_searches";
 /// Messages of one step of `maintain_conversations`: what a write of the person may have to wait,
 /// some tens of milliseconds (at most 0.2 s) when the mailbox has 100,000 messages.
 const CONVERSATION_BATCH: usize = 250;
@@ -1091,6 +1094,7 @@ fn without_emails(store: &Store) -> Store {
     let Store {
         outbox, cache_removals, storage_maintenance_pending, storage_index_rebuild_required,
         undo_actions, accounts, emails: _, drafts, events, meetings, settings, next_id, signatures,
+        saved_searches,
     } = store;
     Store {
         outbox: outbox.clone(),
@@ -1106,6 +1110,7 @@ fn without_emails(store: &Store) -> Store {
         settings: settings.clone(),
         next_id: *next_id,
         signatures: signatures.clone(),
+        saved_searches: saved_searches.clone(),
     }
 }
 
@@ -2064,6 +2069,11 @@ fn read_store(connection: &Connection) -> AppResult<Store> {
             .map_err(|e| AppError::storage(format!("Mail settings cannot be read: {e}")))?,
         None => Settings::default(),
     };
+    let saved_searches = match meta.get(SAVED_SEARCHES) {
+        Some(document) => serde_json::from_str(document)
+            .map_err(|e| AppError::storage(format!("Saved searches cannot be read: {e}")))?,
+        None => Vec::new(),
+    };
 
     let mut emails = select(connection, &EMAILS, email_from)?;
     let mut labels = children(
@@ -2121,6 +2131,7 @@ fn read_store(connection: &Connection) -> AppResult<Store> {
         settings,
         next_id,
         signatures: select(connection, &SIGNATURES, signature_from)?,
+        saved_searches,
     })
 }
 
@@ -2418,6 +2429,7 @@ fn write_store_with(
     let Store {
         outbox, cache_removals, storage_maintenance_pending, storage_index_rebuild_required,
         undo_actions, accounts, emails: _, drafts, events, meetings, settings, next_id, signatures,
+        saved_searches,
     } = new;
     let emails = &new_store.emails;
 
@@ -2460,6 +2472,9 @@ fn write_store_with(
             )
             .and_then(|mut s| s.execute([&document]))
             .map_err(db)?;
+    }
+    if *saved_searches != old.saved_searches {
+        put_meta(connection, SAVED_SEARCHES, &serde_json::to_string(saved_searches)?)?;
     }
     if *next_id != old.next_id {
         put_meta(connection, "next_id", &next_id.to_string())?;

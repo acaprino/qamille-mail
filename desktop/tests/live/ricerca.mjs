@@ -3,6 +3,7 @@ import { addresses, words } from '../support/fake-google/mime.mjs';
 import { compose } from '../support/fake-google/index.mjs';
 import { assert, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
 import { ALBA, BRUNO, date, pdf } from './dati.mjs';
+import { answering } from './posta.mjs';
 
 const field = (app) => app.page.getByRole('searchbox', { name: 'Cerca email', exact: true });
 const value = (app) => field(app).inputValue();
@@ -459,6 +460,54 @@ export default [
     const [mine] = (await app.invoke('indexing_status')).filter((one) => one.account === ME);
     assert.ok(mine.percent > 80, `${mine.percent}%, ${mine.indexed_present} of ${mine.total}`);
   }],
+  // PU10 and PU11: kept, opened again, corrected, moved and deleted. The menu is Windows': the answer stands for the entry chosen.
+  ['«Salva ricerca» la tiene nella barra laterale: si riapre, si rinomina, si sposta e si elimina', searching(async (app) => {
+    const box = (name) => app.page.getByRole('dialog', { name });
+    const kept = (name) => app.page.getByRole('button', { name: new RegExp(`^${name}`) });
+    const stored = async () => (await app.invoke('workspace_snapshot')).saved_searches;
+    const save = async (query, name) => {
+      await search(app, query);
+      await until('its results', async () => !(await app.page.getByText('Sto cercando…').count()));
+      await field(app).click();
+      await app.button('Salva ricerca', panel(app)).click();
+      await box('Salva ricerca').getByLabel(/^Nome/).fill(name);
+      await app.button('Salva', box('Salva ricerca')).click();
+    };
+    const choose = (name, choice) => answering(app, 'show_row_menu', choice, async (asked) => {
+      await kept(name).click({ button: 'right' });
+      await until('the menu', async () => (await asked()).length === 1);
+    });
+    await save('Zefiro is:unread', 'Zefiro nuovi');
+    await kept('Zefiro nuovi').waitFor();
+    await until('one unread message', async () => /1/.test(await kept('Zefiro nuovi').innerText()));
+    await save(`Zefiro on:${date(0)}`, ' ZEFIRO NUOVI ');
+    await box('Salva ricerca').getByText('Un’altra ricerca salvata ha già questo nome.').waitFor();
+    await box('Salva ricerca').getByLabel(/^Nome/).fill('Zefiro di oggi');
+    await app.button('Salva', box('Salva ricerca')).click();
+    await kept('Zefiro di oggi').waitFor();
+    assert.deepEqual((await stored()).map(({ name, query, period }) => [name, query, period]), [['Zefiro nuovi', 'Zefiro is:unread', ''], ['Zefiro di oggi', 'Zefiro', 'today']]);
+
+    await search(app, '');
+    await kept('Zefiro nuovi').click();
+    await until('the kept words are in the field', async () => (await value(app)) === 'Zefiro is:unread');
+    await gives(app, 'primo');
+    await kept('Zefiro di oggi').click();
+    await until('today is computed', async () => (await value(app)) === `Zefiro on:${date(0)}`);
+
+    await choose('Zefiro di oggi', 'up');
+    await until('it went up', async () => (await stored())[0].name === 'Zefiro di oggi');
+    await choose('Zefiro nuovi', 'edit');
+    await box('Modifica ricerca salvata').getByLabel(/^Nome/).fill('Zefiro da leggere');
+    await app.button('Salva', box('Modifica ricerca salvata')).click();
+    await kept('Zefiro da leggere').waitFor();
+    for (const name of ['Zefiro da leggere', 'Zefiro di oggi']) {
+      await choose(name, 'delete');
+      await app.button('Elimina ricerca').click();
+      await kept(name).waitFor({ state: 'detached' });
+    }
+    assert.deepEqual(await stored(), []);
+    await all(app);
+  })],
   ['Svuotare il campo riporta tutta la posta', async (app) => {
     await app.folder('Posta in arrivo');
     await search(app, 'scrivania');

@@ -125,19 +125,43 @@ confermata e nessun nuovo dialogo durante il lavoro in background.
 **Oggi.** `desktop/src/lib/search.ts` conserva la cronologia recente. I filtri
 usano la grammatica descritta nella [specifica della ricerca](../../ricerca-email-specifica.md).
 
-- [ ] In `app/src/infrastructure/sqlite_schema.sql` e `sqlite_store.rs` aggiungere
+- [x] In `app/src/infrastructure/sqlite_store.rs` aggiungere
   il salvataggio per profilo con ID stabile, nome univoco, posizione, ambito,
-  query versionata, date, modalità e ordine. Provare migrazione ripetuta,
-  riapertura, aggiornamento concorrente e trasferimento dell'archivio.
-- [ ] Riutilizzare `app/src/domain/search.rs` per leggere e validare i criteri.
+  query versionata, date e ordine. Provare riapertura e aggiornamento concorrente.
+- [x] Riutilizzare `app/src/domain/search.rs` per leggere e validare i criteri.
   Rieseguire la ricerca all'apertura. Chiedere la correzione di operatori ignoti
   o caselle mancanti. Calcolare solo i contatori verificabili localmente.
-- [ ] Collegare `SearchBar.tsx`, `SearchPanel.tsx`, `SearchFilters.tsx` e barra
+- [x] Collegare `SearchBar.tsx` e barra
   laterale. Aggiungere modifica, riordino, rinomina e rimozione. Aggiornare
   anche i dati dimostrativi e le traduzioni senza importare le ricerche recenti.
 
 **Uscita PU10–PU12.** Le tre viste della guida restituiscono i risultati di
 una ricerca manuale equivalente. La barra laterale resta utilizzabile offline.
+
+**Realizzato.** I criteri e il controllo sono in
+[`saved_search.rs`](../../../app/src/domain/saved_search.rs), la proposta e la query
+di oggi in [`saved-searches.ts`](../../../desktop/src/lib/saved-searches.ts), l'editor
+in `SavedSearchDialog.tsx`. Prove PU10–PU12 in
+[`saved_searches.rs`](../../../app/tests/saved_searches.rs) e
+[`saved-searches.mjs`](../../../desktop/tests/saved-searches.mjs). Il percorso
+nell'app vera è in [`ricerca.mjs`](../../../desktop/tests/live/ricerca.mjs), che gira
+con la release.
+
+- L'elenco sta in una riga della tabella `meta`. Un Qamille precedente la lascia
+  com'è, quindi lo schema SQLite non cambia versione.
+- «Oggi», «Ieri», «Ultimi 7 giorni» e «Mese scorso» si riconoscono dalle date della
+  ricerca e si salvano come periodo. L'editor può tornare alle date fisse.
+- Le caselle si salvano per numero. Un `account:` nel testo diventa una scelta
+  dall'elenco. Se non si può separare dagli altri filtri il salvataggio lo rifiuta.
+- Una ricerca che non può girare com'era apre l'editor e dice perché.
+- Il contatore usa la stessa ricerca della lista, sulla posta di questo computer.
+  Con copertura parziale mostra per esempio «3+».
+- L'elenco dei messaggi cerca solo per parole. La scelta tra parole e significato
+  si salverà quando la lista la offrirà.
+- **Salva ricerca** è nel pannello sotto il campo di ricerca. Modifica, ordine e
+  rimozione sono nel menu del tasto destro, regola 35 di
+  [aspetto-nativo.md](../../aspetto-nativo.md).
+- Da provare a mano nell'app: il menu vero, Maiusc+F10 e la barra laterale stretta.
 
 ## 5. Regola dal messaggio
 

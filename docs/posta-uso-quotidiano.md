@@ -65,7 +65,8 @@ seguono le loro regole e non aprono finestre.
 
 1. Premi **Ctrl+K**, scegli le caselle e imposta i [filtri](ricerca-email-specifica.md#2-filtri-e-regole-di-ricerca).
 2. Esegui la ricerca e verifica che trovi i messaggi desiderati.
-3. Scegli **Salva ricerca**, dai un nome alla vista e conferma.
+3. Premi di nuovo il campo di ricerca e scegli **Salva ricerca** in fondo al pannello.
+   Dai un nome alla vista, controlla caselle e periodo e conferma.
 4. Riaprila dalla barra laterale, in **Ricerche salvate**. Qamille riesegue la
    ricerca con i filtri e l'ordinamento scelti.
 
@@ -80,7 +81,10 @@ da te e non verifica i pagamenti. Un filtro come **Ultimi 7 giorni** si aggiorna
 a ogni apertura. Se una casella è stata rimossa, Qamille ti chiede di rivedere
 l'ambito senza estenderlo alle altre.
 
-Con il tasto destro sulla ricerca puoi modificarla, rinominarla o eliminarla.
+Il numero accanto al nome conta i messaggi non letti già su questo computer. Con
+«3+» la ricerca non copre ancora tutta la posta.
+
+Con il tasto destro sulla ricerca puoi modificarla, rinominarla, spostarla o eliminarla.
 Eliminare una ricerca lascia intatte le email. Cancellare la cronologia delle
 ricerche recenti conserva quelle salvate.
 

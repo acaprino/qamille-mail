@@ -34,7 +34,7 @@ const GROUPS = {
 const NODE_TEST = new Set([
   'activity', 'clean-link', 'gmail-simulator', 'assistant-server', 'backend-text', 'background-notices', 'calendar-gate', 'close-guards', 'calendar-series', 'conversation-rows', 'events', 'file-drop', 'github-release',
   'meetings-follow', 'meetings-highlight', 'meetings-view', 'pec', 'people', 'preview-search', 'regional', 'reply-all', 'search-query', 'shortcut-guard', 'thread-tree',
-  'preload', 'remote-images', 'send-question', 'senders', 'sigrid-sync', 'sigrid-wiring', 'theme-css', 'undo-notices', 'undo-close', 'mailto', 'row-menu', 'notification-open',
+  'preload', 'remote-images', 'saved-searches', 'send-question', 'senders', 'sigrid-sync', 'sigrid-wiring', 'theme-css', 'undo-notices', 'undo-close', 'mailto', 'row-menu', 'notification-open',
 ]);
 // Tools, and checks run by Verify (.github/verify.json) or by themselves, or that take arguments.
 // glance-scale also drives the built executable; build-check and first-paint make a production build of their own;

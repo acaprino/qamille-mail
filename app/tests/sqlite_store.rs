@@ -485,6 +485,16 @@ fn full_store(data: &Path) -> Store {
             Signature { id: 7_001, name: "Work".into(), body: "<b>Work</b>".into(), modified: 1_800_000_300, html: true },
             Signature { id: 7_002, name: "Home".into(), body: "Home".into(), modified: 0, html: false },
         ],
+        saved_searches: vec![qamille::domain::saved_search::SavedSearch {
+            id: 8_001,
+            revision: 2,
+            name: "Bills".into(),
+            grammar: 1,
+            query: "bill has:attachment".into(),
+            period: "yesterday".into(),
+            accounts: Some(vec![1]),
+            sort: "date".into(),
+        }],
     };
     // A second page of mail so the order test has something to reorder.
     for id in 104..110 {

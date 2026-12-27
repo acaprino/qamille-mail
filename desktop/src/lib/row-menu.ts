@@ -1,8 +1,9 @@
 // The native context menus of the mail rows (docs/aspetto-nativo.md, rule 33) and of the links of a
-// message (rule 34). The entries are decided here and only here; `src-tauri/src/row_menu.rs` draws them as a Windows menu under the pointer and
+// message (rule 34) and, in the sidebar, of the kept searches (rule 35). The entries are decided here and only here; `src-tauri/src/row_menu.rs` draws them as a Windows menu under the pointer and
 // answers with the one chosen. The actions are the row's and the reader's (`action`, `compose` in
 // App.tsx), with their locks. Pure but for `showRowMenu`: the language comes in as `tr`, because
 // `i18n.ts` uses the app's store and plain Node (tests/row-menu.mjs) cannot load it.
+import type { MouseEvent } from 'react';
 import type { EmailSummary, Folder } from './types';
 
 /** One entry of the menu, as `show_row_menu` takes it; `value: null` is a separator. */
@@ -106,11 +107,37 @@ export function linkMenuEntries(tr: Tr, selected: boolean): RowMenuEntry[] {
   ];
 }
 
+/** What the menu offers for a kept search, at `index` of the `count` in the sidebar. */
+export function searchMenuEntries(tr: Tr, index: number, count: number): RowMenuEntry[] {
+  const entry = (value: string | null, label = '', enabled = value !== null): RowMenuEntry => ({ value, label, enabled, checked: null });
+  return [
+    entry('open', tr('Apri', 'Open')),
+    entry('edit', tr('Rinomina o modifica…', 'Rename or edit…')),
+    entry(null),
+    entry('up', tr('Sposta su', 'Move up'), index > 0),
+    entry('down', tr('Sposta giù', 'Move down'), index < count - 1),
+    entry(null),
+    entry('delete', tr('Elimina…', 'Delete…')),
+  ];
+}
+
 /** The mail action behind a chosen entry; `null` for the entries that open the composer. */
 export function rowMenuAction(value: string): { action: string; value?: string } | null {
   if (composing.has(value) || !Object.hasOwn(actions, value)) return null;
   const extra = actions[value];
   return extra === undefined ? { action: value } : { action: value, value: extra };
+}
+
+/**
+ * Where the menu of `row` opens. Shift+F10 and the Menu key send the event of the right button without a button: Chromium
+ * says `pointerType` 'mouse' and `button` -1 (the specification, an empty `pointerType`). The menu then opens below the
+ * row, 16 px in, not at the pointer.
+ */
+export function menuPoint(event: MouseEvent, row: Element): { x: number; y: number } {
+  const pointer = event.nativeEvent as PointerEvent;
+  if (pointer.pointerType && pointer.button >= 0) return { x: event.clientX, y: event.clientY };
+  const box = row.getBoundingClientRect();
+  return { x: box.left + 16, y: box.bottom };
 }
 
 /**

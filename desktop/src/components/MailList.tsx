@@ -16,7 +16,7 @@ import { call, fullDate } from '../lib/api';
 import { rowDate } from '../lib/regional';
 import { markedParts } from '../lib/search';
 import { presetWhen } from '../lib/schedule';
-import { rowMenuEntries, type RowMenuEntry } from '../lib/row-menu';
+import { menuPoint, rowMenuEntries, type RowMenuEntry } from '../lib/row-menu';
 import { MAIL_DRAG_TYPE } from '../lib/mail-drag';
 import {
   conversationOf,
@@ -437,20 +437,14 @@ export default function MailList({
     setChecked((list) => (list.includes(id) ? list.filter((value) => value !== id) : [...list, id]));
   }
   // The native menu of a row (docs/aspetto-nativo.md, rule 33). The row takes the event, so neither
-  // WebView2's menu nor the system menu opens on it. Shift+F10 and the Menu key send the same event
-  // without a button: Chromium says `pointerType` 'mouse' and `button` -1 (the specification, an
-  // empty `pointerType`). The menu then opens below the row, 16 px in, not at the pointer.
+  // WebView2's menu nor the system menu opens on it.
   function openRowMenu(event: MouseEvent<HTMLElement>) {
     if (!rowMenu || !(event.target instanceof Element) || event.target.closest('[data-reply-id]')) return;
     const row = event.target.closest<HTMLElement>('[data-row-id]');
     const item = row && items.find((entry) => entry.id === Number(row.dataset.rowId));
     if (!row || !item) return;
     event.preventDefault();
-    const pointer = event.nativeEvent as PointerEvent;
-    const fromKeyboard = !pointer.pointerType || pointer.button < 0;
-    const box = row.getBoundingClientRect();
-    const at = fromKeyboard ? { x: box.left + 16, y: box.bottom } : { x: event.clientX, y: event.clientY };
-    rowMenu(item.id, at, selectedIds.has(item.id) ? [...checkedItems] : [item.id]);
+    rowMenu(item.id, menuPoint(event, row), selectedIds.has(item.id) ? [...checkedItems] : [item.id]);
   }
   const tasks = view === 'Tasks' && !search;
   // Only «Da fare» has groups: the inbox is one list by date, so nothing that arrives is out of sight.

@@ -3,7 +3,7 @@
 // and that the words are all of one language. Rust only draws the entries; they are decided here.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canArchive, linkMenuEntries, rowMenuAction, rowMenuEntries, showRowMenu } from '../src/lib/row-menu.ts';
+import { canArchive, linkMenuEntries, rowMenuAction, rowMenuEntries, searchMenuEntries, showRowMenu } from '../src/lib/row-menu.ts';
 
 test('an empty or separator-only menu never calls the native window', async () => {
   const at = { x: 8, y: 12 };
@@ -110,6 +110,14 @@ test('PU21 a link of a message always offers its original, and its text only whe
     chosen(linkMenuEntries(italian, false)).map((entry) => entry.label),
     ['Apri link', 'Copia link', 'Apri link originale', 'Copia link originale'],
   );
+});
+
+test('PU11 a kept search moves only where there is room', () => {
+  const enabled = (index, count) => chosen(searchMenuEntries(english, index, count)).filter((entry) => entry.enabled).map((entry) => entry.value);
+  assert.deepEqual(enabled(0, 1), ['open', 'edit', 'delete']);
+  assert.deepEqual(enabled(0, 3), ['open', 'edit', 'down', 'delete']);
+  assert.deepEqual(enabled(1, 3), ['open', 'edit', 'up', 'down', 'delete']);
+  assert.deepEqual(enabled(2, 3), ['open', 'edit', 'up', 'delete']);
 });
 
 test('labels are Italian or English, never mixed', () => {

@@ -2,7 +2,10 @@ use super::{
     AppError, AppResult, ServiceContext,
     ports::{AI_KEY, GOOGLE_SECRET, SettingsCredentials},
 };
-use crate::domain::model::{Account, Draft, Event, Meeting, SenderAlias, Settings, Signature, SignatureBinding};
+use crate::domain::{
+    model::{Account, Draft, Event, Meeting, SenderAlias, Settings, Signature, SignatureBinding},
+    saved_search::{GRAMMAR, SavedSearch},
+};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::{Arc, Mutex}};
 
@@ -21,10 +24,18 @@ pub struct WorkspaceSnapshot {
     pub has_ai_key: bool,
     pub has_google_secret: bool,
     pub signatures: Vec<Signature>,
+    pub saved_searches: Vec<SavedSearchEntry>,
     pub drafts: Vec<Draft>,
     /// A sign-in set the credentials of another Windows user or computer aside in this folder of
     /// the data folder; the interface tells the person once (`vault_dismiss_set_aside`).
     pub credentials_set_aside: Option<String>,
+}
+/// A kept search, and why it cannot run now (`SavedSearch::problem`).
+#[derive(Serialize)]
+pub struct SavedSearchEntry {
+    #[serde(flatten)]
+    pub search: SavedSearch,
+    pub problem: Option<String>,
 }
 #[derive(Deserialize)]
 pub struct SettingsUpdate {
@@ -99,8 +110,14 @@ impl WorkspaceService {
         // must not hide the mail and settings: those keys are simply not usable.
         let has_ai_key = self.context.secrets.get(AI_KEY).is_ok_and(|key| !key.is_empty());
         let has_google_secret = self.context.secrets.get(GOOGLE_SECRET).is_ok_and(|secret| !secret.is_empty());
+        let regional = self.context.clock.regional(&store.settings);
+        let saved_searches = store.saved_searches.iter().map(|search| SavedSearchEntry {
+            problem: search.problem(&store, now, &regional.time_zone, &regional.locale),
+            search: search.clone(),
+        }).collect();
         Ok(WorkspaceSnapshot {
-            regional: self.context.clock.regional(&store.settings),
+            regional,
+            saved_searches,
             labels: store.all_labels(),
             undo_actions: store.undo_actions.clone(),
             accounts: store.accounts.clone(),
@@ -378,4 +395,68 @@ impl WorkspaceService {
             Ok(())
         })
     }
+
+    /// Keeps a new search (`id` 0) or a change of one. Only a search that can run is kept.
+    pub fn save_search(&self, mut search: SavedSearch) -> AppResult<SavedSearch> {
+        search.name = search.name.trim().to_owned();
+        search.query = search.query.trim().to_owned();
+        search.grammar = GRAMMAR;
+        if search.name.is_empty() {
+            return Err(AppError::validation("Enter a name for the search"));
+        }
+        if search.query.is_empty() && search.period.is_empty() {
+            return Err(AppError::validation("Enter a word or a filter value"));
+        }
+        self.context.update_emails(&[], |store| {
+            let regional = self.context.clock.regional(&store.settings);
+            if let Some(problem) = search.problem(store, self.context.clock.now(), &regional.time_zone, &regional.locale) {
+                return Err(AppError::validation(problem));
+            }
+            let name = search.name.to_lowercase();
+            if store.saved_searches.iter().any(|other| other.id != search.id && other.name.to_lowercase() == name) {
+                return Err(AppError::validation("Another saved search has this name"));
+            }
+            if search.id == 0 {
+                search.id = store.new_id();
+                search.revision = 1;
+                store.saved_searches.push(search.clone());
+            } else {
+                let kept = store.saved_searches.iter_mut().find(|kept| kept.id == search.id)
+                    .ok_or_else(|| AppError::missing("Saved search"))?;
+                if kept.revision != search.revision {
+                    return Err(searches_changed());
+                }
+                search.revision += 1;
+                *kept = search.clone();
+            }
+            Ok(search)
+        })
+    }
+    /// The messages it found are not touched.
+    pub fn delete_search(&self, id: u64, revision: u64) -> AppResult<()> {
+        self.context.update_emails(&[], |store| {
+            let at = store.saved_searches.iter().position(|kept| kept.id == id)
+                .ok_or_else(|| AppError::missing("Saved search"))?;
+            if store.saved_searches[at].revision != revision {
+                return Err(searches_changed());
+            }
+            store.saved_searches.remove(at);
+            Ok(())
+        })
+    }
+    /// `ids`: every kept search, in the new order.
+    pub fn order_searches(&self, ids: Vec<u64>) -> AppResult<()> {
+        self.context.update_emails(&[], |store| {
+            let place = |search: &SavedSearch| ids.iter().position(|id| *id == search.id);
+            if ids.len() != store.saved_searches.len() || store.saved_searches.iter().any(|search| place(search).is_none()) {
+                return Err(searches_changed());
+            }
+            store.saved_searches.sort_by_key(place);
+            Ok(())
+        })
+    }
+}
+
+fn searches_changed() -> AppError {
+    AppError::new("revision_conflict", "The saved searches changed elsewhere. Reload them and try again.")
 }

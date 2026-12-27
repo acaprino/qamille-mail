@@ -14,6 +14,7 @@ pub mod message;
 pub mod attached_message;
 pub mod search;
 pub mod search_remote;
+pub mod saved_search;
 pub mod gmail_labels;
 pub mod regional;
 pub mod storage;

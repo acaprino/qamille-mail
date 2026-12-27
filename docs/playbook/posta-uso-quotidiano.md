@@ -57,6 +57,12 @@ Gira con la release.
 | PU11 | Salva «Ieri», cambia giorno e fuso. Rinomina, prova un nome duplicato con spazi e maiuscole, riordina, modifica e infine elimina la vista. | Il periodo si ricalcola e viene mostrato. Il nome duplicato è rifiutato. La modifica sopravvive al riavvio. La rimozione lascia intatti messaggi e altre viste. |
 | PU12 | Rimuovi e ricrea una casella selezionata. Confronta con **Tutti gli account**. Prova anche un operatore ignoto, un indice incompleto e una vista semantica con servizio spento. | L'ambito esplicito e l'operatore ignoto richiedono correzione. Solo l'ambito globale include la casella nuova. Il contatore è parziale o assente secondo i dati disponibili. Aprire la barra laterale non contatta servizi. |
 
+| Casi | Prova automatica | Che cosa resta da fare a mano |
+| --- | --- | --- |
+| PU10 | [saved_searches.rs](../../app/tests/saved_searches.rs) per riavvio, ordine e contatore. [saved-searches.mjs](../../desktop/tests/saved-searches.mjs) per l'uguaglianza con la ricerca manuale. | Le tre viste della guida su una casella di prova. |
+| PU11 | Gli stessi file per periodo, nome doppio e modifica concorrente. [ricerca.mjs](../../desktop/tests/live/ricerca.mjs) salva, riapre, rinomina, sposta ed elimina nell'app, con la release. | Cambio di giorno e di fuso con l'app aperta. Menu vero con mouse e Maiusc+F10. |
+| PU12 | [saved_searches.rs](../../app/tests/saved_searches.rs) per casella ricreata, operatore ignoto e copertura parziale. | Barra laterale aperta senza rete. La ricerca per significato non è ancora una scelta della lista. |
+
 ## 5. Regola dal messaggio
 
 | ID | Preparazione e azione | Risultato atteso |

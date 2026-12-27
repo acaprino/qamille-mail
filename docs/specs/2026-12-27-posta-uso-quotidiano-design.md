@@ -149,7 +149,7 @@ dalla sezione **Ricerche salvate** della barra laterale.
 | ID, versione e posizione | L'ID resta stabile se cambiano nome e ordine. Una modifica concorrente richiede di ricaricare. |
 | Query e versione della grammatica | Forma canonica della [ricerca condivisa](../ricerca-email-specifica.md), filtri strutturati e termini liberi. Se un operatore non è riconosciuto si apre l'editor senza eseguire una ricerca più ampia. |
 | Account | Elenco esplicito di ID oppure scelta esplicita **Tutti gli account**. Solo quest'ultima comprende anche account aggiunti successivamente. |
-| Date, ambito e ordinamento | Le date assolute mantengono il giorno. Gli intervalli relativi si ricalcolano nel fuso corrente. Si conservano ordinamento e scelta tra parole e significato. |
+| Date, ambito e ordinamento | Le date assolute mantengono il giorno. Gli intervalli relativi si ricalcolano nel fuso corrente. Si conservano ordinamento e, quando la lista la offre, scelta tra parole e significato. |
 
 Si salvano i criteri. Risultati, cursori e corpi si ricavano al momento dell'apertura.
 La cronologia è indipendente. Se manca un account selezionato, l'utente corregge

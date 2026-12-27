@@ -278,6 +278,21 @@ export interface Settings {
   /** Keep a meeting's audio once it is transcribed, to listen to it beside the transcript. */
   meeting_keep_audio: boolean;
 }
+/** A period computed again on the day the search is opened; '' when its dates, if any, are fixed in the text. */
+export type SavedPeriod = '' | 'today' | 'yesterday' | 'week' | 'month';
+/** A search the person keeps (app/src/domain/saved_search.rs): its criteria, never its results. */
+export interface SavedSearch {
+  id: number;
+  revision: number;
+  name: string;
+  query: string;
+  period: SavedPeriod;
+  /** The mailboxes by number; null: all, those added later too. */
+  accounts: number[] | null;
+  sort: string;
+  /** Why it cannot run as it was kept: it opens in the editor, to be corrected. */
+  problem?: string | null;
+}
 export interface Workspace {
   regional?: { time_zone: string; locale: string; warning: string | null };
   undo_actions: UndoAction[];
@@ -288,6 +303,7 @@ export interface Workspace {
   has_ai_key: boolean;
   has_google_secret: boolean;
   signatures: Signature[];
+  saved_searches: SavedSearch[];
   drafts: Draft[];
   /** Phase 3, Task 7: the folder of data a sign-in set the credentials of another computer aside in. */
   credentials_set_aside?: string | null;
@@ -355,6 +371,7 @@ export interface Store {
   meetings: Meeting[];
   settings: Settings;
   signatures: Signature[];
+  saved_searches?: SavedSearch[];
   next_id: number;
 }
 

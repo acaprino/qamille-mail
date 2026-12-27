@@ -26,7 +26,7 @@ import {
   searchChips,
   searchErrorMessage,
 } from '../lib/search';
-import type { MailPage, Workspace } from '../lib/types';
+import type { MailPage, SavedSearch, Workspace } from '../lib/types';
 import SearchPanel from './SearchPanel';
 
 type SearchProps = {
@@ -44,10 +44,14 @@ export type SearchBarProps = SearchProps & {
   filtersOpen: boolean;
   onclosefilters: () => void;
   focusSearch: () => void;
+  /** The kept search the list shows now. */
+  saved: SavedSearch | undefined;
+  /** Keeps the search the list shows, or changes the kept one; absent until its results are there. */
+  onsave?: () => void;
 };
 
 export default function SearchBar({
-  anchor, filtersOpen, onclosefilters, query, workspace, accountId, page, sort, onquery, onsort, focusSearch,
+  anchor, filtersOpen, onclosefilters, query, workspace, accountId, page, sort, onquery, onsort, focusSearch, saved, onsave,
 }: SearchBarProps) {
   const [advanced, setAdvanced] = useState(false);
   useEffect(() => {
@@ -147,6 +151,11 @@ export default function SearchBar({
                 {around && ` · ${calendarLabel(around.start, locale)} — ${calendarLabel(around.end, locale)}`}
                 {' · '}{zone}
               </Text>
+              <Cluster>
+                <Button variant="secondary" disabled={!onsave} onClick={onsave}>
+                  {saved ? t('Modifica ricerca salvata', 'Edit saved search') : t('Salva ricerca', 'Save search')}
+                </Button>
+              </Cluster>
               <Disclosure label={t('Mostra operatori', 'Show operators')}>
                 <Column gap="sm" align="start">
                   <Text mono pre>{operators}</Text>

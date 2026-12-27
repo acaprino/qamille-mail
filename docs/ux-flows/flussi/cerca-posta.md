@@ -158,6 +158,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 - Palette dei comandi: «Cerca nella posta».
 - La ricerca vale per l’account scelto nella barra laterale; con «Tutti gli account» cerca in tutte le caselle.
 - Il campo accetta operatori (`from:`, `has:attachment`, `before:`…): il pannello li mostra sotto «Mostra operatori». Una ricerca scritta male mostra «Correggi la ricerca» con «Cerca come testo».
+- «Salva ricerca», in fondo al pannello, conserva la ricerca mostrata nella barra laterale con caselle, periodo e ordine. Il tasto destro sulla riga permette di modificarla, spostarla o eliminarla.
 - Fuori dalla posta, Ctrl+K richiama la ricerca della posta. Il campo «Cerca nei contatti» della Rubrica serve invece a cercare persone.
 
 ## Codice

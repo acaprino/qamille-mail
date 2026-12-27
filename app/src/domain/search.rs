@@ -966,6 +966,18 @@ impl ParsedQuery {
         collect_words(&self.root, true, false, &mut words);
         words.join(" ")
     }
+    /// Whether the text itself chooses the mailboxes.
+    pub fn names_account(&self) -> bool {
+        fn names(node: &Node) -> bool {
+            match node {
+                Node::Atom(Atom::Account(_)) => true,
+                Node::Not(n) => names(n),
+                Node::And(a, b) | Node::Or(a, b) => names(a) || names(b),
+                _ => false,
+            }
+        }
+        names(&self.root)
+    }
     /// Whether complete body availability is needed to rule out a candidate.
     pub fn needs_content(&self) -> bool {
         needs_content(&self.root, false)

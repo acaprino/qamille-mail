@@ -209,8 +209,12 @@ and discarded entries and the peak of bytes, never addresses or text.
 Windows notification names, for its click, and uses the network. See the
 [reader contract](../docs/specs/2026-12-27-posta-uso-quotidiano-design.md#1-precaricamento-intelligente).
 
-Saved searches persist the criteria and scope in the local profile. Opening a
-saved search resolves relative dates again and checks access to each account.
+Saved searches persist the criteria and scope in the local profile
+(`domain/saved_search.rs`, the `saved_searches` row of `meta`). `WorkspaceService`
+keeps, orders and deletes them. A stale revision is refused. The workspace snapshot
+says for each one why it cannot run now, if it cannot. The interface then opens its
+editor and runs nothing. The dates of a period and the accounts become a query when
+the search is opened. The unread count is an ordinary local `MailService::list`.
 Message rules use a shared evaluator for preview and execution. Only new arrivals
 are eligible by default. Applying a rule to older messages requires separate
 confirmation of the candidate IDs and revisions. See the

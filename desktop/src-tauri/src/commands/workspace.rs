@@ -1,5 +1,6 @@
 use crate::runtime::{DesktopState, blocking};
 use qamille::{
+    domain::saved_search::SavedSearch,
     application::{
         AppError, AppResult,
         workspace::{SenderSettings, SettingsUpdate, WorkspaceSnapshot},
@@ -109,6 +110,21 @@ pub async fn save_signature(
     // The text of the signature of a mailbox travels with it.
     state.sync.nudge();
     saved
+}
+#[tauri::command]
+pub async fn save_search(state: State<'_, DesktopState>, search: SavedSearch) -> AppResult<SavedSearch> {
+    let s = state.workspace.clone();
+    blocking(move || s.save_search(search)).await
+}
+#[tauri::command]
+pub async fn delete_search(state: State<'_, DesktopState>, id: u64, revision: u64) -> AppResult<()> {
+    let s = state.workspace.clone();
+    blocking(move || s.delete_search(id, revision)).await
+}
+#[tauri::command]
+pub async fn order_searches(state: State<'_, DesktopState>, ids: Vec<u64>) -> AppResult<()> {
+    let s = state.workspace.clone();
+    blocking(move || s.order_searches(ids)).await
 }
 #[tauri::command]
 pub async fn open_link(url: String, window: tauri::Window) -> AppResult<()> {

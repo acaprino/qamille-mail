@@ -114,6 +114,9 @@ are read when somebody asks for them.
 4. **One state for a page.** `StoreRepository::read_pinned` takes a pooled connection and
    opens a read transaction, so the rows, the totals and the messages of a page agree.
    Other reads see the last committed state.
+   A read of many messages is shared by up to four threads (`infrastructure/threads.rs`),
+   each with its own connection. For a pinned store the other connections must be at the
+   same `generation`. If the mail has changed since, the pinned one reads alone.
 5. **Until it is ready.** `glance_store.rs` and `conversation_store.rs` fill the tables of
    an existing archive in steps. Meanwhile `listing::scan` finds the same page from the
    messages, a few at a time. The tests compare the two.
@@ -297,12 +300,12 @@ See the [rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-desig
    assistant and MCP. The caller narrows the store to what it may see. The
    search then looks at the headers of those messages, a batch at a time, with
    the filters of `ParsedQuery` and the answers of the word index. It reads the
-   text of a message only when neither decides. FTS5 ranks words with BM25.
+   text of a message only when neither decides. Words without filters need nearly
+   every text, so headers and texts are then read together. FTS5 ranks words with BM25.
    Semantic ranking keeps the best passage per message among the ones that pass
    the filters. Reciprocal Rank Fusion combines the two lists. `Coverage` counts
    the messages inside the filters, those searched by words and those compared
-   by meaning. A local accelerator can be rebuilt from the stored vectors. Exact
-   search remains available independently.
+   by meaning.
 3. **Computation.** `ComputeGateway` negotiates the embedding profile with
    the server. Its adapter owns tokenization, query and document preparation,
    and supported modalities. `domain/embedding.rs` holds the profile and
@@ -324,9 +327,12 @@ See the [rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-desig
 5. **Vectors.** `vector_index.rs` keeps one SQLite database per account,
    `search-vectors/<account>.sqlite`. A row holds all the vectors of one message,
    of one space, and is replaced in one transaction. Two spaces are never
-   compared. New vectors are written only in the confirmed space, so a server
-   that changes its model waits for the person. `legacy_vectors.rs` reads the
-   files of older versions, which are moved here without embedding anything.
+   compared. A question is compared with every vector of the messages that pass the
+   filters, by a few threads. There is no approximate index: see the
+   [measures](../docs/superpowers/plans/2026-12-27-conversazioni-e-ricerca.md#evidenze-della-fase-6).
+   New vectors are written only in the confirmed space, so a server that changes
+   its model waits for the person. `legacy_vectors.rs` reads the files of older
+   versions, which are moved here without embedding anything.
 6. **Summaries.** `application/summaries.rs` writes the summaries of the
    conversations in the background, only for the accounts whose owner agreed to
    the configured service. `infrastructure/summary_store.rs` keeps them with their

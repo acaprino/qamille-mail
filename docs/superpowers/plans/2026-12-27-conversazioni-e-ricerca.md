@@ -347,8 +347,9 @@ Le sintesi sono in `app/tests/summaries.rs`, le riunioni in `app/tests/meetings.
 - **MCP.** `meeting_tools_read_canonical_versions_exclude_tombstones_and_bound_pages`
   in `app/tests/meeting_mcp.rs` copre data, trascrizione corretta, esclusione e cancellazione.
 
-**Da eseguire su Windows.** AI-11–AI-14 del [playbook](../../playbook/rubrica.md#assistente) e
-il passo sui riassunti di `desktop/tests/live/assistente.mjs`, che gira nella release.
+**Su Windows.** Il passo sui riassunti di `desktop/tests/live/assistente.mjs` è riuscito sul
+programma vero nell'[esecuzione 52168472941](https://github.com/acaprino/qamille-mail/actions/runs/52168472941).
+Restano da eseguire a mano AI-11–AI-14 del [playbook](../../playbook/rubrica.md#assistente).
 
 ## 6. Misure e decisione sull'acceleratore
 
@@ -366,27 +367,166 @@ MCP collegato. Il tempo del servizio di embedding si misura anche separatamente.
 | Ricerca vettoriale su almeno 100 domande ripetibili | Confrontare con scansione esatta sul medesimo insieme filtrato. Proposta per adottare un acceleratore, recall@10 almeno 0,95 e p95 inferiore di almeno il 20%, senza superare quote o budget di memoria. |
 | Aggiornamenti e recupero | Misurare spazio di picco, tempo di ricostruzione e costo delle modifiche. Zero fonti escluse o eliminate, inclusi casi di indice in ritardo. |
 
-- [ ] Provare un indice approssimato, per esempio HNSW, solo se la scansione esatta
+- [x] Provare un indice approssimato, per esempio HNSW, solo se la scansione esatta
   è un limite misurato. Calcolare recall@10 come frazione dei primi dieci risultati
   esatti ritrovati, usando il numero effettivo se inferiore a dieci. Provare a parte
   le query senza risultati, i filtri selettivi e gli account piccoli.
-- [ ] Eseguire E8. Registrare scelta, misure e costo su disco. Se le soglie non sono
+  → la scansione esatta non è un limite misurato, quindi l'indice non è stato provato
+- [x] Eseguire E8. Registrare scelta, misure e costo su disco. Se le soglie non sono
   raggiunte, mantenere la scansione esatta e documentare il motivo.
+  → resta la scansione esatta
+
+### Evidenze della fase 6
+
+**Decisione.** Nessun indice approssimato. Il confronto con ogni vettore è esatto, vede
+subito le modifiche e non occupa altro disco. Con 50.000 messaggi una domanda che usa
+parole e vettori richiede 0,9 s al 95° percentile, a cui segue comunque la risposta del
+modello. Un grafo HNSW di solito tiene in memoria i vettori, che qui sono da 0,2 a
+1,2 GB, e richiede una strada a parte per filtri e modifiche recenti. Conviene riconsiderarlo se le
+domande superano 2 s. In queste misure succederebbe oltre i 100.000 messaggi.
+
+**E8.** `e8_a_permitted_part_with_recent_changes_is_compared_whole_and_costs_no_inference`
+in `app/tests/embedding_contract.rs`.
+
+**Che cosa è cambiato nel codice.** Fino a quattro thread leggono i messaggi e confrontano
+i vettori. Una ricerca di sole parole legge ogni messaggio una volta. Un testo accentato
+si normalizza solo quando le sue lettere non bastano a decidere. Il test
+`the_building_ends_while_the_mail_goes_on_changing` in `app/tests/conversation_migration.rs`
+copre un difetto trovato durante le misure. Se un altro processo scriveva senza sosta, il
+confronto finale delle conversazioni poteva ripartire ogni volta. Senza la correzione la
+prova non finisce in un minuto, come mostra l'[esecuzione 52178121834](https://github.com/acaprino/qamille-mail/actions/runs/52178121834).
+
+#### Ricerca e lista
+
+Le misure sono di `app/tests/scale.rs`, su runner `windows-2022` di GitHub con 4 processori.
+Metà dei messaggi ha un testo locale di circa 2.000 caratteri con accenti. L'altra metà ha
+solo le intestazioni e l'indice. Ogni riga ha da 30 a 100 ripetizioni. Il servizio
+di embedding è simulato, quindi il suo tempo è escluso. La colonna «Prima» è il codice
+`d16b506`, nell'[esecuzione 52159653542](https://github.com/acaprino/qamille-mail/actions/runs/52159653542).
+La colonna «Dopo» è l'[esecuzione 52169337512](https://github.com/acaprino/qamille-mail/actions/runs/52169337512).
+Dove ci sono due valori vengono da due macchine dello stesso tipo.
+
+| 50.000 messaggi, 95° percentile | Prima | Dopo |
+| --- | ---: | ---: |
+| Cercare una parola | 1.931 ms | 437–612 ms |
+| Cercare due parole | 2.671 ms | 504–652 ms |
+| Una parola di un mittente | 574 ms | 311–375 ms |
+| Una parola che nessuno ha scritto | 1.909 ms | 366–462 ms |
+| Domanda con le sole parole | 2.204 ms | 417–541 ms |
+| Domanda con parole e vettori di 1.024 valori | 3.596 ms | 867 ms |
+| Domanda con parole e vettori di 256 valori | – | 1.022 ms |
+| Domanda limitata a un mittente | 567 ms | 303–373 ms |
+
+| Vettori di 1.024 valori, 95° percentile | 5.000 | 50.000 | 100.000 |
+| --- | ---: | ---: | ---: |
+| Aprire l'archivio e leggere la prima pagina | 9 ms | 14 ms | 17 ms |
+| Prima pagina, pagina successiva | 5 e 4 ms | 11 e 9 ms | 12 e 12 ms |
+| Aprire un messaggio o una conversazione | meno di 1 ms | meno di 1 ms | meno di 1 ms |
+| Cercare una parola | 46 ms | 437 ms | 865 ms |
+| Domanda con parole e vettori | 97 ms | 867 ms | 1.738 ms |
+| Salvare un messaggio cambiato | 2 ms | 2 ms | 2 ms |
+| Aggiornarne parole e vettori | 4 ms | 47 ms | 93 ms |
+| Costruire gli indici, per messaggio | 3,7 ms | 3,9 ms | 4,0 ms |
+| Posta su disco | 14 MB | 141 MB | 283 MB |
+| Indice delle parole | 8 MB | 69 MB | 129 MB |
+| Vettori di 1.024 valori, di 256 valori | 58 e 19 MB | 582 e 196 MB | 1.164 e 393 MB |
+
+- **Copertura.** Ogni ricerca guarda tutti i messaggi ammessi e risponde in una volta sola.
+  Il tempo dei primi risultati è quindi anche il tempo totale.
+- **Recupero.** Dopo un cambio di servizio ogni messaggio conserva i vettori precedenti fino
+  ai nuovi, senza un secondo indice completo. Con 50.000 messaggi ricostruire gli indici
+  richiede circa 3–4 minuti, più il tempo del servizio.
+- **Servizio di embedding.** Il modello del server, su due thread di un runner uguale,
+  impiega 89 ms per una domanda di dieci parole e 682 ms per un passaggio di 256 token, al
+  95° percentile. Lo misura `real_model_times` in `compute/src/embedder.rs`,
+  nell'[esecuzione 52155316944](https://github.com/acaprino/qamille-mail/actions/runs/52155316944).
+
+#### Avvio e memoria
+
+Le misure sono di `desktop/tests/memory-native.mjs` sull'app di release, con l'archivio
+sintetico e senza servizio di embedding, nell'[esecuzione 52173750362](https://github.com/acaprino/qamille-mail/actions/runs/52173750362).
+Gli avvii sono 30 per ogni dimensione, dal lancio alla prima riga della lista, guardata ogni
+250 ms.
+
+| Avvio | 5.000 | 50.000 | 100.000 |
+| --- | ---: | ---: | ---: |
+| Mediana | 2,1 s | 2,2 s | 2,3 s |
+| 95° percentile | 2,2 s | 2,4 s | 2,5 s |
+| Di cui la prima pagina della lista | 10 ms | 36 ms | 57 ms |
+| Conversazioni pronte dopo la prima riga, solo la prima volta | 1 s | 16 s | 32 s |
+
+| Memoria privata impegnata / in RAM dopo un minuto | 5.000 | 50.000 | 100.000 |
+| --- | ---: | ---: | ---: |
+| Finestra aperta | 236 / 199 MB | 274 / 236 MB | 236 / 198 MB |
+| Finestra aperta, assistente collegato | 241 / 194 MB | 276 / 230 MB | 255 / 201 MB |
+| Finestra chiusa | 236 / 105 MB | 275 / 125 MB | 235 / 120 MB |
+| Finestra chiusa, assistente collegato | 242 / 108 MB | 276 / 122 MB | 250 / 126 MB |
+
+La memoria non cresce con la posta. Di questi valori `Qamille.exe` impegna da 15 a 22 MB, ogni
+processo MCP da 6 a 15 MB, il resto è WebView2. Nella prova della release con 60.000 messaggi e
+la finestra chiusa `Qamille.exe` impegnava 127 e 115 MB prima della fase 2
+([52117473707](https://github.com/acaprino/qamille-mail/actions/runs/52117473707) e
+[52122233348](https://github.com/acaprino/qamille-mail/actions/runs/52122233348)), 46 MB
+nell'[esecuzione 52168472941](https://github.com/acaprino/qamille-mail/actions/runs/52168472941).
+
+**Limiti.** Nella ricerca di una parola l'obiettivo di 500 ms è raggiunto su una macchina e
+mancato di 112 ms sull'altra. I runner hanno prestazioni variabili e manca una misura su un
+PC di riferimento. Oltre i 50.000 messaggi il tempo cresce in proporzione.
 
 ## 7. Attivazione e recupero
 
-- [ ] Attivare separatamente proiezione SQLite, profilo v2, contesto, sintesi e
+- [x] Attivare separatamente proiezione SQLite, profilo v2, contesto, sintesi e
   acceleratore. Rilasciare prima il supporto sul server e poi usare la negoziazione
   dal client. Il desktop continua a funzionare con un server precedente.
-- [ ] Provare il ripristino su una copia completa e coerente di `data/`, chiudendo
+  → le conversazioni salvate valgono per ogni account da quando sono verificate, il profilo
+  da quando il server lo dichiara, le sintesi dal consenso. L'acceleratore non c'è
+- [x] Provare il ripristino su una copia completa e coerente di `data/`, chiudendo
   prima desktop e processi MCP. Conservare il percorso di riferimento nella versione
   che conosce il nuovo schema. In caso di errore disattivare la proiezione derivata,
   ricostruirla dai messaggi correnti e ripetere il confronto. Evitare di riaprire
   un vecchio `store.json` o un backup al posto dei dati più recenti.
-- [ ] Per i vettori selezionare solo una generazione valida per il profilo attivo.
+  → `app/tests/summaries.rs`, `conversation_migration.rs` e `store_migration.rs`
+- [x] Per i vettori selezionare solo una generazione valida per il profilo attivo.
   Se manca, continuare con BM25. Per l'acceleratore tornare alla scansione esatta.
   Provare riavvio a ogni passaggio e cambio di profilo durante la ripresa.
-- [ ] Eseguire le prove piccole e deterministiche in Verify su `develop`. Riservare
+  → `app/tests/embedding_contract.rs`. Senza acceleratore la scansione è già quella esatta
+- [x] Eseguire le prove piccole e deterministiche in Verify su `develop`. Riservare
   eseguibile, WebView2, corpus grandi e prove estese alla release o al flusso dedicato.
   Collegare gli esiti ai casi C1–C9 ed E1–E9, aggiornare la guida se cambia
   l'esperienza e riportare gli eventuali limiti nelle note di rilascio.
+  → la tabella dei casi è qui sotto. I limiti misurati sono nella
+  [fase 6](#evidenze-della-fase-6) e vanno nella sezione di `CHANGELOG.md` della prossima
+  versione, che si scrive con `release.mjs bump`
+
+### Evidenze della fase 7
+
+Le prove sono nell'[esecuzione 52169337512](https://github.com/acaprino/qamille-mail/actions/runs/52169337512).
+
+- **Attivazione separata.** `every_part_comes_on_its_own_and_none_is_needed` in
+  `app/tests/summaries.rs` prova le otto combinazioni di conversazioni salvate, indici e
+  sintesi. Liste, messaggi trovati e fonti della risposta restano quelli. Le sintesi
+  partono solo dopo il consenso.
+- **Server precedente.** `indexing_search_model_identity_and_mcp_with_a_remote_server` in
+  `app/tests/compute_remote.rs` indicizza e cerca con un server che ha soltanto la v1.
+  `a_profile_that_cannot_be_used_is_not_a_reason_to_ask_with_the_older_contract` in
+  `app/tests/embedding_contract.rs` esclude il passaggio alla v1 quando la v2 risponde male.
+- **Copia di `data/`.** `a_copy_of_the_folder_has_everything_and_what_is_made_from_the_mail_can_be_made_again`
+  copia la cartella ad app chiusa, cambia l'originale e apre la copia. Posta, bozze, attività,
+  promemoria, vettori e sintesi tornano senza nuove richieste. Poi elimina conversazioni,
+  indici e sintesi e li ricostruisce dai messaggi.
+- **Proiezione danneggiata.** `conversations_that_do_not_match_are_never_used_and_are_built_again_later`
+  in `app/tests/conversation_migration.rs`.
+- **Nessun ritorno al vecchio JSON.** `an_invalid_marker_cannot_switch_the_workspace_to_the_old_json`
+  in `app/tests/store_migration.rs`.
+- **Riavvii e cambio di profilo.** `e7_new_starts_and_another_service_halfway_leave_every_message_an_answer`
+  riapre l'app a ogni passaggio e cambia servizio a metà. Chi non ha ancora i vettori nuovi
+  si trova con le parole.
+
+La procedura per la persona è in [Ripristinare una copia](../../portable.md#ripristinare-una-copia).
+
+| Caso | Fase con le prove | Caso | Fase con le prove |
+| --- | --- | --- | --- |
+| C1, C2, C9 | [0 e 1](#evidenze-delle-fasi-0-e-1) | E1–E6 | [3](#evidenze-della-fase-3) |
+| C3, C4 | [2](#evidenze-della-fase-2) | E7 | [3](#evidenze-della-fase-3) e 7 |
+| C5–C7 | [4](#evidenze-della-fase-4) e [5](#evidenze-della-fase-5) | E8 | [6](#evidenze-della-fase-6) |
+| C8 | [5](#evidenze-della-fase-5) | E9 | [3](#evidenze-della-fase-3) e [4](#evidenze-della-fase-4) |

@@ -118,7 +118,9 @@ le mantiene con queste scelte.
 - **Scadenza.** Posticipi e promemoria spostano l'intera conversazione tra le viste.
   La prossima scadenza è quindi una sola per conversazione.
 - **Costruzione.** Ogni account si costruisce a lotti di 250 messaggi. Diventa
-  utilizzabile solo dopo il confronto con le regole del dominio. In caso di errore
+  utilizzabile solo dopo il confronto con le regole del dominio. Le modifiche scritte
+  durante il confronto si ripetono subito dopo, quindi la costruzione finisce anche
+  mentre l'indice o un altro processo continua a scrivere. In caso di errore
   si ricostruisce più tardi e la posta continua a essere scritta. Una ricostruzione
   assegna ID nuovi, quindi un riferimento durevole usa sempre l'ID dell'email.
 - **Gruppi molto grandi.** Oggi un gruppo si legge e si confronta per intero nella
@@ -224,7 +226,8 @@ proposte, decisioni e smentite e riporta il disaccordo se le fonti non lo risolv
 - **Una ricerca sola.** Lista, assistente e MCP usano
   [`retrieval.rs`](../../app/src/domain/retrieval.rs). Chi chiede restringe prima
   l'archivio a ciò che può vedere, quindi ciò che è escluso non viene letto,
-  ordinato né contato.
+  ordinato né contato. Con un filtro si leggono prima le sole intestazioni e poi i testi
+  dei messaggi rimasti. Con le sole parole intestazioni e testi si leggono insieme.
 - **Parole di una domanda.** Se nessun messaggio contiene tutte le parole di una
   domanda, la ricerca riprova con una qualsiasi di esse. I filtri scritti nella
   domanda restano quelli.

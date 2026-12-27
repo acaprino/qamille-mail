@@ -144,14 +144,15 @@ che renda osservabile un contenuto escluso.
   incompatibili. Una riga danneggiata toglie dalla ricerca per significato il solo
   messaggio. Un database danneggiato si conserva come `<account>.unreadable` e la
   ricerca prosegue con le parole. Nessuna cancellazione silenziosa della posta.
-- **Ricerca.** La scansione esatta a memoria limitata è il riferimento di correttezza.
-  Per raccolte grandi l'indice di vicini approssimati è un acceleratore locale
-  sostituibile, partizionato per autorizzazioni e spazio. Si applicano i filtri prima
-  della selezione dei migliori, si ricalcolano i punteggi dei candidati sui vettori
-  originali e si usa la scansione esatta per filtri non supportati, insieme troppo
-  piccolo, indice assente, obsoleto o danneggiato. Si includono le modifiche successive
-  all'ultima costruzione. Perdita o ricostruzione dell'acceleratore non richiede
-  inferenza. La scelta della libreria dipende dalle [misure del piano](../superpowers/plans/2026-12-27-conversazioni-e-ricerca.md#6-misure-e-decisione-sullacceleratore).
+- **Ricerca.** Una domanda si confronta con tutti i vettori dei messaggi che passano i
+  filtri, letti pochi alla volta da al massimo quattro thread. Il risultato è quindi
+  esatto e comprende le modifiche appena salvate. Un indice di vicini approssimati non è
+  presente: le [misure del piano](../superpowers/plans/2026-12-27-conversazioni-e-ricerca.md#evidenze-della-fase-6)
+  dicono perché e quando riconsiderarlo. Se un giorno servisse, sarebbe un acceleratore
+  locale sostituibile, partizionato per autorizzazioni e spazio e ricostruibile senza
+  inferenze. I filtri si applicherebbero prima della selezione, i punteggi si
+  ricalcolerebbero sui vettori originali e la scansione esatta coprirebbe filtri non
+  supportati, indice assente, obsoleto o danneggiato e modifiche successive.
 
 **Perché un database.** La prima stesura prevedeva file immutabili, un manifesto e
 una generazione attiva da scambiare. Una transazione SQLite dà la stessa garanzia,

@@ -79,6 +79,32 @@ credenziali.
 La cartella **backups**, se presente, contiene il precedente archivio conservato
 prima dell'azzeramento. Non viene caricato durante l'avvio normale.
 
+## Ripristinare una copia
+
+Una copia si ripristina intera, perché posta, indici, allegati e credenziali fanno
+riferimento gli uni agli altri.
+
+1. Chiudi Qamille con **Esci** e chiudi i client MCP che lo usano.
+2. Rinomina la cartella **data** attuale e conservala. Contiene la posta più recente.
+3. Metti al suo posto la cartella salvata e apri Qamille.
+
+La posta arrivata dopo la copia si scarica di nuovo dal provider. Bozze, attività e
+promemoria creati dopo restano soltanto nella cartella rinominata. I vettori della
+copia sono ancora validi e non si ricalcolano.
+
+Non ripristinare il solo `store.json`. È la posta di com'era prima del passaggio al
+database e Qamille non lo riapre al posto di `store.sqlite`.
+
+**Se il problema è un indice**, non serve una copia. Le conversazioni si
+ricostruiscono da sole dai messaggi, e nel frattempo la posta si apre e si cerca. Con
+Qamille e i client MCP chiusi puoi eliminare anche una di queste cartelle:
+
+| Cartella | Come si ricrea |
+| --- | --- |
+| `search-lexical/` | Da sola, dopo l'avvio. Per i messaggi solo online Qamille scarica di nuovo il testo. |
+| `search-vectors/` | Con **Reindicizza** in **Impostazioni → Ricerca**. Il testo torna al servizio di embedding. |
+| `conversation-summaries/` | Da sola, se i riassunti sono accesi. Il testo torna al servizio che li scrive, entro le richieste giornaliere. |
+
 ## Spostare la cartella su un altro computer o utente
 
 Sullo stesso computer e con lo stesso utente di Windows, spostare o copiare la

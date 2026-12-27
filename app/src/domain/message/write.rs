@@ -2,7 +2,8 @@
 use super::{DRAFT_ID, key, pictures};
 use crate::domain::{mail_identity::parse_recipient, model::Email};
 use lettre::{
-    Message,
+    Address, Message,
+    address::Envelope,
     message::{
         Attachment, Mailbox, MessageBuilder, MultiPart, SinglePart,
         header::{ContentType, HeaderName, HeaderValue},
@@ -43,7 +44,8 @@ pub(crate) struct Writer<'a> {
 
 impl<'a> Writer<'a> {
     pub(crate) fn new(fields: Fields<'_>, mode: Mode<'a>) -> Result<Self, String> {
-        let address = fields.from_addr.parse().map_err(|e| format!("From: {e}"))?;
+        let address: Address = fields.from_addr.parse().map_err(|e| format!("From: {e}"))?;
+        let from_address = address.clone();
         let name = fields.from_name.trim();
         let from = Mailbox::new((!name.is_empty()).then(|| name.to_owned()), address);
         let mut headers = Message::builder().from(from).subject(fields.subject.to_owned());
@@ -79,6 +81,9 @@ impl<'a> Writer<'a> {
             Mode::Export(timestamp) => {
                 let date = chrono::DateTime::from_timestamp(timestamp, 0).ok_or("Invalid message date")?;
                 headers = headers.date(date.into());
+                // A message to hidden recipients names none, and lettre asks for one that this copy never travels to.
+                let nobody = Envelope::new(None, vec![from_address]).map_err(|e| e.to_string())?;
+                headers = headers.envelope(nobody);
             }
             _ => {}
         }

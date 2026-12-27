@@ -5,6 +5,7 @@ use serde_json::Value;
 use qamille::{
     application::ports::StoreRepository,
     domain::{
+        conversation,
         emails::{Emails, MessageSource, Parts, SavedFile, Unreadable, Which},
         glance::Glance,
         indexing::{FolderProgress, IndexProgress, MessageIndexState},
@@ -17,6 +18,7 @@ use qamille::{
         outbox::{Attempt, Delivery, DeliveryStatus},
         pec::{PecInfo, PecKind, PecRecipient, PecState},
         remote_sync::{Inventory, RemoteLabel, RemoteSync, Transport, Waiting},
+        search::ParsedQuery,
         storage::{AccountStoragePolicy, StorageLimit},
         summary::SummaryConsent,
         undo::{UndoAction, UndoOperation, UndoStatus},
@@ -1786,15 +1788,18 @@ fn a_nested_write_is_refused_instead_of_deadlocking() {
 // ---------------------------------------------------------------------------
 
 use qamille::application::{
-    AppResult, ServiceContext,
+    AppError, AppResult, ServiceContext,
+    indexing::MailIndexService,
+    indexing_ports::IndexSource,
     maintenance::MaintenanceService,
     ports::{
-        AttachmentGateway, Clock, MailGateway, NullSink, OutgoingMessage, RemoteAction, SecretStore,
-        SyncBatch,
+        AttachmentGateway, Clock, MailGateway, NullSink, OutgoingMessage, RemoteAction, SearchGateway, SearchReport,
+        SecretStore, SyncBatch,
     },
+    storage::AccountStorageService,
 };
 use qamille::infrastructure::repository::MemoryRepository;
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
 /// Two repositories on one file are two processes for SQLite: separate write
 /// slots, separate pools. With `busy_timeout` at zero every collision surfaces
@@ -1895,6 +1900,10 @@ struct CountingRepository {
     reconciles: AtomicUsize,
     inside: AtomicUsize,
     widest: AtomicUsize,
+    /// The next `reconcile_storage` panics.
+    breaks: AtomicBool,
+    /// What the conversations do at their next steps: `None` panics.
+    conversations: std::sync::Mutex<Vec<Option<AppResult<bool>>>>,
 }
 impl CountingRepository {
     fn new(store: Store) -> Arc<Self> {
@@ -1903,6 +1912,8 @@ impl CountingRepository {
             reconciles: AtomicUsize::new(0),
             inside: AtomicUsize::new(0),
             widest: AtomicUsize::new(0),
+            breaks: AtomicBool::new(false),
+            conversations: std::sync::Mutex::default(),
         })
     }
 }
@@ -1915,11 +1926,16 @@ impl StoreRepository for CountingRepository {
     }
     fn reconcile_storage(&self) -> AppResult<()> {
         self.reconciles.fetch_add(1, SeqCst);
+        assert!(!self.breaks.swap(false, SeqCst), "the index broke");
         self.widest.fetch_max(self.inside.fetch_add(1, SeqCst) + 1, SeqCst);
         thread::sleep(Duration::from_millis(20)); // an overlap becomes observable
         let result = self.inner.reconcile_storage();
         self.inside.fetch_sub(1, SeqCst);
         result
+    }
+    fn maintain_conversations(&self, _: i64) -> AppResult<bool> {
+        let next = self.conversations.lock().unwrap().pop();
+        next.unwrap_or(Some(Ok(false))).expect("the rules of the conversations broke")
     }
 }
 
@@ -1964,7 +1980,10 @@ impl MailGateway for StubMail {
 }
 
 fn maintenance_context() -> (Arc<ServiceContext>, Arc<CountingRepository>) {
-    let repository = CountingRepository::new(sample_store());
+    context_of(sample_store())
+}
+fn context_of(store: Store) -> (Arc<ServiceContext>, Arc<CountingRepository>) {
+    let repository = CountingRepository::new(store);
     let context = Arc::new(ServiceContext { compute: std::sync::Arc::new(qamille::infrastructure::fake_compute::FakeCompute::default()),
         repository: Arc::clone(&repository) as Arc<dyn StoreRepository>,
         mail: Arc::new(StubMail),
@@ -2018,6 +2037,24 @@ fn maintenance_passes_run_reconcile_serialized_and_on_schedule() {
     // The thread sleeps on the deadline instead of polling.
     maintenance.wait_until_due();
     assert!(maintenance.next_due().is_none(), "the interval elapsed: a pass is due");
+}
+
+#[test]
+fn a_pass_that_breaks_is_not_the_last_one_and_its_errors_are_told() {
+    let (context, repository) = maintenance_context();
+    let maintenance = MaintenanceService::new(context);
+    let breaks = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| maintenance.run_once())).is_err();
+    repository.breaks.store(true, SeqCst);
+    assert!(breaks());
+    assert!(maintenance.next_due().is_some(), "it does not start again at once");
+    // The last one comes first.
+    let refused = AppError::storage("Mail database: disk I/O error");
+    *repository.conversations.lock().unwrap() = vec![Some(Ok(true)), Some(Err(refused)), None];
+    assert!(breaks());
+    assert_eq!(maintenance.run_once().unwrap_err().message, "Mail database: disk I/O error");
+    maintenance.run_once().unwrap();
+    assert!(repository.conversations.lock().unwrap().is_empty(), "every step after the panic was done");
+    assert_eq!(repository.reconciles.load(SeqCst), 4);
 }
 
 /// Gate G1: the undo retry columns reached the schema file while the recorded
@@ -2638,7 +2675,7 @@ fn a_list_read_on_demand_does_what_a_list_in_memory_does() {
                     }
                     _ => assert_eq!(lazy.by_id(id), whole.by_id(id)),
                 }
-                let (keys, other) = ([format!("m{id}@example.com")], mailbox_email(id));
+                let (keys, other) = ([format!("m{id}@example.com")].into(), mailbox_email(id));
                 let kinds =
                     [Which::All, Which::Folder("Inbox"), Which::Timed, Which::Linked(&keys), Which::Global(&[500, 1_000]), Which::Same(&other)];
                 for which in kinds {
@@ -2659,29 +2696,56 @@ fn a_list_read_on_demand_does_what_a_list_in_memory_does() {
     }
 }
 
+/// An archive that lists its messages and can read none.
+struct Broken;
+impl MessageSource for Broken {
+    fn ids(&self, _: Option<&[u32]>, _: &Which) -> Result<Vec<u64>, Unreadable> {
+        Ok(vec![1])
+    }
+    fn load(&self, _: &[u64], _: Parts) -> Result<Vec<Email>, Unreadable> {
+        Err(Unreadable("no disk".into()))
+    }
+    fn all(&self) -> Result<Vec<Email>, Unreadable> {
+        Err(Unreadable("no disk".into()))
+    }
+    fn glances(&self, _: Option<&[u32]>, _: &mut dyn FnMut(&Glance)) -> Result<bool, Unreadable> {
+        Err(Unreadable("no disk".into()))
+    }
+    fn files(&self, _: Option<&[u32]>) -> Result<Vec<SavedFile>, Unreadable> {
+        Err(Unreadable("no disk".into()))
+    }
+    fn labels(&self, _: Option<&[u32]>) -> Result<Vec<String>, Unreadable> {
+        Err(Unreadable("no disk".into()))
+    }
+}
+
 #[test]
-fn a_list_that_could_not_read_a_message_or_holds_an_id_twice_is_not_written() {
-    struct Broken;
-    impl MessageSource for Broken {
-        fn ids(&self, _: Option<&[u32]>, _: &Which) -> Result<Vec<u64>, Unreadable> {
-            Ok(vec![1])
-        }
-        fn load(&self, _: &[u64], _: Parts) -> Result<Vec<Email>, Unreadable> {
-            Err(Unreadable("no disk".into()))
-        }
-        fn all(&self) -> Result<Vec<Email>, Unreadable> {
-            Err(Unreadable("no disk".into()))
-        }
-        fn glances(&self, _: Option<&[u32]>, _: &mut dyn FnMut(&Glance)) -> Result<bool, Unreadable> {
-            Err(Unreadable("no disk".into()))
-        }
-        fn files(&self, _: Option<&[u32]>) -> Result<Vec<SavedFile>, Unreadable> {
-            Err(Unreadable("no disk".into()))
-        }
-        fn labels(&self, _: Option<&[u32]>) -> Result<Vec<String>, Unreadable> {
-            Err(Unreadable("no disk".into()))
+fn mail_that_cannot_be_read_is_an_error_and_never_an_empty_mailbox() {
+    struct NoServer;
+    impl IndexSource for NoServer {
+        fn folders(&self, _: &Account) -> AppResult<Vec<FolderProgress>> {
+            Ok(vec![])
         }
     }
+    impl SearchGateway for NoServer {
+        fn search(&self, _: &Store, _: &ParsedQuery, _: usize) -> AppResult<SearchReport> {
+            Ok(SearchReport::default())
+        }
+        fn installed(&self) -> bool {
+            false
+        }
+    }
+    let accounts = vec![Account { id: 1, ..Default::default() }];
+    let store = || Store { accounts: accounts.clone(), emails: Emails::archived(Arc::new(Broken)), ..Default::default() };
+    let anchor = Email { id: 1, account_id: 1, message_id: "<m1@example.com>".into(), ..Default::default() };
+    assert_eq!(conversation::thread(&store(), &anchor).err(), Some(Unreadable("no disk".into())));
+    assert!(AccountStorageService::new(context_of(store()).0).get(1).is_err());
+    let index = MailIndexService::new(context_of(store()).0, Arc::new(NoServer), Arc::new(NoServer));
+    assert!(index.status().is_err());
+}
+
+#[test]
+fn a_list_that_could_not_read_a_message_or_holds_an_id_twice_is_not_written() {
     let source: Arc<dyn MessageSource> = Arc::new(Broken);
     let list = Emails::archived(source.clone());
     assert!(list.by_id(1).is_none());

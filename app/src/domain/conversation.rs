@@ -56,36 +56,30 @@ pub fn conversation_ids<E: std::borrow::Borrow<Email>>(emails: &[E]) -> HashMap<
 /// the others.
 pub fn members(emails: &Emails, anchor: &Email, parts: Parts) -> Result<Vec<SharedEmail>, Unreadable> {
     let account = Some(anchor.account_id);
-    let mut keys: Vec<String> = link_keys(&anchor.message_id, &anchor.thread_id).map(str::to_owned).collect();
-    if keys.is_empty() {
+    let mut new: BTreeSet<String> = link_keys(&anchor.message_id, &anchor.thread_id).map(str::to_owned).collect();
+    if new.is_empty() {
         return emails.pick(&[anchor.id], parts);
     }
-    let mut asked = 0;
+    let mut keys = BTreeSet::new();
     let mut rounds = 0;
-    let mut found = Vec::new();
-    while asked < keys.len() {
-        let new = keys[asked..].to_vec();
-        asked = keys.len();
+    loop {
         rounds += 1;
-        found = emails.select(account, Which::Linked(&new), parts, |_| true)?;
-        for email in &found {
-            for link in link_keys(&email.message_id, &email.thread_id) {
-                if !keys.iter().any(|key| key == link) {
-                    keys.push(link.to_owned());
-                }
-            }
+        let found = emails.select(account, Which::Linked(&new), parts, |_| true)?;
+        keys.append(&mut new);
+        let links = found.iter().flat_map(|email| link_keys(&email.message_id, &email.thread_id));
+        new.extend(links.filter(|link| !keys.contains(*link)).map(str::to_owned));
+        if new.is_empty() {
+            // Every member has one of the keys: asked for together, they come in order.
+            return if rounds == 1 { Ok(found) } else { emails.select(account, Which::Linked(&keys), parts, |_| true) };
         }
     }
-    // Every member has one of the keys: asked for together, they come in order.
-    if rounds == 1 { Ok(found) } else { emails.select(account, Which::Linked(&keys), parts, |_| true) }
 }
 
 /// Every message of the conversation of `anchor`, in the order it was written.
-pub fn thread(store: &Store, anchor: &Email) -> Vec<Email> {
-    let mut emails: Vec<Email> =
-        store.emails.note(members(&store.emails, anchor, Parts::Whole)).into_iter().map(Email::from).collect();
+pub fn thread(store: &Store, anchor: &Email) -> Result<Vec<Email>, Unreadable> {
+    let mut emails: Vec<Email> = members(&store.emails, anchor, Parts::Whole)?.into_iter().map(Email::from).collect();
     emails.sort_by_key(|e| (e.date, e.id));
-    emails
+    Ok(emails)
 }
 
 /// A list the person opens (`MailQuery::folder`). The messages it holds are the only ones its

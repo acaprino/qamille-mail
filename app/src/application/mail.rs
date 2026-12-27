@@ -1298,7 +1298,7 @@ impl MailService {
         let anchor = store
             .email(id)
             .ok_or_else(|| AppError::missing("Message"))?;
-        Ok(conversation::thread(&store, anchor))
+        Ok(conversation::thread(&store, anchor)?)
     }
     /// The other messages of the conversation a list row stands for, in the same tree order as
     /// the row's own `replies`; this is how the ones beyond `REPLY_CAP` are read. `limit` is
@@ -1349,7 +1349,7 @@ impl MailService {
         let anchor = store
             .email(id)
             .ok_or_else(|| AppError::missing("Message"))?;
-        let local = conversation::thread(&store, anchor);
+        let local = conversation::thread(&store, anchor)?;
         let account = store
             .account(anchor.account_id)
             .ok_or_else(|| AppError::missing("Account"))?;

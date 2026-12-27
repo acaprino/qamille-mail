@@ -905,7 +905,7 @@ impl Store {
     pub fn signature_for_reply(&self, e: &Email) -> Option<u64> {
         let flat = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
         let own = self.account(e.account_id).map(|a| a.email.to_lowercase()).unwrap_or_default();
-        let thread = [super::message::key(&e.thread_id).to_string()];
+        let thread = [super::message::key(&e.thread_id).to_string()].into();
         let mine = self.emails.select(Some(e.account_id), Which::Linked(&thread), Parts::Whole, |m| {
             m.id != e.id && !m.thread_id.is_empty() && m.thread_id == e.thread_id
                 && (m.from_addr.to_lowercase() == own || (m.folder == "Sent" && m.from_addr.is_empty()))

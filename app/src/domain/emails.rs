@@ -91,7 +91,7 @@ pub enum Which<'a> {
     /// With this exact label.
     Labelled(&'a str),
     /// With one of these Message-IDs, or in one of these threads (`conversation::link_keys`).
-    Linked(&'a [String]),
+    Linked(&'a BTreeSet<String>),
     /// With one of these Gmail identities.
     Global(&'a [u64]),
     /// Still at the provider for what is known here, by its identity, and not seen there by this inventory
@@ -108,8 +108,7 @@ impl Which<'_> {
             Self::Timed => email.snoozed_until.is_some() || email.reminder_at.is_some(),
             Self::Pinned => email.pinned,
             Self::Labelled(label) => email.labels.iter().any(|own| own == label),
-            Self::Linked(keys) => super::conversation::link_keys(&email.message_id, &email.thread_id)
-                .any(|link| keys.iter().any(|key| key == link)),
+            Self::Linked(keys) => super::conversation::link_keys(&email.message_id, &email.thread_id).any(|link| keys.contains(link)),
             Self::Global(ids) => email.remote_global_id.is_some_and(|id| ids.contains(&id)),
             Self::Unseen(generation) => {
                 email.remote_global_id.is_some() && !email.remote_deleted && email.remote_generation != *generation

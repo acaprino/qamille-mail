@@ -14,7 +14,10 @@ use qamille::{
         maintenance::MaintenanceService,
         ports::*,
     },
-    domain::conversation::{View, conversation_ids, list_order},
+    domain::{
+        conversation::{View, conversation_ids, list_order},
+        listing::{self, List, Range},
+    },
     infrastructure::{
         fake_compute::{FakeCompute, Inferences},
         gateways::LocalSearch,
@@ -526,10 +529,42 @@ fn a_snooze_that_ends_moves_the_conversation_without_new_mail() {
 }
 
 #[test]
+fn a_new_account_has_its_conversations_with_its_first_messages() {
+    let (scratch, repository) = ready(&sample::store());
+    let account = |id: u32| Account { id, email: format!("nuova-{id}@example.invalid"), ..Default::default() };
+    let messages = |account: u32, first: u64, count: u64| {
+        (first..first + count).map(move |id| {
+            let answers = if id % 3 == 0 { String::new() } else { format!("nuova-{}@x", id - 1) };
+            mail(id, account, "Inbox", &format!("nuova-{id}@x"), &answers, NOW - id as i64 % 1_000)
+        })
+    };
+    change(&repository, |store| store.accounts.extend([account(3), account(4)]));
+    change(&repository, |store| store.emails.extend(messages(3, 40_000, 30)));
+    // No maintenance ran: the lists of all accounts still read the saved rows.
+    assert_eq!(states(&scratch.db())[&3], ("ready".to_string(), 1));
+    let store = repository.read().unwrap();
+    let list = List { view: View::Inbox, threads: true, now: NOW };
+    let page = listing::page(&store.emails, None, &list, &Range { limit: 50, ..Default::default() }).unwrap();
+    let kept = |row: &listing::Listed| row.conversation.as_ref().is_some_and(|found| found.revision.contains('.'));
+    assert!(!page.rows.is_empty() && page.rows.iter().all(kept), "every message was read");
+    assert_saved(&scratch.db(), &store, NOW);
+    change(&repository, |store| store.emails.extend(messages(3, 40_030, 5)));
+    assert_saved(&scratch.db(), &repository.read().unwrap(), NOW);
+
+    // So many at once would hold the write: the maintenance makes them.
+    change(&repository, |store| store.emails.extend(messages(4, 50_000, 1_001)));
+    assert!(!states(&scratch.db()).contains_key(&4));
+    build(&repository, NOW, 250);
+    assert_saved(&scratch.db(), &repository.read().unwrap(), NOW);
+}
+
+#[test]
 fn the_maintenance_builds_the_conversations_without_a_server() {
     let scratch = Scratch::new();
     let repository = Arc::new(SqliteStoreRepository::open(scratch.db()).unwrap());
     save(repository.as_ref(), &sample::store());
+    as_version_nine(&scratch.db());
+    let repository = Arc::new(SqliteStoreRepository::open(scratch.db()).unwrap());
     let maintenance = MaintenanceService::new(context(repository.clone(), NOW));
     assert!(saved(&scratch.db()).is_empty());
     maintenance.run_once().unwrap();

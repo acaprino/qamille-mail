@@ -132,9 +132,10 @@ fn ancestors(store: &Store, parent: &Email) -> Vec<String> {
         // Its References name everything above it, also what is not saved here: only a message without them
         // (sent from here, or saved before they were kept) is followed through its own parent.
         let followed = email.references.is_empty() && chain.len() > known && chain.len() < LONGEST_CHAIN;
-        let above = [bare(&email.in_reply_to).to_owned()];
+        let above = bare(&email.in_reply_to);
+        let link = [above.to_owned()].into();
         let found = followed
-            .then(|| store.emails.select(Some(parent.account_id), Which::Linked(&above), Parts::Heads, |e| bare(&e.message_id) == above[0]));
+            .then(|| store.emails.select(Some(parent.account_id), Which::Linked(&link), Parts::Heads, |e| bare(&e.message_id) == above));
         message = found.and_then(|found| store.emails.note(found).into_iter().next());
     }
     if chain.len() > LONGEST_CHAIN {

@@ -145,6 +145,7 @@ pub fn call(store: &mut Store, name: &str, a: &Value) -> Result<(String, bool), 
             crate::infrastructure::search_support::resolve_region(&mut display);
             let e = display.email(id).ok_or("No such email")?;
             let thread: Vec<String> = crate::domain::conversation::thread(&display, e)
+                .map_err(|error| error.0)?
                 .iter()
                 .filter(|o| o.id != e.id)
                 .map(|o| actions::email_text(&display, o, true))

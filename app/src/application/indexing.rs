@@ -143,7 +143,7 @@ impl MailIndexService {
         // index artifacts remain available. Recovery can invalidate it here.
         self.context.repository.reconcile_storage()?;
         let store = self.context.read_shared()?;
-        Ok(store
+        let accounts = store
             .accounts
             .iter()
             // Certified mail is whole on this computer: the search reads it without an index.
@@ -152,7 +152,10 @@ impl MailIndexService {
                 vectors: self.search.vector_coverage(account.id),
                 ..self.account_status(&store, account, self.words_only.load(Ordering::Relaxed))
             })
-            .collect())
+            .collect();
+        // Mail that could not be read would count as an empty mailbox.
+        store.emails.check()?;
+        Ok(accounts)
     }
     /// One account's status, from the store alone. `status()` and the
     /// `IndexProgress` emission share it, so an announced percent can never

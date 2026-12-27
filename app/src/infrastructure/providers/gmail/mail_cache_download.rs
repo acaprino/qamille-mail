@@ -328,7 +328,7 @@ fn fetch_policy_extended<T: Read + Write>(
                         let is_copy = |old: &Email| old.account_id == account.id
                             && old.message_id == email.message_id
                             && !old.remote_content_hash.is_empty();
-                        let id = [crate::domain::conversation::normalize_id(&email.message_id).to_owned()];
+                        let id = [crate::domain::conversation::normalize_id(&email.message_id).to_owned()].into();
                         output.iter().any(is_copy)
                             || !request.known.ids(Some(account.id), Which::Linked(&id), is_copy).map_err(|error| error.0)?.is_empty()
                     };

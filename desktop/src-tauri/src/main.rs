@@ -494,8 +494,11 @@ fn setup_app(
         .name("qamille-maintenance".into())
         .spawn(move || loop {
             maintenance.wait_until_due();
-            if let Err(error) = maintenance.run_once() {
-                notices::say(&maintenance_handle, error.message);
+            // As for the index: whatever happens inside one pass, the thread survives.
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| maintenance.run_once())) {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => notices::say(&maintenance_handle, error.message),
+                Err(_) => notices::say(&maintenance_handle, "Maintenance of the mail archive hit an unexpected error and will continue."),
             }
             if let Err(error) = qamille::mcp::server::prune_managed_files(maintenance_repository.as_ref()) {
                 native_feel::report(&format!("MCP file cleanup: {}", error.code));
@@ -542,7 +545,10 @@ fn setup_app(
                         native_feel::report(&format!("Conversation summaries: {}", error.code));
                         false
                     }
-                    Err(_) => false,
+                    Err(_) => {
+                        native_feel::report("Conversation summaries: unexpected error");
+                        false
+                    }
                 };
                 if worked {
                     let _ = summary_handle.emit("summaries-changed", ());

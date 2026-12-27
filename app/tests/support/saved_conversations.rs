@@ -229,7 +229,8 @@ pub fn as_version_ten(db: &Path) {
         .unwrap();
 }
 
-/// `db` as the version before the conversations left it: the same mail, none of the new tables.
+/// `db` as the version before the conversations left it: the same mail, none of the new tables and no free page
+/// where they were.
 pub fn as_version_nine(db: &Path) {
     as_version_ten(db);
     Connection::open(db)
@@ -238,7 +239,8 @@ pub fn as_version_nine(db: &Path) {
             "DROP TABLE conversation_rows; DROP TABLE conversation_keys; DROP TABLE conversation_members;
              DROP TABLE conversations; DROP TABLE conversation_state; DROP TABLE index_jobs;
              DROP INDEX emails_by_account;
-             UPDATE meta SET value = '9' WHERE name = 'schema_version';",
+             UPDATE meta SET value = '9' WHERE name = 'schema_version';
+             VACUUM;",
         )
         .unwrap();
 }

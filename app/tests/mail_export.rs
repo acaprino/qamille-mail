@@ -83,12 +83,13 @@ fn conversation_follows_parent_links_across_folders_without_merging_accounts_or_
     store.emails = vec![last.clone(), reply, email(5, "", ""), other_account, root].into();
     assert_eq!(
         conversation::thread(&store, &last)
+            .unwrap()
             .iter()
             .map(|e| e.id)
             .collect::<Vec<_>>(),
         vec![1, 2, 3]
     );
-    assert_eq!(conversation::thread(&store, &store.emails[2]).len(), 1);
+    assert_eq!(conversation::thread(&store, &store.emails[2]).unwrap().len(), 1);
 }
 
 /// The conversations of `emails`, each as the ids of its messages.

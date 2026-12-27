@@ -25,6 +25,12 @@ CREATE TABLE IF NOT EXISTS message_glances (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS message_glances_timed ON message_glances (account_id, id)
     WHERE snoozed_until IS NOT NULL OR reminder_at IS NOT NULL;
+-- The pinned messages (4) and the tasks (8): `glance::mark`.
+CREATE INDEX IF NOT EXISTS message_glances_kept ON message_glances (account_id, id) WHERE marks & 12 <> 0;
+-- A folder message by message, in the order of its list (`list_store`). The last columns are what the
+-- list and its totals look at, so that they read only the index.
+CREATE INDEX IF NOT EXISTS message_glances_in_order ON message_glances
+    (account_id, folder COLLATE NOCASE, COALESCE(returned_at, date) DESC, (id < 0) DESC, id DESC, marks, snoozed_until, reminder_at);
 
 -- The files on disk that the messages name.
 CREATE INDEX IF NOT EXISTS attachments_on_disk ON attachments (email_id, path, size) WHERE path IS NOT NULL;

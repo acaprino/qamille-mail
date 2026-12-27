@@ -53,6 +53,18 @@ pub fn build(repository: &SqliteStoreRepository, now: i64, batch: usize) -> usiz
     steps
 }
 
+/// The first part of the building, the messages at a glance: the steps that follow make the conversations.
+pub fn glanced(repository: &SqliteStoreRepository, db: &Path) {
+    let raw = Connection::open(db).unwrap();
+    while glances_state(&raw).as_deref().is_some_and(|state| !state.ends_with(":ready")) {
+        assert!(repository.conversation_step(0, 500).unwrap());
+    }
+}
+/// How far the messages at a glance got: the version of the rules and `ready` or the last message done.
+pub fn glances_state(raw: &Connection) -> Option<String> {
+    raw.query_row("SELECT value FROM meta WHERE name = 'message_glances'", [], |row| row.get(0)).ok()
+}
+
 /// head, date, section, pinned, done, messages, unread, attachments
 pub type Row = (u64, i64, String, bool, bool, i64, i64, i64);
 
@@ -205,8 +217,21 @@ pub fn version(db: &Path) -> String {
     Connection::open(db).unwrap().query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0)).unwrap()
 }
 
+/// `db` as the first version with the conversations left it: without the messages at a glance.
+pub fn as_version_ten(db: &Path) {
+    Connection::open(db)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE message_glances; DROP INDEX attachments_on_disk; DROP INDEX emails_by_global_id; DROP INDEX emails_by_content;
+             DELETE FROM meta WHERE name = 'message_glances';
+             UPDATE meta SET value = '10' WHERE name = 'schema_version';",
+        )
+        .unwrap();
+}
+
 /// `db` as the version before the conversations left it: the same mail, none of the new tables.
 pub fn as_version_nine(db: &Path) {
+    as_version_ten(db);
     Connection::open(db)
         .unwrap()
         .execute_batch(

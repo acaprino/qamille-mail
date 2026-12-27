@@ -15,6 +15,7 @@
 //! belongs to small stores and to the few jobs that really need the whole mailbox.
 use super::{
     glance::{Glance, mark},
+    listing::{Conversation, List, Place, Rows},
     mail_identity::same_message,
     model::Email,
     storage::EmailDiff,
@@ -86,6 +87,7 @@ pub enum Which<'a> {
     Folder(&'a str),
     /// With a snooze or a reminder.
     Timed,
+    Pinned,
     /// With this exact label.
     Labelled(&'a str),
     /// With one of these Message-IDs, or in one of these threads (`conversation::link_keys`).
@@ -101,6 +103,7 @@ impl Which<'_> {
             Self::All => true,
             Self::Folder(folder) => email.folder == *folder,
             Self::Timed => email.snoozed_until.is_some() || email.reminder_at.is_some(),
+            Self::Pinned => email.pinned,
             Self::Labelled(label) => email.labels.iter().any(|own| own == label),
             Self::Linked(keys) => super::conversation::link_keys(&email.message_id, &email.thread_id)
                 .any(|link| keys.iter().any(|key| key == link)),
@@ -144,6 +147,31 @@ pub trait MessageSource: Send + Sync {
     fn files(&self, accounts: Option<&[u32]>) -> Result<Vec<SavedFile>, Unreadable>;
     /// The labels of the messages of `accounts`, each one once.
     fn labels(&self, accounts: Option<&[u32]>) -> Result<Vec<String>, Unreadable>;
+    /// Whether the archive keeps the lists of `accounts` beside their messages, and they are complete:
+    /// until then `rows` finds nothing, and the two that follow may not know a message.
+    fn keeps_lists(&self, _accounts: Option<&[u32]>) -> Result<bool, Unreadable> {
+        Ok(false)
+    }
+    /// The first `count` rows of `list` after `after`, for each of `accounts`, and what the whole list
+    /// counts, without the messages `apart` and, by conversation, without the conversations they are in.
+    fn rows(
+        &self,
+        _accounts: Option<&[u32]>,
+        _list: &List,
+        _after: Option<Place>,
+        _count: usize,
+        _apart: &[u64],
+    ) -> Result<Option<Rows>, Unreadable> {
+        Ok(None)
+    }
+    /// The number of the conversation of each of these messages.
+    fn conversations_of(&self, _ids: &[u64]) -> Result<HashMap<u64, i64>, Unreadable> {
+        Ok(HashMap::new())
+    }
+    /// The conversations with these numbers, in this order, without the ones that ended.
+    fn conversations(&self, _numbers: &[i64]) -> Result<Vec<(i64, Conversation)>, Unreadable> {
+        Ok(Vec::new())
+    }
 }
 
 /// Messages read at a time by `Emails::visit`.
@@ -239,6 +267,10 @@ impl Archive {
     fn sees(&self, email: &Email) -> bool {
         self.only.as_ref().is_none_or(|only| only.contains(&email.account_id))
     }
+    /// The changed and added messages that may be seen, of `account` (`None`: of all), in no order.
+    fn changed(&self, account: Option<u32>) -> impl Iterator<Item = &SharedEmail> {
+        self.touched.values().filter(move |email| self.sees(email) && account.is_none_or(|id| id == email.account_id))
+    }
     /// The message as it is in the archive, whatever was done to it since.
     fn original(&self, id: u64) -> Result<Option<&SharedEmail>, Unreadable> {
         if let Some(found) = self.found.get(id) {
@@ -254,9 +286,9 @@ impl Archive {
             .iter()
             .filter(|email| !self.removed.contains_key(&email.id))
             .map(|email| self.touched.get(&email.id).unwrap_or(email).clone())
-            .filter(|email| self.sees(email))
             .collect();
         list.extend(self.added.iter().filter_map(|id| self.touched.get(id).cloned()));
+        list.retain(|email| self.sees(email));
         list
     }
 }
@@ -337,12 +369,30 @@ impl Emails {
         })
     }
 
+    /// What a page of a list takes from an archive (`listing::page`): the archive, the accounts to look at
+    /// and the messages changed here. `None` when there is no archive, and when a message came, went or
+    /// changed its links: the conversations the archive keeps are not the ones of this list any more.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn kept_lists(
+        &self,
+        account: Option<u32>,
+    ) -> Option<(&dyn MessageSource, Option<Vec<u32>>, Vec<&SharedEmail>)> {
+        let archive = self.in_archive().filter(|archive| archive.added.is_empty() && archive.removed.is_empty())?;
+        let links = |email: &SharedEmail| (email.account_id, email.message_id.clone(), email.thread_id.clone());
+        let same = |email: &SharedEmail| archive.found.get(email.id).is_some_and(|was| links(was) == links(email));
+        archive
+            .touched
+            .values()
+            .all(same)
+            .then(|| (&*archive.source, archive.accounts(account), archive.changed(account).collect()))
+    }
+
     pub fn by_id(&self, id: u64) -> Option<&SharedEmail> {
         let Some(archive) = self.in_archive() else {
             return self.list().iter().find(|email| email.id == id);
         };
         if let Some(email) = archive.touched.get(&id) {
-            return Some(email);
+            return Some(email).filter(|email| archive.sees(email));
         }
         if archive.removed.contains_key(&id) {
             return None;
@@ -368,7 +418,7 @@ impl Emails {
     }
 
     /// Every message of `account` (`None`: of all) that is among `which`, in store order except for the
-    /// ones changed or added since they were read, which may come last. `each` returns whether to go on.
+    /// ones added since, or that a change put among them, which come last. `each` returns whether to go on.
     /// The messages pass by a few at a time: nothing is kept.
     pub fn walk(
         &self,
@@ -386,17 +436,24 @@ impl Emails {
             }
             return Ok(());
         };
-        let mut ids = archive.source.ids(archive.accounts(account).as_deref(), &which)?;
-        ids.retain(|id| archive.untouched(*id));
+        let ids = archive.source.ids(archive.accounts(account).as_deref(), &which)?;
+        let mut changed: HashMap<u64, &SharedEmail> =
+            archive.changed(account).filter(|email| holds(email)).map(|email| (email.id, email)).collect();
         for ids in ids.chunks(BATCH) {
-            for email in archive.source.load(ids, parts)? {
-                if archive.sees(&email) && holds(&email) && !each(&SharedEmail::from(email)) {
+            let saved: Vec<u64> = ids.iter().copied().filter(|id| archive.untouched(*id)).collect();
+            let mut saved = archive.source.load(&saved, parts)?.into_iter().peekable();
+            for id in ids {
+                let on = match saved.next_if(|email| email.id == *id) {
+                    Some(email) => !(archive.sees(&email) && holds(&email)) || each(&email.into()),
+                    None => changed.remove(id).is_none_or(|email| each(email)),
+                };
+                if !on {
                     return Ok(());
                 }
             }
         }
         // In the order of their ids, the order in which messages arrive.
-        let mut touched: Vec<&SharedEmail> = archive.touched.values().filter(|email| holds(email)).collect();
+        let mut touched: Vec<&SharedEmail> = changed.into_values().collect();
         touched.sort_unstable_by_key(|email| email.id);
         for email in touched {
             if !each(email) {
@@ -458,7 +515,8 @@ impl Emails {
                 let saved: Vec<u64> = ids.iter().copied().filter(|id| archive.untouched(*id)).collect();
                 let saved = archive.source.load(&saved, parts)?.into_iter().map(|email| (email.id, SharedEmail::from(email)));
                 found.extend(saved.filter(|(_, email)| archive.sees(email)));
-                found.extend(ids.iter().filter_map(|id| Some((*id, archive.touched.get(id)?.clone()))));
+                let changed = ids.iter().filter_map(|id| archive.touched.get(id)).filter(|email| archive.sees(email));
+                found.extend(changed.map(|email| (email.id, email.clone())));
             }
         }
         Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
@@ -493,9 +551,7 @@ impl Emails {
         if !kept {
             return self.visit(account, Which::All, Parts::Whole, |email| each(&Glance::of(email)));
         }
-        for email in archive.touched.values().filter(|email| account.is_none_or(|id| id == email.account_id)) {
-            each(&Glance::of(email));
-        }
+        archive.changed(account).for_each(|email| each(&Glance::of(email)));
         Ok(())
     }
     /// The account of every message whose content is here, by id: what the search index can keep.
@@ -515,13 +571,13 @@ impl Emails {
                 Some(SavedFile { account_id: email.account_id, email_id: email.id, path: file.path.clone()?, size: file.size })
             })
         }
-        let holds = |email: &&SharedEmail| account.is_none_or(|id| id == email.account_id);
         let Some(archive) = self.in_archive() else {
-            return Ok(self.list().iter().filter(holds).flat_map(named).collect());
+            let these = self.list().iter().filter(|email| account.is_none_or(|id| id == email.account_id));
+            return Ok(these.flat_map(named).collect());
         };
         let mut files = archive.source.files(archive.accounts(account).as_deref())?;
         files.retain(|file| archive.untouched(file.email_id));
-        files.extend(archive.touched.values().filter(holds).flat_map(named));
+        files.extend(archive.changed(account).flat_map(named));
         Ok(files)
     }
     /// The labels in use, in alphabetical order. One that a change took from its last message is still
@@ -533,7 +589,7 @@ impl Emails {
                 .source
                 .labels(archive.only.as_deref())?
                 .into_iter()
-                .chain(archive.touched.values().flat_map(|email| &email.labels).cloned())
+                .chain(archive.changed(None).flat_map(|email| &email.labels).cloned())
                 .collect(),
         };
         Ok(labels.into_iter().collect())
@@ -597,13 +653,13 @@ impl Emails {
         }
         let mut slots = withheld.slots;
         if let Some(archive) = self.archive.as_deref_mut().filter(|archive| archive.only.is_some()) {
-            // The list was read while it was restricted.
+            // The list was read while it was restricted: the others are as they were changed before.
             let only = archive.only.take().unwrap_or_default();
-            slots = archive
-                .saved
-                .get()
-                .into_iter()
-                .flatten()
+            let saved = archive.saved.get().into_iter().flatten().filter(|email| !archive.removed.contains_key(&email.id));
+            let added = archive.added.iter().filter_map(|id| archive.touched.get(id));
+            slots = saved
+                .map(|email| archive.touched.get(&email.id).unwrap_or(email))
+                .chain(added)
                 .map(|email| if only.contains(&email.account_id) { Err(email.id) } else { Ok(email.clone()) })
                 .collect();
         }

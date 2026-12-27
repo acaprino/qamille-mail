@@ -33,7 +33,7 @@ pub mod mark {
     pub const LOCAL_SENT: u32 = 1 << 14;
 }
 /// The place of the section (`rules::section_of`) in `marks`: its rank, above the bits.
-const SECTION: u32 = 24;
+pub const SECTION: u32 = 24;
 /// The version of what `Glance::of` says. When it changes, the saved ones are made again.
 pub const RULES: u32 = 1;
 

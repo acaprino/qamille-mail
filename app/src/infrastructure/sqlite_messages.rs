@@ -4,7 +4,7 @@
 //! and come one by one, or a few at a time in store order. Each read sees the last committed state:
 //! during a write nobody else can commit, so it is the state the write started from.
 use super::{
-    glance_store, portable_files,
+    glance_store, list_store, portable_files,
     sqlite_store::{Cur, EMAILS, db, email_from},
 };
 use crate::{
@@ -12,6 +12,7 @@ use crate::{
     domain::{
         emails::{MessageSource, Parts, SavedFile, Unreadable, Which},
         glance::Glance,
+        listing::{Conversation, List, Place, Rows},
     },
     model::{Attachment, Email, RemoteLocation},
 };
@@ -98,6 +99,12 @@ pub(super) struct Lease<'a> {
     pool: &'a Pool,
     connection: Option<Connection>,
 }
+impl Lease<'_> {
+    /// The connection itself, for a use that outlives the lease. `Pool::lent` gives it back.
+    fn keep(mut self) -> AppResult<Connection> {
+        self.connection.take().ok_or_else(|| AppError::new("database_error", "The connection is gone"))
+    }
+}
 impl Deref for Lease<'_> {
     type Target = Connection;
     fn deref(&self) -> &Connection {
@@ -149,17 +156,24 @@ impl Messages {
     pub(super) fn new(pool: Arc<Pool>) -> Self {
         Self { pool, pinned: None }
     }
-    pub(super) fn pinned(pool: Arc<Pool>, connection: Connection) -> Self {
-        Self { pool, pinned: Some(Mutex::new(connection)) }
+    /// These messages as they are now, with the connection they are read from.
+    pub(super) fn pinned(pool: Arc<Pool>) -> AppResult<Self> {
+        let connection = pool.lease()?.keep()?;
+        // The first read that follows decides the state, and the connection stays in it.
+        connection.execute_batch("BEGIN").map_err(db)?;
+        Ok(Self { pool, pinned: Some(Mutex::new(connection)) })
     }
     /// Runs `read` on one state of the database.
-    fn read<T>(&self, read: impl FnOnce(&Connection) -> AppResult<T>) -> Result<T, Unreadable> {
+    pub(super) fn on<T>(&self, read: impl FnOnce(&Connection) -> AppResult<T>) -> AppResult<T> {
         if let Some(connection) = &self.pinned {
-            return Ok(read(&connection.lock().unwrap_or_else(PoisonError::into_inner))?);
+            return read(&connection.lock().unwrap_or_else(PoisonError::into_inner));
         }
         let mut lease = self.pool.lease()?;
         let tx = lease.transaction().map_err(db)?;
-        Ok(read(&tx)?)
+        read(&tx)
+    }
+    fn read<T>(&self, read: impl FnOnce(&Connection) -> AppResult<T>) -> Result<T, Unreadable> {
+        Ok(self.on(read)?)
     }
     fn runtime(&self, mut emails: Vec<Email>) -> Result<Vec<Email>, Unreadable> {
         for email in &mut emails {
@@ -168,12 +182,26 @@ impl Messages {
         Ok(emails)
     }
 }
+impl Drop for Messages {
+    fn drop(&mut self) {
+        if let Some(connection) = self.pinned.take() {
+            let connection = connection.into_inner().unwrap_or_else(PoisonError::into_inner);
+            // One still inside its transaction is not kept.
+            let _ = connection.execute_batch("COMMIT");
+            drop(self.pool.lent(connection));
+        }
+    }
+}
 impl MessageSource for Messages {
     fn ids(&self, accounts: Option<&[u32]>, which: &Which) -> Result<Vec<u64>, Unreadable> {
+        // SQLite refuses an index it is told to use when nothing can match.
+        if accounts.is_some_and(<[u32]>::is_empty) {
+            return Ok(Vec::new());
+        }
         self.read(|connection| {
             let (sql, values) = match which {
-                Which::Timed if glance_store::ready(connection)? => {
-                    (glance_store::timed_query(accounts.map(names)), Vec::new())
+                Which::Timed | Which::Pinned if glance_store::ready(connection)? => {
+                    (glance_store::kept_query(accounts.map(names), which), Vec::new())
                 }
                 _ => ids_query(accounts, which),
             };
@@ -234,6 +262,25 @@ impl MessageSource for Messages {
                 .map_err(db)
         })
     }
+    fn keeps_lists(&self, accounts: Option<&[u32]>) -> Result<bool, Unreadable> {
+        self.read(|connection| list_store::ready(connection, accounts))
+    }
+    fn rows(
+        &self,
+        accounts: Option<&[u32]>,
+        list: &List,
+        after: Option<Place>,
+        count: usize,
+        apart: &[u64],
+    ) -> Result<Option<Rows>, Unreadable> {
+        self.read(|connection| list_store::rows(connection, accounts, list, after, count, apart))
+    }
+    fn conversations_of(&self, ids: &[u64]) -> Result<HashMap<u64, i64>, Unreadable> {
+        self.read(|connection| list_store::conversations_of(connection, ids))
+    }
+    fn conversations(&self, numbers: &[i64]) -> Result<Vec<(i64, Conversation)>, Unreadable> {
+        self.read(|connection| list_store::conversations(connection, numbers))
+    }
 }
 
 /// The accounts as SQL. Numbers, never text: the statement stays the same for the same accounts.
@@ -242,7 +289,7 @@ fn names(accounts: &[u32]) -> String {
 }
 
 /// The accounts that have messages, found by jumping from one to the next in the index.
-const OWNERS: &str = "WITH RECURSIVE owner (id) AS (SELECT min(account_id) FROM emails \
+pub(super) const OWNERS: &str = "WITH RECURSIVE owner (id) AS (SELECT min(account_id) FROM emails \
      UNION ALL SELECT (SELECT min(account_id) FROM emails WHERE account_id > owner.id) FROM owner WHERE owner.id IS NOT NULL) \
      SELECT id FROM owner WHERE id IS NOT NULL";
 
@@ -259,6 +306,7 @@ pub(super) fn ids_query(accounts: Option<&[u32]>, which: &Which) -> (String, Vec
         Which::All => (of_owners(""), Vec::new()),
         Which::Folder(folder) => (of_owners(" AND folder = ?1"), vec![Value::Text((*folder).to_owned())]),
         Which::Timed => (of_owners(" AND (snoozed_until IS NOT NULL OR reminder_at IS NOT NULL)"), Vec::new()),
+        Which::Pinned => (of_owners(" AND pinned = 1"), Vec::new()),
         Which::Labelled(label) => (
             format!(
                 "SELECT e.id FROM email_labels l CROSS JOIN emails e ON e.id = l.email_id \

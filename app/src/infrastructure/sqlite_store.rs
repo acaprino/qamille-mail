@@ -569,6 +569,17 @@ impl SqliteStoreRepository {
         Ok(())
     }
 
+    /// How SQLite reads the page of `list` that follows `after`, one line for each step.
+    #[cfg(feature = "test-support")]
+    pub fn list_plan(
+        &self,
+        account: u32,
+        list: &crate::domain::listing::List,
+        after: Option<crate::domain::listing::Place>,
+    ) -> AppResult<Vec<String>> {
+        super::list_store::plan(&*self.lease()?, account, list, after)
+    }
+
     /// One short transaction of the writer, for the work that follows the mail.
     fn immediate<T>(&self, work: impl FnOnce(&Connection) -> AppResult<T>) -> AppResult<T> {
         let _slot = self.write_slot()?;
@@ -803,8 +814,10 @@ impl SqliteStoreRepository {
                     return Err(Refused::Failed(error));
                 }
             };
-            changes = store.emails.changes(&self.messages).map_err(AppError::from)?;
-            lost = reports.iter().any(|report| !report.evicted_ids.is_empty()) || !lost_sources(&changes).is_empty();
+            if reports.iter().any(|report| !report.evicted_ids.is_empty()) {
+                changes = store.emails.changes(&self.messages).map_err(AppError::from)?;
+                lost = true;
+            }
         }
         if lost || !store.cache_removals.is_empty() {
             store.storage_maintenance_pending = true;
@@ -895,13 +908,9 @@ impl StoreRepository for SqliteStoreRepository {
     }
 
     fn read_pinned(&self) -> AppResult<Arc<Store>> {
-        // Its own connection, inside a read that ends with the store.
-        let connection = self.pool.connect()?;
-        connection.execute_batch("BEGIN").map_err(db)?;
-        let generation = generation(&connection)?;
-        let base = self.base(&connection, generation)?;
-        let messages = Arc::new(Messages::pinned(self.pool.clone(), connection));
-        Ok(Arc::new(Store { emails: Emails::archived(messages), ..without_emails(&base.store) }))
+        let messages = Messages::pinned(self.pool.clone())?;
+        let base = messages.on(|connection| self.base(connection, generation(connection)?))?;
+        Ok(Arc::new(Store { emails: Emails::archived(Arc::new(messages)), ..without_emails(&base.store) }))
     }
 
     fn version(&self) -> AppResult<Option<i64>> {

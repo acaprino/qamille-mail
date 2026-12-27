@@ -3,7 +3,7 @@ use super::files;
 use crate::application::{
     AppError, AppResult, ServiceContext,
     drafts::DraftService,
-    mail::{ExportFormat, MailQuery, MailService},
+    mail::{EmailSummary, ExportFormat, MailPage, MailQuery, MailService},
     ports::AssistantGateway,
 };
 use crate::domain::{emails::Parts, glance::mark};
@@ -540,6 +540,48 @@ fn hash(v: &Value) -> String {
         Sha256::digest(serde_json::to_vec(v).unwrap_or_default())
     )
 }
+fn page_limit(a: &Value) -> usize {
+    a["limit"].as_u64().or_else(|| a["page_size"].as_u64()).unwrap_or(20).clamp(1, 100) as usize
+}
+fn page_offset(a: &Value, limit: usize) -> usize {
+    let before = a["page"].as_u64().unwrap_or(1).max(1) - 1;
+    before.saturating_mul(limit as u64).min(usize::MAX as u64) as usize
+}
+fn cursor_expired() -> AppError {
+    AppError::new("cursor_expired", "The result set or query changed. Restart from its first page")
+}
+/// A page of a folder. Only its own messages are read: its cursor says where it ended, not everything the
+/// list held.
+fn folder_page(a: &Value, list: impl Fn(usize, usize, Option<String>) -> AppResult<MailPage>) -> AppResult<Value> {
+    let limit = page_limit(a);
+    let found = match arg(a, "cursor") {
+        Some(cursor) => {
+            let cursor = cursor.strip_prefix("v2:").ok_or_else(cursor_expired)?;
+            list(0, limit, Some(cursor.into())).map_err(|e| if e.code == "list_changed" { cursor_expired() } else { e })?
+        }
+        None => {
+            let offset = page_offset(a, limit);
+            let found = list(offset, limit, None)?;
+            if offset > found.total {
+                return Err(AppError::validation("Cursor is beyond the result set"));
+            }
+            found
+        }
+    };
+    let next = found.cursor.map(|cursor| format!("v2:{cursor}"));
+    let items: Vec<Value> = found.items.into_iter().map(mail_row).collect();
+    Ok(output(json!({"items":items,"total":found.total,"total_kind":"exact","has_more":next.is_some(),"next_cursor":next})))
+}
+/// Which text a row stands for is the app's own business: it can change while mail is indexed, and would
+/// expire the cursor of a list that is still the same.
+fn mail_row(row: EmailSummary) -> Value {
+    let mut row = serde_json::to_value(row).unwrap_or(Value::Null);
+    if let Some(row) = row.as_object_mut() {
+        row.remove("revision");
+        row.remove("members_revision");
+    }
+    row
+}
 fn page(items: Vec<Value>, a: &Value, scope: &str) -> AppResult<Value> {
     let mut q = a.clone();
     if let Some(m) = q.as_object_mut() {
@@ -548,30 +590,17 @@ fn page(items: Vec<Value>, a: &Value, scope: &str) -> AppResult<Value> {
         }
     }
     let fingerprint = hash(&json!([scope, q, items]));
-    let limit = a["limit"]
-        .as_u64()
-        .or_else(|| a["page_size"].as_u64())
-        .unwrap_or(20)
-        .clamp(1, 100) as usize;
+    let limit = page_limit(a);
     let offset = if let Some(cursor) = arg(a, "cursor") {
         let parts: Vec<_> = cursor.split(':').collect();
         if parts.len() != 3 || parts[0] != "v1" || parts[2] != fingerprint {
-            return Err(AppError::new(
-                "cursor_expired",
-                "The result set or query changed. Restart from its first page",
-            ));
+            return Err(cursor_expired());
         }
         parts[1]
             .parse::<usize>()
             .map_err(|_| AppError::validation("Invalid cursor"))?
     } else {
-        a["page"]
-            .as_u64()
-            .unwrap_or(1)
-            .max(1)
-            .saturating_sub(1)
-            .saturating_mul(limit as u64)
-            .min(usize::MAX as u64) as usize
+        page_offset(a, limit)
     };
     let total = items.len();
     if offset > total {
@@ -843,40 +872,35 @@ fn search_mail(
     } else {
         None
     };
-    let mut offset = 0;
-    let mut items = Vec::new();
-    let info;
-    loop {
-        let result = mail.list(MailQuery {
+    let list = |offset: usize, limit: usize, cursor: Option<String>| {
+        mail.list(MailQuery {
             folder: arg(a, "folder").unwrap_or("Inbox").into(),
             account_id: requested,
             search: query.clone(),
             offset,
-            limit: 100,
+            limit,
             threads: a["threads"].as_bool().unwrap_or(false),
             sort: arg(a, "sort").unwrap_or("date_desc").into(),
-        })?;
-        items.extend(result.items.into_iter().map(|e| {
-            let mut row = serde_json::to_value(e).unwrap_or(Value::Null);
-            // Which text a row stands for is the app's own business: it can change while mail is indexed, and
-            // would expire the cursor of a list that is still the same.
-            if let Some(row) = row.as_object_mut() {
-                row.remove("revision");
-                row.remove("members_revision");
-            }
-            row
-        }));
-        if let Some(next) = result.next_offset {
-            offset = next;
-        } else {
-            info = result.search;
-            break;
+            cursor,
+        })
+    };
+    let mut info = None;
+    let mut result = if query.trim().is_empty() {
+        folder_page(a, list)?
+    } else {
+        let mut items = Vec::new();
+        let mut next = Some(0);
+        while let Some(offset) = next {
+            let found = list(offset, 100, None)?;
+            items.extend(found.items.into_iter().map(mail_row));
+            next = found.next_offset;
+            info = found.search;
         }
-    }
+        page(items, a, name)?
+    };
     let complete = info.as_ref().is_some_and(|v| v.coverage == "complete")
         && (scope == "local" || incapable.is_empty())
         && remote.as_ref().is_none_or(|r| r.errors.is_empty());
-    let mut result = page(items, a, name)?;
     result["meta"]["scope"] = json!(scope);
     result["meta"]["coverage"] = json!(if complete {
         "complete_for_scope"

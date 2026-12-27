@@ -216,6 +216,18 @@ pub fn rows(conversation: &[&Email], now: i64) -> BTreeMap<String, Row> {
     members.into_iter().filter_map(|(view, members)| Some((view, row(&members, pinned)?))).collect()
 }
 
+/// The messages of `conversation` that `view` holds, in its order: the ones the commands of its row act on.
+pub fn shown<'a>(view: View, conversation: &[&'a Email], now: i64) -> Vec<&'a Email> {
+    let mut shown: Vec<&Email> = conversation.iter().copied().filter(|email| view.holds(email, now)).collect();
+    shown.sort_by_key(|email| list_order(email));
+    shown
+}
+
+/// The row of `conversation` in `view`, when the view holds any of it.
+pub fn row_in(view: View, conversation: &[&Email], now: i64) -> Option<Row> {
+    row(&shown(view, conversation, now), holds_pin(conversation))
+}
+
 /// When the passing of time alone will move a message of the conversation from a view to another.
 pub fn next_change(conversation: &[&Email], now: i64) -> Option<i64> {
     conversation.iter().flat_map(|e| [e.snoozed_until, e.reminder_at]).flatten().filter(|at| *at > now).min()

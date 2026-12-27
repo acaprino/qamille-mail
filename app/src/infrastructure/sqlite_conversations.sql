@@ -74,8 +74,10 @@ CREATE TABLE IF NOT EXISTS conversation_rows (
     PRIMARY KEY (account_id, conversation_id, view_key),
     FOREIGN KEY (account_id, conversation_id) REFERENCES conversations (account_id, conversation_id) ON DELETE CASCADE
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS conversation_rows_by_order
-    ON conversation_rows (view_key, account_id, sort_date DESC, (head_id < 0) DESC, head_id DESC);
+-- The order of a list, with what its totals look at: a page and the totals read only the index.
+DROP INDEX IF EXISTS conversation_rows_by_order;
+CREATE INDEX IF NOT EXISTS conversation_rows_in_order
+    ON conversation_rows (view_key, account_id, sort_date DESC, (head_id < 0) DESC, head_id DESC, unread, section);
 
 -- Work on derived data that outlives a restart. `profile_id` is the opaque name of the profile the work
 -- was asked for, empty when it needs none: nothing here knows a model, a provider or a vector length.

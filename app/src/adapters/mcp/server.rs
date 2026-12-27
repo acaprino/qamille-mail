@@ -67,6 +67,16 @@ impl ScopedRepository {
         }
         Ok(())
     }
+    /// `store` as this profile sees it.
+    fn visible(&self, mut store: Store) -> AppResult<Store> {
+        self.verify(&store)?;
+        let accounts = self.visible_accounts(&store);
+        store.settings.mcp_access = self.profile.access;
+        if let Some(ids) = accounts {
+            Hidden::take(&mut store, &ids);
+        }
+        Ok(store)
+    }
     /// The accounts of the profile, `None` for all. Certified mailboxes are never among them.
     fn visible_accounts(&self, store: &Store) -> Option<Vec<u32>> {
         if !store.accounts.iter().any(|a| a.is_pec()) {
@@ -197,14 +207,10 @@ impl StoreRepository for ScopedRepository {
         self.base.append_activity(entry, at_ms)
     }
     fn read(&self) -> AppResult<Store> {
-        let mut store = self.base.read()?;
-        self.verify(&store)?;
-        let accounts = self.visible_accounts(&store);
-        store.settings.mcp_access = self.profile.access;
-        if let Some(ids) = accounts {
-            Hidden::take(&mut store, &ids);
-        }
-        Ok(store)
+        self.visible(self.base.read()?)
+    }
+    fn read_pinned(&self) -> AppResult<Arc<Store>> {
+        self.visible(Arc::unwrap_or_clone(self.base.read_pinned()?)).map(Arc::new)
     }
     fn correspondents(&self) -> AppResult<Arc<crate::domain::contact_view::Correspondents>> {
         let store = self.base.read_shared()?;

@@ -6,7 +6,10 @@
 use super::sqlite_store::{Cur, db, meta, put_meta};
 use crate::{
     application::AppResult,
-    domain::glance::{Glance, RULES},
+    domain::{
+        emails::Which,
+        glance::{Glance, RULES, mark},
+    },
     model::Email,
 };
 use rusqlite::Connection;
@@ -131,12 +134,17 @@ pub(super) fn advance(connection: &Connection, last: Option<i64>, emails: &[Emai
     set_progress(connection, last.map_or(Progress::Ready, Progress::After))
 }
 
-/// The messages with a snooze or a reminder, in store order; `accounts` as SQL.
-pub(super) fn timed_query(accounts: Option<String>) -> String {
+/// The pinned messages, or the ones with a snooze or a reminder, in store order; `accounts` as SQL. The
+/// first condition is the one of a partial index.
+pub(super) fn kept_query(accounts: Option<String>, which: &Which) -> String {
     let these = accounts.map(|accounts| format!("AND g.account_id IN ({accounts}) ")).unwrap_or_default();
+    let (index, kept) = match which {
+        Which::Pinned => ("kept", format!("g.marks & {} <> 0 AND g.marks & {} <> 0", mark::PINNED | mark::TASK, mark::PINNED)),
+        _ => ("timed", "(g.snoozed_until IS NOT NULL OR g.reminder_at IS NOT NULL)".to_owned()),
+    };
     format!(
-        "SELECT g.id FROM message_glances g CROSS JOIN emails e ON e.id = g.id \
-         WHERE (g.snoozed_until IS NOT NULL OR g.reminder_at IS NOT NULL) {these}ORDER BY e.seq"
+        "SELECT g.id FROM message_glances g INDEXED BY message_glances_{index} CROSS JOIN emails e ON e.id = g.id \
+         WHERE {kept} {these}ORDER BY e.seq"
     )
 }
 

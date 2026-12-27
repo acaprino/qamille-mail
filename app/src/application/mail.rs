@@ -1,17 +1,19 @@
 use super::{AppError, AppResult, ServiceContext, activity, ports::{RemoteAction, RemoteCursor, RemoteSearchRequest}};
 use super::events::AppEvent;
+use super::mail_rows::{self, Cursor};
 use super::mail_sync_status::{MailSyncStatus, SyncPhase, SyncProgress};
 use super::reader_cache::{PreloadKey, ReaderCache};
 pub use super::reader_cache::{PRELOAD_BYTES, PRELOAD_ENTRIES, PRELOAD_ENTRY_BYTES, PreloadStats};
 use crate::domain::activity::{ActivityKind, NewActivity, code};
 use crate::domain::contact_view::Correspondent;
-use crate::domain::conversation::{self, REPLY_CAP, ReplyNode, View, conversation_ids, reply_tree};
+use crate::domain::conversation::{self, REPLY_CAP, View, conversation_ids, reply_tree};
+use crate::domain::listing::{self, List, Range};
 use crate::domain::{search, sync_merge};
 use crate::domain::{
     actions,
     emails::{Emails, Parts, SharedEmail, Which},
     glance::mark,
-    mail_identity::{content_revision, members_revision, same_message},
+    mail_identity::{content_revision, same_message},
     model::{Account, Email},
     rules,
 };
@@ -21,7 +23,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct MailQuery {
     pub folder: String,
@@ -31,6 +33,9 @@ pub struct MailQuery {
     pub limit: usize,
     pub threads: bool,
     pub sort: String,
+    /// `MailPage::cursor` of the page before this one. `offset` is then how many rows the asker has, for
+    /// one that kept them up to date by itself; 0: as many as it was given.
+    pub cursor: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -82,7 +87,7 @@ pub struct EmailSummary {
 }
 impl EmailSummary {
     /// Only for the rows the page receives: it reads the whole text of each one.
-    fn with_revision(self, email: &Email) -> Self {
+    pub(super) fn with_revision(self, email: &Email) -> Self {
         Self { revision: content_revision(email), ..self }
     }
 }
@@ -111,12 +116,11 @@ pub struct ConversationReply {
     pub folder: String,
 }
 impl ConversationReply {
-    fn from_node(node: &ReplyNode) -> Self {
-        let e = node.email;
+    pub(super) fn of(e: &Email, parent_id: Option<u64>) -> Self {
         Self {
             id: e.id,
             account_id: e.account_id,
-            parent_id: node.parent_id,
+            parent_id,
             from_name: e.from_name.clone(),
             from_addr: e.from_addr.clone(),
             to: e.to.clone(),
@@ -176,6 +180,9 @@ pub struct MailPage {
     pub items: Vec<EmailSummary>,
     pub total: usize,
     pub next_offset: Option<usize>,
+    /// Where the next page starts, for `MailQuery::cursor`; a search has none. Asked for after the rows
+    /// before it changed, the answer is the error `list_changed`: the list is to be read again.
+    pub cursor: Option<String>,
     pub search: Option<SearchInfo>,
     /// Unread messages of the whole Inbox view (not of this page), for its headline;
     /// `None` for any other folder and for a search.
@@ -287,6 +294,10 @@ pub struct MailExport {
     pub filename: String,
     pub bytes: Vec<u8>,
     pub count: usize,
+}
+
+fn page_limit(q: &MailQuery) -> usize {
+    if q.limit == 0 { 60 } else { q.limit.clamp(1, 100) }
 }
 
 fn normalized_person(value: &str) -> (String, String) {
@@ -514,7 +525,56 @@ impl MailService {
             sign_in_expired: Arc::default(),
         }
     }
+    /// One page of a view, or of the results of a search.
     pub fn list(&self, q: MailQuery) -> AppResult<MailPage> {
+        if q.search.trim().is_empty() { self.view_page(&q) } else { self.search_page(&q) }
+    }
+    fn view_page(&self, q: &MailQuery) -> AppResult<MailPage> {
+        // One state of the mail for the order, the totals and the rows.
+        let store = crate::domain::undo::project_shared(self.context.repository.read_pinned()?);
+        let view = View::of(&q.folder);
+        let list = List { view, threads: q.threads, now: self.context.clock.now() };
+        let name = {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hash = DefaultHasher::new();
+            let accounts: Vec<u32> = store.accounts.iter().map(|account| account.id).collect();
+            (view.key(), q.threads, q.account_id, accounts).hash(&mut hash);
+            hash.finish()
+        };
+        let changed = || AppError::new("list_changed", "The list changed meanwhile. Read it again from the beginning.");
+        let after = match q.cursor.as_deref() {
+            Some(cursor) => Some(Cursor::read(cursor).filter(|cursor| cursor.list == name).ok_or_else(changed)?),
+            None => None,
+        };
+        let range = Range {
+            after: after.map(|cursor| cursor.place),
+            skip: if after.is_some() { 0 } else { q.offset },
+            limit: page_limit(q),
+        };
+        let page = listing::page(&store.emails, q.account_id, &list, &range)?;
+        if after.is_some_and(|cursor| page.start != if q.offset > 0 { q.offset } else { cursor.rows }) {
+            return Err(changed());
+        }
+        let items = if q.threads {
+            mail_rows::conversations(&store.emails, &list, &q.folder, &page.rows)?
+        } else {
+            mail_rows::messages(&store.emails, &page.rows)?
+        };
+        let end = page.start + page.rows.len();
+        let more = end < page.totals.rows;
+        let last = page.rows.last().filter(|_| more);
+        let inbox = view == View::Inbox;
+        Ok(MailPage {
+            items,
+            total: page.totals.rows,
+            next_offset: more.then_some(end),
+            cursor: last.map(|row| Cursor { list: name, place: row.place, rows: end }.text()),
+            search: None,
+            unread_total: inbox.then_some(page.totals.unread),
+            priority_total: inbox.then_some(page.totals.priority),
+        })
+    }
+    fn search_page(&self, q: &MailQuery) -> AppResult<MailPage> {
         // The shared snapshot, copied only when something must change in it:
         // pending actions to project, regional fallbacks, attachment text.
         let shared = self.context.read_shared()?;
@@ -524,15 +584,11 @@ impl MailService {
         let regional = self.context.clock.regional(&shared.settings);
         let mut owned = crate::domain::undo::has_pending(&shared)
             .then(|| crate::domain::undo::project((*shared).clone()));
-        let parsed = if q.search.trim().is_empty() {
-            None
-        } else {
-            Some(search::ParsedQuery::parse_regional(
-                owned.as_ref().unwrap_or(&shared), &q.search, now, q.account_id,
-                &regional.time_zone, &regional.locale,
-            ).map_err(AppError::validation)?)
-        };
-        let wants_text = parsed.as_ref().is_some_and(|p| p.needs_attachment_content());
+        let parsed = search::ParsedQuery::parse_regional(
+            owned.as_ref().unwrap_or(&shared), &q.search, now, q.account_id,
+            &regional.time_zone, &regional.locale,
+        ).map_err(AppError::validation)?;
+        let wants_text = parsed.needs_attachment_content();
         if wants_text && owned.is_none() {
             owned = Some((*shared).clone());
         }
@@ -552,204 +608,104 @@ impl MailService {
             }
         }
         let store: &crate::model::Store = owned.as_ref().unwrap_or(&shared);
-        let search_ids = if let Some(query) = parsed.as_ref() {
-            let indexed = match &self.search_index {
-                Some(index) => index.lexical_search(store, query, q.account_id, &q.sort)?,
-                None => None,
-            };
-            let mut ids = indexed.unwrap_or_else(|| search::execute_parsed(store, query, q.account_id, &q.sort));
-            // Rows the provider search found for this very search: their body is
-            // not on this computer, so only the server could tell they match.
-            let found = self.server_results.lock().ok().and_then(|results| results.get(&self.search_key(&store, &q.search, q.account_id)).map(|r| r.ids.clone()));
-            if let Some(found) = found {
-                let known: std::collections::HashSet<u64> = ids.iter().copied().collect();
-                // Local state still decides: a result moved to the Trash here, or no
-                // longer a task, leaves the results like any other row.
-                let mut extra: Vec<&Email> = found.iter().filter(|id| !known.contains(id)).filter_map(|id| store.email(*id))
-                    .filter(|e| q.account_id.is_none_or(|a| a == e.account_id))
-                    .filter(|e| parsed.as_ref().is_none_or(|p| p.server_result_matches(e))).collect();
-                extra.sort_by_key(|e| (std::cmp::Reverse(e.date), std::cmp::Reverse(e.id)));
-                ids.extend(extra.into_iter().map(|e| e.id));
-                if matches!(q.sort.as_str(), "date" | "newest" | "oldest") {
-                    let dates: std::collections::HashMap<u64, i64> = ids.iter().filter_map(|id| store.email(*id).map(|e| (*id, e.date))).collect();
-                    ids.sort_by_key(|id| (std::cmp::Reverse(dates.get(id).copied().unwrap_or(0)), std::cmp::Reverse(*id)));
-                    if q.sort == "oldest" { ids.reverse(); }
-                }
-            }
-            Some(ids)
-        } else {
-            None
-        };
-        let search_ranks = search_ids.as_ref().map(|ids| {
-            ids.iter()
-                .enumerate()
-                .map(|(rank, id)| (*id, rank))
-                .collect::<std::collections::HashMap<_, _>>()
-        });
-        let mut search_info = match &parsed {
-            Some(parsed) => Some(self.search_info(store, &q.search, q.account_id, now, parsed)?),
+        let indexed = match &self.search_index {
+            Some(index) => index.lexical_search(store, &parsed, q.account_id, &q.sort)?,
             None => None,
         };
-        if let Some(info) = search_info.as_mut().filter(|_| regional.warning.is_some()) {
+        let mut ids = indexed.unwrap_or_else(|| search::execute_parsed(store, &parsed, q.account_id, &q.sort));
+        // Rows the provider search found for this very search: their body is
+        // not on this computer, so only the server could tell they match.
+        let found = self.server_results.lock().ok().and_then(|results| results.get(&self.search_key(store, &q.search, q.account_id)).map(|r| r.ids.clone()));
+        if let Some(found) = found {
+            let known: std::collections::HashSet<u64> = ids.iter().copied().collect();
+            // Local state still decides: a result moved to the Trash here, or no
+            // longer a task, leaves the results like any other row.
+            let mut extra: Vec<&Email> = found.iter().filter(|id| !known.contains(id)).filter_map(|id| store.email(*id))
+                .filter(|e| q.account_id.is_none_or(|a| a == e.account_id))
+                .filter(|e| parsed.server_result_matches(e)).collect();
+            extra.sort_by_key(|e| (std::cmp::Reverse(e.date), std::cmp::Reverse(e.id)));
+            ids.extend(extra.into_iter().map(|e| e.id));
+            if matches!(q.sort.as_str(), "date" | "newest" | "oldest") {
+                let dates: std::collections::HashMap<u64, i64> = ids.iter().filter_map(|id| store.email(*id).map(|e| (*id, e.date))).collect();
+                ids.sort_by_key(|id| (std::cmp::Reverse(dates.get(id).copied().unwrap_or(0)), std::cmp::Reverse(*id)));
+                if q.sort == "oldest" { ids.reverse(); }
+            }
+        }
+        let ranks: std::collections::HashMap<u64, usize> = ids.iter().enumerate().map(|(rank, id)| (*id, rank)).collect();
+        let mut info = self.search_info(store, &q.search, q.account_id, now, &parsed)?;
+        if regional.warning.is_some() {
             info.notice.clone_from(&regional.warning);
         }
-        let summarize = |email: &Email| {
-            let mut summary = EmailSummary::from(email);
-            if let Some(parsed) = &parsed {
-                summary.date = email.date;
-                summary.match_terms = parsed.words();
-                let (snippet, reason) = matching_snippet(
-                    email,
-                    &summary.match_terms,
-                    regional.locale.starts_with("it"),
-                );
-                summary.snippet = snippet;
-                summary.match_reason = reason;
-            }
-            summary
-        };
-        let view = View::of(&q.folder);
         let mut mails: Vec<&Email> = store
             .emails
             .iter()
-            .filter(|e| {
-                if q.account_id.is_some_and(|a| a != e.account_id) {
-                    return false;
-                }
-                if let Some(ranks) = &search_ranks {
-                    return ranks.contains_key(&e.id);
-                }
-                view.holds(e, now)
-            })
+            .filter(|e| q.account_id.is_none_or(|a| a == e.account_id) && ranks.contains_key(&e.id))
             .collect();
-        if let Some(ranks) = &search_ranks {
-            mails.sort_by_key(|e| ranks.get(&e.id));
-        } else {
-            mails.sort_by_key(|e| conversation::list_order(e));
-        }
-        let limit = if q.limit == 0 {
-            60
-        } else {
-            q.limit.clamp(1, 100)
-        };
-        let end = q.offset.saturating_add(limit);
-        let inbox_counts = search_ranks.is_none() && view == View::Inbox;
-        let unread_total = inbox_counts.then(|| mails.iter().filter(|e| !e.read).count());
+        mails.sort_by_key(|e| ranks.get(&e.id));
         // A pin holds the whole conversation at the top: every message of a conversation with a pinned one
         // is in Pins, also a reply that arrived after the pin.
         let conversations = conversation_ids(&store.emails);
-        let pinned_conversations: std::collections::HashSet<u64> = store
+        let pinned: std::collections::HashSet<u64> = store
             .emails
             .iter()
-            .filter(|e| e.pinned && !matches!(e.folder.as_str(), "Trash" | "Spam"))
+            .filter(|e| conversation::holds_pin(&[*e]))
             .map(|e| conversations[&e.id])
             .collect();
-        let pinned_with_its_conversation = |mut summary: EmailSummary| {
-            if pinned_conversations.contains(&conversations[&summary.id]) {
-                summary.pinned = true;
-                summary.section = rules::Section::Pins.label().into();
-            }
-            summary
-        };
-        if !q.threads {
-            let total = mails.len();
-            let priority_total = inbox_counts.then(|| {
-                mails
-                    .iter()
-                    .filter(|e| {
-                        // The headline counts what still asks to be read: a read priority mail stays in its card.
-                        !e.read
-                            && rules::section_of(e) == rules::Section::Priority
-                            && !pinned_conversations.contains(&conversations[&e.id])
-                    })
-                    .count()
-            });
-            return Ok(MailPage {
-                items: mails
-                    .into_iter()
-                    .skip(q.offset)
-                    .take(limit)
-                    .map(|email| pinned_with_its_conversation(summarize(email)).with_revision(email))
-                    .collect(),
-                total,
-                next_offset: (end < total).then_some(end),
-                search: search_info,
-                unread_total,
-                priority_total,
-            });
-        }
+        // By conversation, the matches of each one go under the first; a search stays a flat list of
+        // matches (ADR-0010).
         let mut positions = std::collections::HashMap::new();
         let mut groups: Vec<Vec<&Email>> = Vec::new();
         for email in mails {
-            let index = *positions.entry(conversations[&email.id]).or_insert(groups.len());
+            let index = match q.threads {
+                true => *positions.entry(conversations[&email.id]).or_insert(groups.len()),
+                false => groups.len(),
+            };
             if index == groups.len() {
                 groups.push(Vec::new());
             }
             groups[index].push(email);
         }
         let total = groups.len();
-        let rows: Vec<_> = groups
-            .into_iter()
-            .filter_map(|members| {
-                let pinned = pinned_conversations.contains(&conversations[&members.first()?.id]);
-                Some((conversation::row(&members, pinned)?, members))
-            })
-            .collect();
-        let priority_total = inbox_counts.then(|| {
-            rows.iter().filter(|(row, _)| row.unread > 0 && row.section == rules::Section::Priority).count()
-        });
-        let mut items: Vec<EmailSummary> = rows
-            .into_iter()
+        let limit = page_limit(q);
+        let end = q.offset.saturating_add(limit);
+        let items = groups
+            .iter()
             .skip(q.offset)
             .take(limit)
-            .map(|(row, members)| {
-                let mut summary = summarize(members[0]);
-                summary.message_ids = members.iter().map(|e| e.id).collect();
-                summary.read = row.unread == 0;
+            .filter_map(|members| {
+                let main = members[0];
+                let name = conversations[&main.id];
+                let row = conversation::row(members, pinned.contains(&name))?;
+                let mut summary = EmailSummary::from(main).with_revision(main);
+                summary.date = main.date;
+                summary.match_terms = parsed.words();
+                (summary.snippet, summary.match_reason) =
+                    matching_snippet(main, &summary.match_terms, regional.locale.starts_with("it"));
                 summary.pinned = row.pinned;
-                summary.done = row.done;
-                summary.attachment_count = row.attachments;
                 summary.section = row.section.label().into();
-                for label in members.iter().skip(1).flat_map(|e| &e.labels) {
-                    if !summary.labels.contains(label) {
-                        summary.labels.push(label.clone());
+                if q.threads {
+                    summary.message_ids = members.iter().map(|e| e.id).collect();
+                    summary.read = row.unread == 0;
+                    summary.done = row.done;
+                    summary.attachment_count = row.attachments;
+                    for label in members.iter().skip(1).flat_map(|e| &e.labels) {
+                        if !summary.labels.contains(label) {
+                            summary.labels.push(label.clone());
+                        }
                     }
+                    summary.conversation_id = name;
                 }
-                summary.conversation_id = conversations[&summary.id];
-                summary.with_revision(members[0])
+                Some(summary)
             })
             .collect();
-        // The other messages of each conversation hang under the rows of this page only, and
-        // a search stays a flat list of matches (ADR-0010).
-        if search_ranks.is_none() {
-            let mut groups: std::collections::HashMap<u64, Vec<&Email>> =
-                std::collections::HashMap::new();
-            for email in &store.emails {
-                groups.entry(conversations[&email.id]).or_default().push(email);
-            }
-            for item in &mut items {
-                let group = &groups[&item.conversation_id];
-                let Some(main) = group.iter().find(|e| e.id == item.id) else {
-                    continue;
-                };
-                item.members_revision = members_revision(group.iter().copied());
-                let nodes = reply_tree(main, group, &q.folder);
-                item.replies_more = nodes.len().saturating_sub(REPLY_CAP);
-                item.replies_more_unread = nodes.iter().skip(REPLY_CAP).any(|n| !n.email.read);
-                item.replies = nodes
-                    .iter()
-                    .take(REPLY_CAP)
-                    .map(ConversationReply::from_node)
-                    .collect();
-            }
-        }
         Ok(MailPage {
             items,
             total,
             next_offset: (end < total).then_some(end),
-            search: search_info,
-            unread_total,
-            priority_total,
+            cursor: None,
+            search: Some(info),
+            unread_total: None,
+            priority_total: None,
         })
     }
 
@@ -1265,11 +1221,8 @@ impl MailService {
         let store = crate::domain::undo::project_shared(self.context.read_shared().ok()?);
         let email = store.emails.by_id(key.id)
             .filter(|email| email.account_id == key.account_id && content_revision(email) == key.revision)?;
-        if !key.members_revision.is_empty() {
-            let members = conversation::members(&store.emails, email, Parts::Whole).ok()?;
-            if members_revision(members.iter().map(|member| &**member)) != key.members_revision {
-                return None;
-            }
+        if !key.members_revision.is_empty() && listing::revision(&store.emails, email).ok()? != key.members_revision {
+            return None;
         }
         let account = store.account(key.account_id)?;
         self.context.mail.authorize_read(account).ok()?;
@@ -1352,17 +1305,16 @@ impl MailService {
         offset: usize,
         limit: usize,
     ) -> AppResult<Vec<ConversationReply>> {
-        let store = crate::domain::undo::project(self.context.read()?);
+        let store = crate::domain::undo::project_shared(self.context.repository.read_pinned()?);
         let main = store.email(main_id).ok_or_else(|| AppError::missing("Message"))?;
-        let members = conversation::members(&store.emails, main, Parts::Whole)?;
+        let members = conversation::members(&store.emails, main, Parts::Heads)?;
         let members: Vec<&Email> = members.iter().map(|member| &**member).collect();
         let limit = if limit == 0 { REPLY_CAP } else { limit.clamp(1, 100) };
-        Ok(reply_tree(main, &members, folder)
-            .iter()
-            .skip(offset)
-            .take(limit)
-            .map(ConversationReply::from_node)
-            .collect())
+        let nodes = reply_tree(main, &members, folder);
+        let shown: Vec<_> = nodes.iter().skip(offset).take(limit).collect();
+        let ids: Vec<u64> = shown.iter().map(|node| node.email.id).collect();
+        let texts = store.emails.pick(&ids, Parts::Whole)?;
+        Ok(texts.iter().zip(&shown).map(|(email, node)| ConversationReply::of(email, node.parent_id)).collect())
     }
     pub fn selection(&self, ids: &[u64]) -> AppResult<Vec<Email>> {
         let store = crate::domain::undo::project_shared(self.context.read_shared()?);

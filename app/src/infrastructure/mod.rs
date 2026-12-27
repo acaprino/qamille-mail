@@ -26,6 +26,7 @@ mod sqlite_messages;
 mod conversation_store;
 mod correspondents;
 mod glance_store;
+mod list_store;
 pub mod store_migration;
 pub mod contact_repository;
 pub mod google_people;

@@ -21,7 +21,7 @@ pub trait StoreRepository: Send + Sync {
     /// plans on them, asks a server and then compares. Not to be kept longer, because the store cannot
     /// fold its log meanwhile.
     fn read_pinned(&self) -> AppResult<std::sync::Arc<Store>> {
-        self.read().map(std::sync::Arc::new)
+        self.read_shared()
     }
     /// A number that moves with every committed change, by any process, read without the store:
     /// a process that only waits for work looks at this instead of at the mailbox. `None` when the

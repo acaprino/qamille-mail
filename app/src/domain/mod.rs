@@ -11,6 +11,7 @@ pub mod undo;
 pub mod activity;
 pub mod mail_export;
 pub mod conversation;
+pub mod listing;
 pub mod message;
 pub mod attached_message;
 pub mod original;

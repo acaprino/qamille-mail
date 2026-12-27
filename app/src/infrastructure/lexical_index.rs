@@ -18,6 +18,32 @@ fn path(root: &Path, account: u32) -> PathBuf {
     root.join("search-lexical")
         .join(format!("{account}.sqlite"))
 }
+/// Where a lost index stays until every message it had is queued again: an empty file when there was none.
+fn aside(root: &Path, account: u32) -> PathBuf {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    path(root, account).with_file_name(format!("{account}.corrupt-{}-{stamp}.sqlite", std::process::id()))
+}
+/// The account of such a file, or of its journal.
+fn set_aside(name: &str) -> Option<u32> {
+    let (id, rest) = name.split_once(".corrupt-")?;
+    if rest.ends_with(".sqlite") || rest.ends_with(".sqlite-journal") { id.parse().ok() } else { None }
+}
+/// Whether some messages of a lost index may still have to be queued.
+fn recovering(root: &Path, account: u32) -> std::io::Result<bool> {
+    let dir = root.join("search-lexical");
+    if !dir.exists() {
+        return Ok(false);
+    }
+    for entry in std::fs::read_dir(dir)? {
+        if set_aside(&entry?.file_name().to_string_lossy()) == Some(account) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 fn error(e: rusqlite::Error) -> AppError {
     if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
         AppError::new(
@@ -55,24 +81,30 @@ pub struct Inspection {
 /// text/vector pages. Deep FTS damage is signalled by a failing reader.
 pub fn inspect(root: &Path, account: u32, store: &Store) -> AppResult<Inspection> {
     let file = path(root, account);
-    let mut partial = Vec::new();
-    // The content that the index should have of each message that is whole in it.
-    let mut expected = HashMap::new();
+    let recovering = recovering(root, account)?;
+    // The content that the index should have of each message, and whether it was not read whole.
+    let mut expected: HashMap<u64, (u64, bool)> = HashMap::new();
     store.emails.glances(Some(account), |email| {
         if email.index_version >= 3 && !email.has(mark::EVICTED) {
-            if email.has(mark::INDEX_PARTIAL) {
-                partial.push(email.id);
-            } else {
-                expected.insert(email.id, email.content);
-            }
+            expected.insert(email.id, (email.content, email.has(mark::INDEX_PARTIAL)));
         }
     })?;
-    // The partial ones first: once there is a file again, nothing tells that it lost their words.
-    let all = || [partial.clone(), sorted(expected.keys().copied())].concat();
+    let all = || sorted(expected.keys().copied());
     if !file.exists() {
-        return Ok(Inspection {
+        if !recovering {
             // An account whose messages could never be read whole may have had no file.
-            rebuild_ids: if expected.is_empty() { Vec::new() } else { all() },
+            if expected.values().all(|(_, partial)| *partial) {
+                return Ok(Inspection {
+                    rebuild_ids: Vec::new(),
+                    quarantined: false,
+                });
+            }
+            // Once there is a file again, only this tells that the words of the partial messages are not in it.
+            std::fs::create_dir_all(root.join("search-lexical"))?;
+            std::fs::File::create(aside(root, account))?;
+        }
+        return Ok(Inspection {
+            rebuild_ids: all(),
             quarantined: false,
         });
     }
@@ -86,18 +118,20 @@ pub fn inspect(root: &Path, account: u32, store: &Store) -> AppResult<Inspection
                 None,
             ));
         }
-        let mut pending: HashSet<_> = expected.keys().copied().collect();
+        let mut found = HashSet::new();
         let mut statement = db.prepare("SELECT id,hash FROM documents")?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let id = row.get::<_, i64>(0)? as u64;
-            if let Some(content) = expected.get(&id) {
+            if let Some((content, _)) = expected.get(&id) {
                 if digest(&row.get::<_, String>(1)?) == *content {
-                    pending.remove(&id);
+                    found.insert(id);
                 }
             }
         }
-        Ok(sorted(pending.into_iter()))
+        // A partial message may have no words at all: it is asked for again only when they were lost.
+        let missing = expected.iter().filter(|(id, (_, partial))| (recovering || !partial) && !found.contains(*id));
+        Ok(sorted(missing.map(|(id, _)| *id)))
     })();
     match checked {
         Ok(ids) => Ok(Inspection {
@@ -105,14 +139,7 @@ pub fn inspect(root: &Path, account: u32, store: &Store) -> AppResult<Inspection
             quarantined: false,
         }),
         Err(failure) if rebuildable(&failure) => {
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let quarantine = file.with_file_name(format!(
-                "{account}.corrupt-{}-{stamp}.sqlite",
-                std::process::id()
-            ));
+            let quarantine = aside(root, account);
             match std::fs::remove_file(file.with_extension("repair")) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -138,7 +165,8 @@ pub fn inspect(root: &Path, account: u32, store: &Store) -> AppResult<Inspection
     }
 }
 /// Staged corrupt indexes are generated caches. Call only after invalidation
-/// checkpoints are durable, or for accounts absent from the durable store.
+/// checkpoints of every message they had are durable, or for accounts absent
+/// from the durable store.
 pub fn discard_quarantines(root: &Path) -> std::io::Result<()> {
     let dir = root.join("search-lexical");
     if !dir.exists() {
@@ -149,12 +177,7 @@ pub fn discard_quarantines(root: &Path) -> std::io::Result<()> {
         if !entry.file_type()?.is_file() {
             continue;
         }
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.split_once(".corrupt-").is_some_and(|(id, suffix)| {
-            id.parse::<u32>().is_ok()
-                && (suffix.ends_with(".sqlite") || suffix.ends_with(".sqlite-journal"))
-        }) {
+        if set_aside(&entry.file_name().to_string_lossy()).is_some() {
             std::fs::remove_file(entry.path())?;
         }
     }
@@ -372,13 +395,7 @@ pub fn message_bytes(root: &Path, store: &Store) -> std::io::Result<HashMap<u64,
             let account = name
                 .strip_suffix(".sqlite")
                 .and_then(|id| id.parse::<u32>().ok())
-                .or_else(|| {
-                    name.split_once(".corrupt-").and_then(|(id, suffix)| {
-                        (suffix.ends_with(".sqlite") || suffix.ends_with(".sqlite-journal"))
-                            .then(|| id.parse::<u32>().ok())
-                            .flatten()
-                    })
-                });
+                .or_else(|| set_aside(&name));
             if let Some(id) = account {
                 *account_sizes.entry(id).or_default() += entry.metadata()?.len();
             }

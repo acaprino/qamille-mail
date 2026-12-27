@@ -722,7 +722,7 @@ impl SqliteStoreRepository {
         let mut changed = JsonStoreRepository::invalidate_indexes(&mut store, affected);
         changed |= JsonStoreRepository::invalidate_indexes(&mut store, &pending);
         // What is left waits for the maintenance.
-        let result = self.files.recover_lexical(&mut store, &mut changed, RECOVERED_AT_ONCE).map(drop);
+        let left = self.files.recover_lexical(&mut store, &mut changed, RECOVERED_AT_ONCE);
         if changed {
             let changes = store.emails.changes(&self.messages)?;
             write_store(&tx, &base.rest, &store, &changes, self.path().parent())?;
@@ -732,12 +732,12 @@ impl SqliteStoreRepository {
             drop(tx);
         }
         self.files.clear_cleanup_intent()?;
-        if result.is_ok() {
+        if !left? {
             if let Some(root) = self.path().parent() {
                 super::lexical_index::discard_quarantines(root)?;
             }
         }
-        result
+        Ok(())
     }
 
     /// One write of `reconcile_storage`: `true` when some messages of a lost word index are still to queue.
@@ -756,11 +756,12 @@ impl SqliteStoreRepository {
         let had_removals = !store.cache_removals.is_empty();
         let mut recovered = self.files.compact_delivery_receipts(&mut store)?;
         let mut intent_loaded = false;
+        let mut left = true;
         let result = (|| {
             let pending = self.files.read_cleanup_intent(&store)?;
             intent_loaded = true;
             recovered |= JsonStoreRepository::invalidate_indexes(&mut store, &pending);
-            let left = self.files.recover_lexical(&mut store, &mut recovered, RECOVERED_AT_ONCE)?;
+            left = self.files.recover_lexical(&mut store, &mut recovered, RECOVERED_AT_ONCE)?;
             if !left {
                 self.files.reconcile_locked(&mut store)?;
             }
@@ -788,7 +789,8 @@ impl SqliteStoreRepository {
         if intent_loaded {
             self.files.clear_cleanup_intent()?;
         }
-        if done {
+        // Also when some other care failed: these would be queued again at every pass.
+        if !left {
             if let Some(root) = self.path().parent() {
                 super::lexical_index::discard_quarantines(root)?;
             }

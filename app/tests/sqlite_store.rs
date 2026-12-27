@@ -24,7 +24,7 @@ use qamille::{
         undo::{UndoAction, UndoOperation, UndoStatus},
     },
     infrastructure::{
-        portable_files::resolve_path, repository::JsonStoreRepository,
+        lexical_index, portable_files::resolve_path, repository::JsonStoreRepository,
         sqlite_store::SqliteStoreRepository,
     },
 };
@@ -2057,32 +2057,67 @@ fn a_pass_that_breaks_is_not_the_last_one_and_its_errors_are_told() {
     assert_eq!(repository.reconciles.load(SeqCst), 4);
 }
 
+/// A message whose words are in the index, `partial` when it could not be read whole.
+fn indexed(id: u64, account_id: u32, partial: bool) -> Email {
+    let content_hash = format!("hash {id}");
+    let remote_content_hash = content_hash.clone();
+    let search_index = MessageIndexState { version: VERSION, content_hash, partial, ..Default::default() };
+    Email { id, account_id, remote_content_hash, search_index, ..Default::default() }
+}
+
 /// The folder of the words can be thrown away (`docs/portable.md`).
 #[test]
 fn a_lost_word_index_queues_every_message_it_had_a_part_for_each_write() {
     let scratch = Scratch::new();
     let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
-    let indexed = |id: u64, account_id: u32, partial: bool| {
-        let content_hash = format!("hash {id}");
-        let remote_content_hash = content_hash.clone();
-        let search_index = MessageIndexState { version: VERSION, content_hash, partial, ..Default::default() };
-        Email { id, account_id, remote_content_hash, search_index, ..Default::default() }
-    };
-    let accounts = (1..=2).map(|id| Account { id, email: format!("me{id}@example.com"), ..Default::default() }).collect();
+    let accounts = (1..=3).map(|id| Account { id, email: format!("me{id}@example.com"), ..Default::default() }).collect();
     let mut emails: Vec<Email> = (1..=2_100).map(|id| indexed(id, 1, id % 100 == 0)).collect();
-    // No message of this account could be read whole: perhaps it never had a file.
-    emails.push(indexed(3_000, 2, true));
+    // No message of these two could be read whole. The first may never have had a file. The other has a damaged
+    // one, found when the first part has no room left.
+    emails.extend([indexed(3_000, 2, true), indexed(3_001, 3, true), indexed(3_002, 3, true)]);
     save(&repo, &Store { accounts, emails: emails.into(), next_id: 4_000, ..Default::default() });
+    let folder = scratch.data().join("search-lexical");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("3.sqlite"), "not a database").unwrap();
     let before = repo.version().unwrap().unwrap();
     repo.reconcile_storage().unwrap();
     assert!(repo.version().unwrap().unwrap() >= before + 2, "never all in one write");
     let store = repo.read().unwrap();
     assert!(!store.storage_maintenance_pending);
     let queued = |account: u32| store.emails.iter().filter(|e| e.account_id == account && e.search_index.version == 0).count();
-    assert_eq!((queued(1), queued(2)), (2_100, 0));
+    assert_eq!((queued(1), queued(2), queued(3)), (2_100, 0, 2));
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "nothing is set aside any more");
     let after = repo.version().unwrap();
     repo.reconcile_storage().unwrap();
     assert_eq!(repo.version().unwrap(), after, "nothing is left to do");
+}
+
+/// Between two parts a message can be indexed again, or Qamille closed.
+#[test]
+fn a_word_index_that_began_again_still_lacks_the_words_of_the_partial_messages() {
+    let scratch = Scratch::new();
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let root = scratch.data();
+    let emails: Vec<Email> = (1..=5).map(|id| indexed(id, 1, id > 1)).collect();
+    let account = Account { id: 1, email: "me@example.com".into(), ..Default::default() };
+    let before = Store { accounts: vec![account], emails: emails.clone().into(), next_id: 10, ..Default::default() };
+    save(&repo, &before);
+    let lost = || lexical_index::inspect(&root, 1, &repo.read().unwrap()).unwrap().rebuild_ids;
+    assert_eq!(lost(), [1, 2, 3, 4, 5]);
+    for email in &emails[..2] {
+        lexical_index::write(&root, email, None).unwrap();
+    }
+    assert_eq!(lost(), [3, 4, 5]);
+    // They are queued once, also when another care fails at every pass.
+    std::fs::create_dir(root.join("draft-attachments")).unwrap();
+    std::fs::write(root.join("draft-attachments/.staging"), "not a folder").unwrap();
+    repo.reconcile_storage().unwrap_err();
+    let store = repo.read().unwrap();
+    let queued: Vec<u64> = store.emails.iter().filter(|email| email.search_index.version == 0).map(|email| email.id).collect();
+    assert_eq!(queued, [3, 4, 5]);
+    // Read again, and no words found in them.
+    save(&repo, &before);
+    assert!(lost().is_empty());
 }
 
 /// Gate G1: the undo retry columns reached the schema file while the recorded

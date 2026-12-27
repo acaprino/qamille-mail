@@ -515,11 +515,13 @@ impl StoreRepository for JsonStoreRepository {
         let had_removals = !store.cache_removals.is_empty();
         let mut recovered = self.compact_delivery_receipts(&mut store)?;
         let mut intent_loaded = false;
+        let mut queued = false;
         let result = (|| {
             let pending = self.read_cleanup_intent(&store)?;
             intent_loaded = true;
             recovered |= Self::invalidate_indexes(&mut store, &pending);
             self.recover_lexical(&mut store, &mut recovered, usize::MAX)?;
+            queued = true;
             self.reconcile_locked(&mut store)
         })();
         store.storage_maintenance_pending = result.is_err();
@@ -536,7 +538,7 @@ impl StoreRepository for JsonStoreRepository {
         if intent_loaded {
             self.clear_cleanup_intent()?;
         }
-        if result.is_ok() {
+        if queued {
             if let Some(root) = self.path.parent() {
                 super::lexical_index::discard_quarantines(root)?;
             }

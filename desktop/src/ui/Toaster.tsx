@@ -84,7 +84,9 @@ class NoticeBoundary extends Component<{ items: ToastItem[] }, { single: boolean
     if (this.state.single) {
       return <Toasts key={items.at(-1)?.id} items={items.slice(-1)} animated={false} durationMs={STATUS_MS} onDismiss={dismiss} />;
     }
-    return <Toasts items={items} durationMs={STATUS_MS} onDismiss={dismiss} />;
+    // Keep persistent alerts stationary while a dialog opens above the page.
+    const alert = items.some((item) => item.kind === 'error');
+    return <Toasts items={items} animated={alert ? false : undefined} durationMs={STATUS_MS} onDismiss={dismiss} />;
   }
 }
 

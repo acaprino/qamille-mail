@@ -201,6 +201,8 @@ export default [
       await again.waitFor({ timeout: 60000 });
     } finally { app.google.passwords.set(OTHER, password); }
     app.google.mailbox(OTHER).add(compose({ from: BRUNO, to: OTHER, subject: 'Con la password nuova', body: 'Di nuovo qui.' }));
+    await app.button(/^Chiudi la notifica: Sincronizzazione non completata: .*Ricollega questa casella/).waitFor();
+    assert.match(await app.button('Sincronizza posta').getAttribute('title') ?? '', /Google ha rifiutato/);
     await again.click();
     const box = app.page.getByRole('dialog', { name: `Ricollega ${OTHER}` });
     assert.equal(await box.getByLabel(/^Email/).inputValue(), OTHER);

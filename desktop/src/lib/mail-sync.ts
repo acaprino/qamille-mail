@@ -18,6 +18,18 @@ export function syncErrors(accounts: Account[], status: MailSyncStatus, requestE
   return [...new Set([...states.flatMap((state) => state.errors), ...(requestError ? [requestError] : [])])];
 }
 
+/** The floating alert needs the next action. The button and the status retain the full server reply. */
+export function syncAlert(accounts: Account[], status: MailSyncStatus, errors: string[], reconnect: string): string {
+  if (!errors.length) return '';
+  const hints = new Map<string, string>();
+  for (const state of status.accounts) {
+    if (!state.needs_reconnect) continue;
+    const account = accounts.find((item) => item.id === state.account_id && item.kind === 'Gmail');
+    if (account) for (const error of state.errors) hints.set(error, `${account.email}: ${reconnect}`);
+  }
+  return [...new Set(errors.map((error) => hints.get(error) ?? error))].join('\n');
+}
+
 /**
  * How many messages «In elenco» counts against: the list also holds Spam, Trash and what arrived
  * after the walk of All Mail, so its own count is the least there is, and all there is once the walk ended.

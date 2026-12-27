@@ -23,7 +23,7 @@ import {
   shortcutIgnored,
   zoomKey,
 } from './lib/shortcut-guard';
-import { syncErrors, type MailSyncStatus } from './lib/mail-sync';
+import { syncAlert, syncErrors, type MailSyncStatus } from './lib/mail-sync';
 import SearchBar, { SearchResults } from './components/SearchBar';
 import Reader from './components/Reader';
 import PrintPreview from './components/PrintPreview';
@@ -1825,10 +1825,12 @@ function MainWindow() {
   // Dismissing an unchanged error leaves it dismissed and keeps the account diagnosis.
   const errors = syncErrorList();
   const syncErrorText = errors.join('\n');
+  const alertText = syncAlert(s.workspace?.accounts ?? [], s.syncStatus, errors,
+    tr('Ricollega questa casella in Impostazioni → Account.', 'Reconnect this mail account in Settings → Accounts.'));
   useEffect(() => {
-    if (!syncErrorText) return;
-    return showNotice(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${backendText(syncErrorText)}`, true);
-  }, [syncErrorText]);
+    if (!alertText) return;
+    return showNotice(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${backendText(alertText)}`, true);
+  }, [alertText]);
 
   // A message opened as shown-only stops being one when the view or the account changes.
   useEffect(() => {

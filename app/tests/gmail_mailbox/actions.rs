@@ -362,6 +362,16 @@ fn an_action_of_a_rule_whose_end_nobody_saw_is_settled_without_new_mail() {
         assert!(app.row(&account, subject).labels == ["Clienti"] && has(&there(&account, subject), "Clienti"), "{subject}");
     }
     assert!(queue_is_empty(&app));
+
+    // Stopped by the person while nobody knew: the next look says that it was done.
+    app.change(|store| {
+        for decision in &mut store.rule_decisions {
+            (decision.state, decision.error) = (DecisionState::Cancelled, Some("No answer".into()));
+        }
+    });
+    app.sync(&account);
+    assert_eq!(decisions(&app), [DecisionState::Done; 2]);
+    assert!(writes(&bench.requests()).is_empty());
 }
 
 // G11

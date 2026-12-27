@@ -346,11 +346,15 @@ pub struct RuleDecision {
     /// The notification of the message waits for the outcome.
     pub held: bool,
     pub at: i64,
-    /// Why it failed or waits. Beside `Cancelled`: stopped while nobody knew whether the provider had done it, which the
-    /// next sync tells.
+    /// Why it failed or waits.
     pub error: Option<String>,
 }
 impl RuleDecision {
+    /// Nobody saw whether the provider did it: the next sync tells. The person may have stopped it meanwhile, and then
+    /// the reason stays beside `Cancelled`.
+    pub fn unseen(&self) -> bool {
+        self.state == DecisionState::Uncertain || (self.state == DecisionState::Cancelled && self.error.is_some())
+    }
     /// Whether it is one of those the person sees together: about the arrivals (`run` 0) or, whichever application did
     /// it, about earlier mail.
     pub fn of(&self, rule_id: u64, run: u64) -> bool {
@@ -838,15 +842,14 @@ fn reconcile(store: &mut Store, account_id: u32) {
     }
     for index in 0..store.rule_decisions.len() {
         let decision = &store.rule_decisions[index];
-        let stopped = decision.state == DecisionState::Cancelled && decision.error.is_some();
-        if decision.account_id != account_id || !(stopped || decision.state == DecisionState::Uncertain) {
+        if decision.account_id != account_id || !decision.unseen() {
             continue;
         }
         let Some(email) = heads(store, &[decision.email_id]).remove(&decision.email_id) else { continue };
         let asks = |rule: &Rule| rule.id == decision.rule_id && rule.enabled && rule.revision == decision.revision;
         let state = if decision.action.done(&email) {
             DecisionState::Done
-        } else if !stopped && store.rules.iter().any(asks) {
+        } else if decision.state == DecisionState::Uncertain && store.rules.iter().any(asks) {
             // The same label, read mark or archiving asked twice changes nothing more. Whether this sync listed the message
             // says nothing: the list of the Inbox holds the newest ones only.
             DecisionState::Planned

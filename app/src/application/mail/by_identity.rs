@@ -611,7 +611,7 @@ impl MailService {
 
 /// The decisions of the rules about the messages of an account that a look can close.
 fn open_decisions(store: &Store, account_id: u32) -> impl Iterator<Item = &RuleDecision> {
-    store.rule_decisions.iter().filter(move |one| one.account_id == account_id && matches!(one.state, DecisionState::Waiting | DecisionState::Uncertain))
+    store.rule_decisions.iter().filter(move |one| one.account_id == account_id && (one.state == DecisionState::Waiting || one.unseen()))
 }
 
 /// The next messages to read of those the changes named. One the person is acting on waits for the end of the action.

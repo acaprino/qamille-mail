@@ -14,7 +14,7 @@ use crate::domain::{
 };
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering},
 };
 
 /// Whether an announcement is the moment an account's indexing finished: its
@@ -90,6 +90,10 @@ pub struct MailIndexService {
     /// No server is connected (read by every pass): the index is the words one, and a message
     /// whose words are in is done. Its vectors count again once there is a server to make them.
     words_only: Arc<AtomicBool>,
+    /// When to move again the vectors that an older version saved; `i64::MAX` once none is left.
+    adoption_at: Arc<AtomicI64>,
+    /// After vectors against the contract, words only until this moment.
+    vectors_at: Arc<AtomicI64>,
 }
 impl MailIndexService {
     pub fn new(
@@ -110,6 +114,8 @@ impl MailIndexService {
             batch: BATCH,
             waiting: Arc::default(),
             words_only: Arc::default(),
+            adoption_at: Arc::default(),
+            vectors_at: Arc::default(),
         }
     }
     /// Messages per batch; `BATCH` unless a test needs single steps.
@@ -132,7 +138,10 @@ impl MailIndexService {
             .iter()
             // Certified mail is whole on this computer: the search reads it without an index.
             .filter(|account| !account.is_pec())
-            .map(|account| self.account_status(&store, account, self.words_only.load(Ordering::Relaxed)))
+            .map(|account| AccountIndexStatus {
+                vectors: self.search.vector_coverage(account.id),
+                ..self.account_status(&store, account, self.words_only.load(Ordering::Relaxed))
+            })
             .collect())
     }
     /// One account's status, from the store alone. `status()` and the
@@ -199,6 +208,7 @@ impl MailIndexService {
             listed: known.len(),
             history: (self.context.mail.capabilities(account).history).then(|| account.history.clone()),
             include_spam_trash: account.storage_policy.include_spam_trash,
+            vectors: Default::default(),
         }
     }
     /// Announce one account's indexing progress (`IndexProgress`) when its
@@ -399,8 +409,22 @@ impl MailIndexService {
         };
         self.cancel.store(false, Ordering::Relaxed);
         self.close_idle()?;
-        let store = self.context.read_shared()?;
         let now = self.context.clock.now();
+        // The vectors of an older version are moved before anything else, so that no message is
+        // embedded again for want of the ones it has. When they cannot be (no space, a file in
+        // use), the indexing waits a minute.
+        let adoption = self.adoption_at.load(Ordering::Relaxed);
+        if adoption != i64::MAX {
+            if now < adoption {
+                return Ok(false);
+            }
+            let moved = guarded(|| self.search.adopt_vectors());
+            self.adoption_at.store(match moved { Ok(true) => 0, Ok(false) => i64::MAX, Err(_) => now.saturating_add(60) }, Ordering::Relaxed);
+            if moved? {
+                return Ok(true);
+            }
+        }
+        let store = self.context.read_shared()?;
         let mut accounts: Vec<_> = store
             .accounts
             .iter()
@@ -521,30 +545,21 @@ impl MailIndexService {
             self.context.events.emit(AppEvent::IndexWaiting { account_id, waiting });
         }
     }
-    /// D4 «reindex»: every vector goes, every message is embedded again by the next passes
-    /// (with the model the server serves now). The word index and the counters stay.
+    /// D4 «reindex»: the messages without vectors of the server connected now are embedded again by
+    /// the next passes; the others keep theirs, and the old vectors of a message stay until it has
+    /// new ones. The word index and the counters are not touched.
     pub fn reindex_vectors(&self) -> AppResult<()> {
         self.cancel.store(true, Ordering::Relaxed);
         let _run = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        self.search.reset_vectors()?;
-        let mut indexed = Vec::new();
-        self.context.read_shared()?.emails.glances(None, |email| {
-            if email.index_version == VERSION {
-                indexed.push(email.id);
-            }
-        })?;
-        // A few at a time: the whole mailbox in one write would be the whole mailbox in memory.
-        for ids in indexed.chunks(500) {
-            self.context.update(|store| {
-                store.emails.change_each(ids, |email| {
-                    if email.search_index.version == VERSION {
-                        email.search_index.semantic_pending = true;
-                        email.search_index.retry_at = 0;
-                    }
-                });
-                Ok(())
+        self.search.rebuild_vectors(&mut |ready| {
+            let mut indexed = Vec::new();
+            self.context.read_shared()?.emails.glances(None, |email| {
+                if email.index_version == VERSION && !ready.contains(&email.id) {
+                    indexed.push(email.id);
+                }
             })?;
-        }
+            self.embed_again(&indexed)
+        })?;
         self.context.update(|store| {
             for account in store.accounts.iter_mut() {
                 if account.search_index.enabled {
@@ -558,6 +573,22 @@ impl MailIndexService {
         self.cancel.store(false, Ordering::Relaxed);
         Ok(())
     }
+    /// The next passes make the vectors of `ids` again; their words stay as they are.
+    fn embed_again(&self, ids: &[u64]) -> AppResult<()> {
+        // A few at a time: the whole mailbox in one write would be the whole mailbox in memory.
+        for ids in ids.chunks(500) {
+            self.context.update(|store| {
+                store.emails.change_each(ids, |email| {
+                    if email.search_index.version == VERSION {
+                        email.search_index.semantic_pending = true;
+                        email.search_index.retry_at = 0;
+                    }
+                });
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
     /// Sessions opened since the service started (tests and measurements).
     pub fn sessions_opened(&self) -> u64 {
         self.sessions_opened.load(Ordering::Relaxed)
@@ -568,7 +599,7 @@ impl MailIndexService {
         let now = self.context.clock.now();
         // At the start of every step (D4, A8): a server that refuses this device or serves
         // another model stops the account here, before any content is read.
-        let semantic = self.search.semantic_readiness()?;
+        let semantic = self.search.semantic_readiness(account.id)? && now >= self.vectors_at.load(Ordering::Relaxed);
         self.words_only.store(!semantic && self.search.needs_server(), Ordering::Relaxed);
         if account.is_real()
             && !account.search_index.inventory_attempted
@@ -605,7 +636,7 @@ impl MailIndexService {
         if !batch.is_empty() {
             drop(store);
             let mut session = self.take_session(&authenticated)?;
-            self.process_batch(&authenticated, session.as_mut(), batch, None)?;
+            self.process_batch(&authenticated, session.as_mut(), batch, None, semantic)?;
             self.keep_session(account.id, session);
             self.context.update(|store| {
                 if let Some(account) = store.accounts.iter_mut().find(|a| a.id == account.id) {
@@ -703,7 +734,7 @@ impl MailIndexService {
         let worked = !batch.emails.is_empty()
             || batch.progress.after_uid != folder.after_uid
             || batch.progress.before_uid != folder.before_uid;
-        self.process_batch(&authenticated, session.as_mut(), batch.emails, Some(batch.progress))?;
+        self.process_batch(&authenticated, session.as_mut(), batch.emails, Some(batch.progress), semantic)?;
         self.keep_session(account.id, session);
         // The batch checkpoint is durable; the announced percent lives in memory
         // and travels when it visibly moved, or as a heartbeat while it holds.
@@ -753,8 +784,21 @@ impl MailIndexService {
         if expired {
             self.close_session(id);
         }
+        // The service embeds images now and did not before: only the messages that have some.
+        let images = self.search.images_to_embed(id, 500)?;
+        if !images.is_empty() {
+            let store = self.context.read_shared()?;
+            let due: Vec<u64> = store.emails.pick(&images, Parts::Heads)?.iter()
+                .filter(|email| email.search_index.version == VERSION && !email.search_index.semantic_pending)
+                .map(|email| email.id).collect();
+            drop(store);
+            if !due.is_empty() {
+                self.embed_again(&due)?;
+                return Ok(true);
+            }
+        }
         let store = self.context.read_shared()?;
-        let semantic = self.search.installed();
+        let semantic = self.search.installed() && self.context.clock.now() >= self.vectors_at.load(Ordering::Relaxed);
         let mut waiting = false;
         let mut partial = false;
         store.emails.glances(Some(id), |email| {
@@ -803,8 +847,8 @@ impl MailIndexService {
         session: &mut dyn IndexSession,
         emails: Vec<Email>,
         progress: Option<FolderProgress>,
+        mut semantic: bool,
     ) -> AppResult<()> {
-        let semantic = self.search.installed();
         let scanned = progress.as_ref().map_or(0, |_| emails.len() as u64);
         if emails.is_empty() {
             // Nothing to insert or index: only the cursor moves, in one write.
@@ -951,18 +995,27 @@ impl MailIndexService {
             }
             content.email.id = *id;
             content.email.account_id = account.id;
-            let result = if semantic {
+            let mut result = if semantic {
                 guarded(|| self.search.index_document(&snapshot, &content, &self.cancel))
             } else {
                 guarded(|| self.search.index_lexical(&snapshot, &content, &self.cancel))
             };
+            // Vectors against the contract are the server's fault, not the message's: its words go
+            // in, and the vectors of all wait a minute.
+            let mut refused = None;
+            if let Err(error) = &result && error.code == super::compute::codes::INVALID_ANSWER {
+                refused = Some(error.message.clone());
+                semantic = false;
+                self.vectors_at.store(self.context.clock.now().saturating_add(60), Ordering::Relaxed);
+                result = guarded(|| self.search.index_lexical(&snapshot, &content, &self.cancel));
+            }
             let hash = content.email.remote_content_hash.clone();
             outcomes.push(match result {
                 Ok(report) if report.indexed => Outcome::Finish {
                     id: *id,
                     hash,
                     partial: !report.warnings.is_empty(),
-                    notice: (!report.warnings.is_empty()).then(|| report.warnings.join("; ")),
+                    notice: refused.or((!report.warnings.is_empty()).then(|| report.warnings.join("; "))),
                     semantic_pending: !semantic,
                 },
                 Ok(_) => return Err(AppError::external("Indexing did not commit this message")),
@@ -1258,9 +1311,6 @@ mod tests {
     impl SearchGateway for ReadySearch {
         fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
             Ok(vec![])
-        }
-        fn index(&self, _: &Store) -> AppResult<String> {
-            Ok(String::new())
         }
         fn installed(&self) -> bool {
             true
@@ -1789,9 +1839,6 @@ mod tests {
         }
         fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
             Ok(vec![])
-        }
-        fn index(&self, _: &Store) -> AppResult<String> {
-            Ok(String::new())
         }
         fn installed(&self) -> bool {
             self.installed.load(Ordering::SeqCst)

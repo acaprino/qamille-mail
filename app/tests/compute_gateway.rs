@@ -136,7 +136,7 @@ fn indexing_and_search_go_through_the_compute_gateway() {
     *offline.fail.lock().unwrap() = Some((codes::NOT_CONNECTED, "Collega un server.".into()));
     let search = LocalSearch::new(offline.clone());
     assert!(search.needs_server());
-    assert_eq!(search.semantic_readiness().unwrap(), false, "the words now, the vectors later");
+    assert_eq!(search.semantic_readiness(1).unwrap(), false, "the words now, the vectors later");
     let words_only = email(6, "Parole", "Il preventivo del falegname arriva lunedì mattina.");
     store.emails.push(words_only.clone());
     std::fs::write(Store::path(), serde_json::to_vec(&store).unwrap()).unwrap();

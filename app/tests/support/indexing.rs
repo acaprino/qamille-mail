@@ -178,9 +178,6 @@ impl SearchGateway for Search {
     fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
         Ok(vec![])
     }
-    fn index(&self, _: &Store) -> AppResult<String> {
-        panic!("Full scan must use document indexing")
-    }
     fn installed(&self) -> bool {
         self.ready.load(Ordering::SeqCst)
     }

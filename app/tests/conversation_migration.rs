@@ -133,14 +133,18 @@ fn c9_an_archive_gets_its_conversations_and_keeps_everything_else() {
     }
     // Vectors nobody here can read, made by a model and in a length this version knows nothing
     // about, and the index of the first versions.
-    std::fs::write(root.join("search-index").join("1").join(format!("{}.bin", id::RETURNED)), [7u8; 1_021]).unwrap();
+    let old_vectors = root.join("search-index").join("1");
+    std::fs::create_dir_all(&old_vectors).unwrap();
+    std::fs::write(old_vectors.join(format!("{}.bin", id::RETURNED)), [7u8; 1_021]).unwrap();
     std::fs::write(root.join("rag_index.bin"), [9u8; 333]).unwrap();
     as_version_nine(&scratch.db());
     let mail_before = rows_of_the_mail(&scratch.db());
     let files_before = files(&root);
     let work = compute.inferences();
     assert!(work.documents >= embedded.len());
-    assert!(files_before.len() >= embedded.len() + 3, "{:?}", files_before.keys());
+    for vectors in ["search-vectors/1.sqlite", "rag_index.bin"] {
+        assert!(files_before.contains_key(vectors), "{vectors}: {:?}", files_before.keys());
+    }
 
     // The update: the shape changes at once, the conversations come in steps, across restarts.
     let opened = start(&root);

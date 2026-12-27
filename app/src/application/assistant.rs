@@ -2,7 +2,7 @@ use super::{
     AppError, AppResult, ServiceContext,
     ports::{AssistantGateway, SearchGateway, SearchHit},
 };
-use crate::domain::{calendar::local_times, emails::Parts, glance::mark};
+use crate::domain::calendar::local_times;
 use chrono::TimeZone;
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
@@ -260,86 +260,6 @@ impl AssistantService {
     }
     pub fn search(&self, query: &str) -> AppResult<Vec<SearchHit>> {
         self.search.search(&self.context.read()?, query, 30)
-    }
-    pub fn index(&self) -> AppResult<String> {
-        const MAX_CONTENT: usize = 64 * 1024 * 1024;
-        const MAX_BODY: usize = 2 * 1024 * 1024;
-        if !self.search.installed() {
-            return Err(AppError::validation(
-                "Install the search model before indexing mail",
-            ));
-        }
-        let store = self.context.read_shared()?;
-        let since = self.context.clock.now().saturating_sub(90 * 86400);
-        let mut candidates = Vec::new();
-        store.emails.glances(None, |email| {
-            if email.is_live() && !email.has(mark::EVICTED | mark::CERTIFIED | mark::DATE_MISSING) && email.date >= since {
-                candidates.push((email.date, email.id));
-            }
-        })?;
-        candidates.sort_unstable_by(|a, b| b.cmp(a));
-        candidates.truncate(10_000);
-        let mut loaded = Vec::new();
-        let mut used = 0usize;
-        let mut skipped = 0usize;
-        let mut accounts = std::collections::HashMap::new();
-        for (_, id) in candidates {
-            if used >= MAX_CONTENT {
-                skipped += 1;
-                continue;
-            }
-            let Some(email) = store.emails.pick(&[id], Parts::Whole)?.pop() else { continue };
-            let content = if email.remote_only {
-                if !accounts.contains_key(&email.account_id) {
-                    accounts.insert(
-                        email.account_id,
-                        self.context.account(&store, email.account_id)?,
-                    );
-                }
-                match self
-                    .context
-                    .mail
-                    .load_body(&accounts[&email.account_id], &email)
-                {
-                    Ok(mut value) => {
-                        value.id = email.id;
-                        value.account_id = email.account_id;
-                        value.folder = email.folder.clone();
-                        value.remote_only = false;
-                        value
-                    }
-                    Err(_) => {
-                        skipped += 1;
-                        continue;
-                    }
-                }
-            } else {
-                email.into()
-            };
-            // Automatic semantic indexing covers bodies only. Attachments require
-            // their own explicit extraction workflow and memory budget.
-            let mut content = content;
-            for attachment in &mut content.attachments {
-                attachment.path = None;
-                attachment.inline_text = None;
-            }
-            if content.body.len() > MAX_BODY
-                || used.saturating_add(content.body.len()) > MAX_CONTENT
-            {
-                skipped += 1;
-                continue;
-            }
-            used += content.body.len();
-            loaded.push(content);
-        }
-        let result = self.search.index_with_content(&store, &loaded)?;
-        if skipped == 0 {
-            Ok(result)
-        } else {
-            Ok(format!(
-                "{result}. {skipped} messages were not indexed because content was unavailable or exceeded the temporary download limit."
-            ))
-        }
     }
     pub fn installed(&self) -> bool {
         self.search.installed()

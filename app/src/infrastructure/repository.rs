@@ -175,32 +175,6 @@ impl JsonStoreRepository {
         std::fs::rename(&tmp, &self.path)?;
         Ok(())
     }
-    fn quarantine_index(&self, root: &Path) -> std::io::Result<()> {
-        use std::{
-            sync::atomic::{AtomicU64, Ordering},
-            time::{SystemTime, UNIX_EPOCH},
-        };
-        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        // Both names are fixed children of the repository directory. Keep the
-        // original bytes; never replace an earlier recovery file.
-        loop {
-            let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-            let target = root.join(format!(
-                "rag_index.corrupt-{}-{timestamp}-{sequence}.bin",
-                std::process::id()
-            ));
-            match std::fs::symlink_metadata(&target) {
-                Ok(_) => continue,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
-            return std::fs::rename(root.join("rag_index.bin"), target);
-        }
-    }
     fn cleanup_intent_path(&self) -> PathBuf {
         self.path.with_file_name("index-cleanup.pending")
     }
@@ -423,42 +397,9 @@ impl JsonStoreRepository {
 
     pub(super) fn reconcile_locked(&self, store: &mut Store) -> AppResult<()> {
         if let Some(root) = self.path.parent() {
-            let index_result = match super::rag::reconcile_index(root, store) {
-                Ok(()) => {
-                    if root.join("rag_index.bin").is_file() {
-                        // Reaching this branch proves the active index decoded.
-                        // Preserved recovery copies remain available separately.
-                        store.storage_index_rebuild_required = false;
-                        Ok(())
-                    } else if !store.storage_index_rebuild_required {
-                        // Recover the warning if the process stopped after the
-                        // quarantine rename but before saving its state marker.
-                        (|| -> std::io::Result<bool> {
-                            for entry in std::fs::read_dir(root)? {
-                                if entry?
-                                    .file_name()
-                                    .to_string_lossy()
-                                    .starts_with("rag_index.corrupt-")
-                                {
-                                    return Ok(true);
-                                }
-                            }
-                            Ok(false)
-                        })()
-                        .map(|exists| store.storage_index_rebuild_required = exists)
-                        .map_err(AppError::from)
-                    } else {
-                        Ok(())
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::InvalidData => self
-                    .quarantine_index(root)
-                    .map(|()| {
-                        store.storage_index_rebuild_required = true;
-                    })
-                    .map_err(AppError::from),
-                Err(error) => Err(AppError::from(error)),
-            };
+            let index_result = super::rag::reconcile_index(root, store).map_err(AppError::from);
+            // Vectors set aside as unreadable come back only with a new index.
+            store.storage_index_rebuild_required = super::vector_index::rebuild_required(root);
             // A failed index operation must not block independent cleanup of
             // unreferenced, managed attachments under the same fresh store lock.
             let attachments_result = super::mail_cache::cleanup(&root.join("attachments"), store);
@@ -548,16 +489,10 @@ impl StoreRepository for JsonStoreRepository {
             return Ok(std::collections::HashMap::new());
         };
         // ADR-0007 decision 2: measurement runs inside every write's admission
-        // check, so a damaged optional index must never block a user write —
-        // it contributes nothing until the next maintenance pass quarantines
-        // and rebuilds it. Genuine I/O errors stay visible.
-        match super::rag::message_index_bytes(root, store) {
-            Ok(sizes) => Ok(sizes),
-            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-                Ok(std::collections::HashMap::new())
-            }
-            Err(error) => Err(AppError::from(error)),
-        }
+        // check, so a damaged optional index must never block a user write:
+        // it counts for nothing until the next maintenance pass sets it aside.
+        // Genuine I/O errors stay visible.
+        super::rag::message_index_bytes(root, store).map_err(AppError::from)
     }
     fn draft_storage_bytes(
         &self,
@@ -760,18 +695,14 @@ mod tests {
                 attachments: Arc::new(LocalAttachments),
             }
         }
-        fn quarantine_files(&self) -> Vec<PathBuf> {
-            std::fs::read_dir(&self.root)
-                .unwrap()
-                .filter_map(Result::ok)
-                .filter(|entry| {
-                    entry
-                        .file_name()
-                        .to_string_lossy()
-                        .starts_with("rag_index.corrupt-")
-                })
-                .map(|entry| entry.path())
-                .collect()
+        /// The database with the vectors of account 1.
+        fn vectors(&self) -> PathBuf {
+            std::fs::create_dir_all(self.root.join("search-vectors")).unwrap();
+            self.root.join("search-vectors/1.sqlite")
+        }
+        /// Where one that cannot be read is kept.
+        fn set_aside(&self) -> PathBuf {
+            self.vectors().with_extension("unreadable")
         }
     }
     impl Drop for Fixture {
@@ -817,7 +748,7 @@ mod tests {
     fn corrupt_optional_index_is_preserved_and_first_draft_save_succeeds() {
         let fixture = Fixture::new();
         let corrupt = b"damaged-index-with-original-bytes";
-        std::fs::write(fixture.root.join("rag_index.bin"), corrupt).unwrap();
+        std::fs::write(fixture.vectors(), corrupt).unwrap();
         fixture
             .context()
             .update(|store| {
@@ -831,22 +762,17 @@ mod tests {
             })
             .unwrap();
         // ADR-0007 decision 2: the draft save itself no longer runs maintenance
-        // in line; the next background pass quarantines the damaged index.
+        // in line; the next background pass sets the damaged index aside.
         fixture.repository.reconcile_storage().unwrap();
         let saved = fixture.repository.read().unwrap();
         assert_eq!(saved.drafts[0].body, "unique unsent text");
         assert!(saved.storage_index_rebuild_required);
         assert!(!saved.storage_maintenance_pending);
-        assert!(!fixture.root.join("rag_index.bin").exists());
-        let recovery = fixture.quarantine_files();
-        assert_eq!(recovery.len(), 1);
-        assert_eq!(std::fs::read(&recovery[0]).unwrap(), corrupt);
+        assert!(!fixture.vectors().exists());
+        assert_eq!(std::fs::read(fixture.set_aside()).unwrap(), corrupt);
 
-        // The valid empty v04 index is sufficient proof of a completed rebuild.
-        let mut rebuilt = b"SLRAG04".to_vec();
-        rebuilt.extend_from_slice(&(super::super::rag::DIM as u32).to_le_bytes());
-        rebuilt.extend_from_slice(&0u64.to_le_bytes());
-        std::fs::write(fixture.root.join("rag_index.bin"), rebuilt).unwrap();
+        // «Reindex»: nothing of it is needed any more.
+        super::super::vector_index::confirm(&fixture.root, &crate::domain::embedding::VectorSpace::named("any", 8)).unwrap();
         fixture.repository.reconcile_storage().unwrap();
         assert!(
             !fixture
@@ -855,7 +781,7 @@ mod tests {
                 .unwrap()
                 .storage_index_rebuild_required
         );
-        assert_eq!(std::fs::read(&recovery[0]).unwrap(), corrupt);
+        assert!(!fixture.set_aside().exists());
     }
 
     #[test]
@@ -885,17 +811,17 @@ mod tests {
             ..Default::default()
         });
         fixture.repository.save(&store).unwrap();
-        std::fs::create_dir(fixture.root.join("rag_index.bin")).unwrap();
+        std::fs::create_dir(fixture.vectors()).unwrap();
         assert!(fixture.repository.reconcile_storage().is_err());
         assert!(!unused.exists());
         assert!(referenced.exists());
-        assert!(fixture.quarantine_files().is_empty());
+        assert!(!fixture.set_aside().exists());
         let saved = fixture.repository.read().unwrap();
         assert!(saved.storage_maintenance_pending);
         assert!(!saved.storage_index_rebuild_required);
         assert!(!saved.cache_removals.is_empty());
 
-        std::fs::remove_dir(fixture.root.join("rag_index.bin")).unwrap();
+        std::fs::remove_dir(fixture.vectors()).unwrap();
         fixture.repository.reconcile_storage().unwrap();
         let saved = fixture.repository.read().unwrap();
         assert!(!saved.storage_maintenance_pending);
@@ -906,7 +832,7 @@ mod tests {
     #[test]
     fn recovered_index_does_not_commit_a_rejected_user_operation() {
         let fixture = Fixture::new();
-        std::fs::write(fixture.root.join("rag_index.bin"), b"invalid").unwrap();
+        std::fs::write(fixture.vectors(), b"invalid").unwrap();
         let result: AppResult<()> = fixture.context().update(|store| {
             store.drafts.push(Draft {
                 id: 1,
@@ -924,7 +850,7 @@ mod tests {
         let saved = fixture.repository.read().unwrap();
         assert!(saved.drafts.is_empty());
         assert!(saved.storage_index_rebuild_required);
-        assert_eq!(fixture.quarantine_files().len(), 1);
+        assert!(fixture.set_aside().exists());
     }
     fn remote(id: u64) -> Email {
         Email {

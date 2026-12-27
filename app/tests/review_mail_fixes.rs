@@ -366,9 +366,6 @@ fn historical_index_content_reconciles_pending_sent_before_normal_sync() {
         fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
             Ok(vec![])
         }
-        fn index(&self, _: &Store) -> AppResult<String> {
-            Ok(String::new())
-        }
         fn installed(&self) -> bool {
             true
         }

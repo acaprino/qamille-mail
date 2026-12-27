@@ -25,6 +25,7 @@ pub mod storage;
 pub mod mail_identity;
 pub mod meeting;
 pub mod indexing;
+pub mod embedding;
 pub mod history;
 pub mod server_url;
 pub mod server_account;

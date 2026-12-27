@@ -198,20 +198,11 @@ impl LocalSearch {
     pub fn with_notices(compute: Arc<dyn crate::application::compute::ComputeGateway>, notices: Arc<super::compute_factory::Notices>) -> Self {
         Self { compute, notices, room: Default::default() }
     }
-    fn update_index<E: std::borrow::Borrow<crate::domain::model::Email>>(&self, store: &Store, content: &[E]) -> AppResult<String> {
-        let (_, report) = rag::update_index_for_store(store, content, &AtomicBool::new(false), &|_, _| {}, &*self.gateway())
-            .map_err(AppError::external)?;
-        if report.skipped_emails == 0 {
-            Ok(format!("{} messages indexed", report.added_emails))
-        } else {
-            Ok(format!("{} messages indexed; {} skipped because the account storage limit was reached", report.added_emails, report.skipped_emails))
-        }
-    }
     /// The gateway of this moment: one operation keeps it to the end (D3).
     fn gateway(&self) -> Arc<dyn crate::application::compute::ComputeGateway> {
         crate::application::compute::pinned(&self.compute)
     }
-    /// The hits, and why they are words only when the query vector could not be had (D8).
+    /// The hits, and what they do not cover ([`rag::search_disk_reported`]).
     pub fn search_reported(&self, store: &Store, query: &str, limit: usize) -> AppResult<(Vec<SearchHit>, Option<AppError>)> {
         let compute = self.gateway();
         let (hits, unavailable) = rag::search_disk_reported(store, query, limit, &*compute).map_err(AppError::external)?;
@@ -249,37 +240,30 @@ impl SearchGateway for LocalSearch {
     fn lexical_search(&self,store:&Store,query:&crate::domain::search::ParsedQuery,account:Option<u32>,sort:&str)->AppResult<Option<Vec<u64>>> {
         super::lexical_index::search_parsed(&Store::data_dir(),store,query,account,sort)
     }
-    fn index_document(&self, store: &Store, content: &crate::application::indexing_ports::IndexContent, cancel: &AtomicBool) -> AppResult<crate::application::indexing_ports::DocumentIndexReport> {
-        super::rag_segments::index_document(store, content, cancel, &*self.gateway(), &self.room)
+    fn index_document(&self, _: &Store, content: &crate::application::indexing_ports::IndexContent, cancel: &AtomicBool) -> AppResult<crate::application::indexing_ports::DocumentIndexReport> {
+        super::rag_segments::index_document(content, cancel, &*self.gateway(), &self.room)
     }
-    fn index_lexical(&self, store: &Store, content: &crate::application::indexing_ports::IndexContent, cancel: &AtomicBool) -> AppResult<crate::application::indexing_ports::DocumentIndexReport> {
-        super::rag_segments::index_lexical(store, content, cancel, &self.room)
+    fn index_lexical(&self, _: &Store, content: &crate::application::indexing_ports::IndexContent, cancel: &AtomicBool) -> AppResult<crate::application::indexing_ports::DocumentIndexReport> {
+        super::rag_segments::index_lexical(content, cancel, &self.room)
     }
-    /// Words only when the query vector cannot be had, with the notice of D8 once per outage.
+    /// What the results do not cover is said once, until it changes (D8).
     fn search(&self, store: &Store, query: &str, limit: usize) -> AppResult<Vec<SearchHit>> {
         let (hits, unavailable) = self.search_reported(store, query, limit)?;
-        use crate::application::compute::{INDEX_UNREADABLE, REINDEX_NOTICE, SEMANTIC_UNAVAILABLE_MESSAGE};
-        match unavailable {
-            Some(error) if error.code == INDEX_UNREADABLE => {
-                self.notices.forget(SEMANTIC_NOTICE);
-                self.notices.once(INDEX_UNREADABLE, REINDEX_NOTICE);
-            }
-            Some(_) => {
-                self.notices.forget(INDEX_UNREADABLE);
-                self.notices.once(SEMANTIC_NOTICE, SEMANTIC_UNAVAILABLE_MESSAGE);
-            }
-            None => {
-                self.notices.forget(SEMANTIC_NOTICE);
-                self.notices.forget(INDEX_UNREADABLE);
+        use crate::application::compute::{INDEX_UNREADABLE, REINDEX_NOTICE, SEMANTIC_PARTIAL, SEMANTIC_PARTIAL_MESSAGE, SEMANTIC_UNAVAILABLE_MESSAGE};
+        let notice = unavailable.map(|error| match error.code {
+            INDEX_UNREADABLE => (INDEX_UNREADABLE, REINDEX_NOTICE),
+            SEMANTIC_PARTIAL => (SEMANTIC_PARTIAL, SEMANTIC_PARTIAL_MESSAGE),
+            _ => (SEMANTIC_NOTICE, SEMANTIC_UNAVAILABLE_MESSAGE),
+        });
+        for key in [INDEX_UNREADABLE, SEMANTIC_PARTIAL, SEMANTIC_NOTICE] {
+            if notice.is_none_or(|(current, _)| current != key) {
+                self.notices.forget(key);
             }
         }
+        if let Some((key, message)) = notice {
+            self.notices.once(key, message);
+        }
         Ok(hits)
-    }
-    fn index(&self, store: &Store) -> AppResult<String> {
-        self.update_index(store, &store.emails)
-    }
-    fn index_with_content(&self, store: &Store, content: &[crate::domain::model::Email]) -> AppResult<String> {
-        self.update_index(store, content)
     }
     fn installed(&self) -> bool {
         rag::model_installed(&*self.gateway())
@@ -288,29 +272,57 @@ impl SearchGateway for LocalSearch {
         matches!(self.gateway().health(), Err(e) if e.code == crate::application::compute::codes::NOT_CONNECTED)
     }
     /// Whether vectors can be made now. A device the server refuses (`401`, A8) and a server with
-    /// another model than the index's (D4) stop the indexing of the account; the second is said
-    /// once per pair of models.
-    fn semantic_readiness(&self) -> AppResult<bool> {
+    /// another space than the account's vectors (D4) stop its indexing; the second is said once per
+    /// pair of spaces.
+    fn semantic_readiness(&self, account: u32) -> AppResult<bool> {
         use crate::application::compute::codes;
         let compute = self.gateway();
-        match super::rag_segments::checked_identity(&*compute, &Store::data_dir()) {
-            Ok(_) => Ok(rag::model_installed(&*compute)),
-            Err(error) if error.code == codes::MODEL_MISMATCH => {
-                let server = compute.health().map(|health| health.embedding_identity().model).unwrap_or_default();
-                self.notices.once(&format!("mismatch:{}:{server}", compute.identity()), crate::application::compute::MODEL_MISMATCH_MESSAGE);
-                Err(error)
+        let profile = match compute.embedding_profile() {
+            Ok(profile) => profile,
+            Err(error) if error.code == codes::UNAUTHORIZED => return Err(AppError::new(super::rag_segments::COMPUTE_UNAUTHORIZED, error.message)),
+            // A pause, no session or a server that does not embed: words only for now, the
+            // vectors follow (EX-3).
+            Err(_) => return Ok(false),
+        };
+        match super::vector_index::confirmed_space(&Store::data_dir(), account) {
+            Ok(Some(confirmed)) if confirmed != profile.space => {
+                let message = crate::application::compute::MODEL_MISMATCH_MESSAGE;
+                self.notices.once(&format!("mismatch:{}:{}:{}", compute.identity(), confirmed.id, profile.space.id), message);
+                Err(AppError::new(codes::MODEL_MISMATCH, message))
             }
-            Err(error) if error.code == codes::UNAUTHORIZED => Err(AppError::new(super::rag_segments::COMPUTE_UNAUTHORIZED, error.message)),
-            // A pause or no session: words only for now, the vectors follow (EX-3).
+            // An index that cannot be read is set aside by the maintenance; the words go on.
+            Err(error) if error.code != crate::application::compute::INDEX_UNREADABLE => Err(error),
             Err(_) => Ok(false),
+            Ok(_) => Ok(rag::model_installed(&*compute)),
         }
     }
-    fn reset_vectors(&self) -> AppResult<()> {
-        super::rag_segments::reset_vectors(&Store::data_dir())
+    fn adopt_vectors(&self) -> AppResult<bool> {
+        super::vector_index::adopt(&Store::data_dir())
+    }
+    fn vector_coverage(&self, account: u32) -> crate::domain::indexing::VectorCoverage {
+        super::vector_index::coverage(&Store::data_dir(), account)
+    }
+    fn images_to_embed(&self, account: u32, limit: usize) -> AppResult<Vec<u64>> {
+        // No server, no profile or no images: there is nothing to do now.
+        let Some(profile) = self.gateway().embedding_profile().ok().filter(|profile| profile.images) else { return Ok(Vec::new()) };
+        let index = super::vector_index::VectorIndex::open(&Store::data_dir(), account);
+        match index.and_then(|index| index.map_or(Ok(Vec::new()), |index| index.without_images(&profile.space, limit))) {
+            // The maintenance sets it aside.
+            Err(error) if error.code == crate::application::compute::INDEX_UNREADABLE => Ok(Vec::new()),
+            images => images,
+        }
+    }
+    fn rebuild_vectors(&self, redo: &mut dyn FnMut(&std::collections::HashSet<u64>) -> AppResult<()>) -> AppResult<()> {
+        let root = Store::data_dir();
+        let profile = self.gateway().embedding_profile()?;
+        // The vectors that an older version saved count as well.
+        while super::vector_index::adopt(&root)? {}
+        redo(&super::vector_index::ready(&root, &profile)?)?;
+        super::vector_index::confirm(&root, &profile.space)
     }
     fn install_status(&self) -> crate::application::ports::ModelInstallStatus {
         let health = self.gateway().health().ok();
-        let model = health.as_ref().and_then(|health| health.model(&health.embedding_identity().model).cloned());
+        let model = health.as_ref().and_then(|health| health.search_model().cloned());
         match model {
             Some(model) => crate::application::ports::ModelInstallStatus {
                 installed: model.ready(),

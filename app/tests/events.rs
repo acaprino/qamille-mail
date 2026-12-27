@@ -814,9 +814,6 @@ impl SearchGateway for ReadySearch {
     fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
         Ok(vec![])
     }
-    fn index(&self, _: &Store) -> AppResult<String> {
-        Ok(String::new())
-    }
     fn installed(&self) -> bool {
         true
     }

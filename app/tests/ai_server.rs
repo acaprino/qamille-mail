@@ -317,7 +317,6 @@ fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
                 attachment: Some(qamille::application::ports::SearchAttachment { id: 1, name: "invoice.pdf".into() }),
             }, SearchHit { email_id: 9, passage: String::new(), score: 0.0, subject: None, attachment: None }])
         }
-        fn index(&self, _: &Store) -> AppResult<String> { unreachable!() }
         fn installed(&self) -> bool { true }
     }
 

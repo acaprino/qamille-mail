@@ -1,9 +1,11 @@
 //! A compute gateway without a model, for tests: passages are sentences, a vector counts the
-//! words of the text in 256 hashed buckets (texts sharing words score high), documents are read
-//! as UTF-8, a speech window is one segment saying how long it is. It records the calls so a
-//! test can see what reached the "server". Only for tests (`test-support`).
-use crate::application::compute::{ComputeGateway, ComputeHealth, ComputeModel, EMBEDDING_DIMENSIONS, EMBEDDING_MODEL_ID, SpeechSegment, codes};
+//! words of the text in hashed buckets, as many as the values of the profile (texts sharing words
+//! score high), documents are read as UTF-8, a speech window is one segment saying how long it is.
+//! It records the calls so a test can see what reached the "server". Only for tests (`test-support`).
+use crate::application::compute::{ComputeGateway, ComputeHealth, ComputeModel, EmbeddingItem, SpeechSegment, codes};
 use crate::application::{AppError, AppResult};
+use crate::domain::embedding::{EmbeddingProfile, Metric, PROFILE_VERSION, Role, VectorSpace};
+use std::ops::Range;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
@@ -16,8 +18,8 @@ pub struct FakeCompute {
     pub identity: Option<String>,
     /// Speech models (`whisper-base`) the fake server has installed.
     pub speech_ready: Mutex<Vec<String>>,
-    /// The embedding model `/health` declares (D4); `None`: not declared (the local model).
-    pub embedding: Mutex<Option<crate::application::compute::EmbeddingIdentity>>,
+    /// The profile that the server declares; `None`: 256 values and images.
+    pub embedding: Mutex<Option<EmbeddingProfile>>,
 }
 
 /// How much of each kind of work reached the gateway, each kind counted apart.
@@ -42,16 +44,29 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 2).map(str::to_lowercase)
 }
 
-/// Words hashed into `EMBEDDING_DIMENSIONS` buckets, normalized.
-pub fn bag_of_words(text: &str) -> Vec<f32> {
-    let mut vector = vec![0f32; EMBEDDING_DIMENSIONS];
+/// The profile of a server that embeds in `space`: unit vectors, passages by sentence.
+pub fn profile(space: &str, dimensions: usize, images: bool) -> EmbeddingProfile {
+    EmbeddingProfile {
+        version: PROFILE_VERSION,
+        space: VectorSpace { id: space.into(), dimensions, metric: Metric::Cosine },
+        profile_id: format!("{space}/{dimensions}/{images}"),
+        images,
+        chunker_id: "sentences".into(),
+        batch: 16,
+        input_bytes: 32 * 1024,
+    }
+}
+
+/// Words hashed into `dimensions` buckets, normalized.
+pub fn bag_of_words(text: &str, dimensions: usize) -> Vec<f32> {
+    let mut vector = vec![0f32; dimensions];
     for word in words(text) {
         let mut hash: u64 = 0xcbf29ce484222325;
         for byte in word.bytes() {
             hash ^= byte as u64;
             hash = hash.wrapping_mul(0x100000001b3);
         }
-        vector[(hash % EMBEDDING_DIMENSIONS as u64) as usize] += 1.0;
+        vector[(hash % dimensions as u64) as usize] += 1.0;
     }
     let norm = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm == 0.0 {
@@ -71,6 +86,16 @@ impl FakeCompute {
         }
     }
 
+    /// The profile served now: the one a test set, or 256 values and images.
+    pub fn profile(&self) -> EmbeddingProfile {
+        self.embedding.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| profile("fake", 256, true))
+    }
+
+    /// Like the server: work asked with a profile of before is refused before it starts.
+    fn expect(&self, asked: &EmbeddingProfile) -> AppResult<()> {
+        if *asked == self.profile() { Ok(()) } else { Err(AppError::new(codes::PROFILE_CHANGED, "Another profile")) }
+    }
+
     pub fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -80,7 +105,6 @@ impl FakeCompute {
         for call in self.calls() {
             match call.as_str() {
                 "chunks" => count.segmentations += 1,
-                "document" => count.documents += 1,
                 "query" => count.queries += 1,
                 "image" => count.images += 1,
                 other => count.documents += other.strip_prefix("documents:").and_then(|n| n.parse().ok()).unwrap_or(0),
@@ -91,28 +115,34 @@ impl FakeCompute {
 }
 
 impl ComputeGateway for FakeCompute {
-    fn chunk_text(&self, text: &str) -> AppResult<Vec<String>> {
+    fn chunk_text(&self, profile: &EmbeddingProfile, text: &str) -> AppResult<Vec<Range<usize>>> {
+        self.expect(profile)?;
         self.record("chunks")?;
-        Ok(text.split_inclusive(['.', '\n']).map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned).collect())
+        let mut offset = 0;
+        Ok(text
+            .split_inclusive(['.', '\n'])
+            .filter_map(|piece| {
+                let start = offset + piece.len() - piece.trim_start().len();
+                offset += piece.len();
+                (!piece.trim().is_empty()).then(|| start..start + piece.trim().len())
+            })
+            .collect())
     }
-    fn embed_query(&self, text: &str) -> AppResult<Vec<f32>> {
-        self.record("query")?;
-        Ok(bag_of_words(text))
+    fn embed(&self, profile: &EmbeddingProfile, role: Role, items: &[EmbeddingItem]) -> AppResult<Vec<Vec<f32>>> {
+        self.expect(profile)?;
+        self.record(match role {
+            Role::Query => "query".to_owned(),
+            Role::Document => format!("documents:{}", items.len()),
+        })?;
+        Ok(items.iter().map(|item| bag_of_words(item.text, profile.space.dimensions)).collect())
     }
-    fn embed_document(&self, _title: &str, text: &str) -> AppResult<Vec<f32>> {
-        self.record("document")?;
-        Ok(bag_of_words(text))
-    }
-    fn embed_documents(&self, _title: &str, texts: &[String]) -> AppResult<Vec<Vec<f32>>> {
-        self.record(format!("documents:{}", texts.len()))?;
-        Ok(texts.iter().map(|text| bag_of_words(text)).collect())
-    }
-    fn embed_image(&self, bytes: &[u8]) -> AppResult<Vec<f32>> {
+    fn embed_image(&self, profile: &EmbeddingProfile, _mime: &str, bytes: &[u8]) -> AppResult<Vec<f32>> {
+        self.expect(profile)?;
         self.record("image")?;
         if bytes.is_empty() {
             return Err(AppError::new(codes::DOCUMENT_UNREADABLE, "Empty image"));
         }
-        Ok(bag_of_words("image picture photo"))
+        Ok(bag_of_words("image picture photo", profile.space.dimensions))
     }
     fn extract_document(&self, name: &str, bytes: &[u8]) -> AppResult<String> {
         self.record("extract")?;
@@ -124,7 +154,7 @@ impl ComputeGateway for FakeCompute {
     fn health(&self) -> AppResult<ComputeHealth> {
         self.record("health")?;
         let ready = self.speech_ready.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let mut models = vec![ComputeModel { id: EMBEDDING_MODEL_ID.into(), state: "ready".into(), percent: Some(100), dimensions: EMBEDDING_DIMENSIONS, quantization: "q4f16".into(), ..Default::default() }];
+        let mut models = vec![ComputeModel { id: "fake-embeddings".into(), state: "ready".into(), percent: Some(100), ..Default::default() }];
         for (size, bytes) in [("tiny", 77_691_713u64), ("base", 147_951_465), ("small", 487_601_967)] {
             let id = format!("whisper-{size}");
             let installed = ready.contains(&id);
@@ -138,8 +168,7 @@ impl ComputeGateway for FakeCompute {
                 ..Default::default()
             });
         }
-        let embedding = self.embedding.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        Ok(ComputeHealth { version: "fake".into(), models, embedding, ..Default::default() })
+        Ok(ComputeHealth { version: "fake".into(), models, embedding: Some(self.profile()), embedding_model: Some("fake-embeddings".into()), ..Default::default() })
     }
     fn transcribe_window(&self, wav: &[u8], model: &str, language: &str, _cancel: &AtomicBool) -> AppResult<Vec<SpeechSegment>> {
         self.record(format!("transcribe:{model}:{language}"))?;

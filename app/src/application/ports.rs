@@ -577,10 +577,9 @@ pub struct SearchHit {
 }
 pub trait SearchGateway: Send + Sync {
     fn lexical_search(&self, _store:&Store, _query:&crate::domain::search::ParsedQuery, _account:Option<u32>, _sort:&str)->AppResult<Option<Vec<u64>>> {Ok(None)}
+    /// The words and the vectors of one message.
     fn index_document(&self, store: &Store, content: &super::indexing_ports::IndexContent, cancel: &std::sync::atomic::AtomicBool) -> AppResult<super::indexing_ports::DocumentIndexReport> {
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) { return Err(super::AppError::external("Indexing paused")); }
-        self.index_with_content(store, std::slice::from_ref(&content.email))?;
-        Ok(super::indexing_ports::DocumentIndexReport { indexed: true, warnings: content.warnings.clone() })
+        self.index_lexical(store, content, cancel)
     }
     /// Words only (BM25), without vectors: the search model is missing (EX-9).
     /// Sources without a word index have nothing to write.
@@ -589,26 +588,37 @@ pub trait SearchGateway: Send + Sync {
         Ok(super::indexing_ports::DocumentIndexReport { indexed: true, warnings: content.warnings.clone() })
     }
     fn search(&self, store: &Store, query: &str, limit: usize) -> AppResult<Vec<SearchHit>>;
-    fn index(&self, store: &Store) -> AppResult<String>;
-    /// Content is temporary and must not be charged as persisted mail data.
-    fn index_with_content(&self, store: &Store, _content: &[Email]) -> AppResult<String> {
-        self.index(store)
-    }
     fn installed(&self) -> bool;
     /// There is no server to make the vectors (the gateway says `compute_not_connected`): the
     /// account shows `needs_server` and not «waiting for the model».
     fn needs_server(&self) -> bool {
         false
     }
-    /// Whether vectors can be made now: `Ok(false)` means words only for now. An error stops
-    /// the account's indexing without touching any message: `compute_unauthorized` (the server
+    /// Whether the vectors of an account can be made now: `Ok(false)` means words only for now. An
+    /// error stops its indexing without touching any message: `compute_unauthorized` (the server
     /// no longer knows this device, A8) or `model_mismatch` (D4).
-    fn semantic_readiness(&self) -> AppResult<bool> {
+    fn semantic_readiness(&self, _account: u32) -> AppResult<bool> {
         Ok(self.installed())
     }
-    /// Removes every vector, so that the messages are embedded again (D4 «reindex»).
-    fn reset_vectors(&self) -> AppResult<()> {
-        Ok(())
+    /// Moves some of the vectors that an older version saved into the index of this one, without
+    /// making any; `false` when there is nothing left to move.
+    fn adopt_vectors(&self) -> AppResult<bool> {
+        Ok(false)
+    }
+    /// What the search by meaning covers in an account.
+    fn vector_coverage(&self, _account: u32) -> crate::domain::indexing::VectorCoverage {
+        Default::default()
+    }
+    /// Up to `limit` messages of an account with images that the service can embed now and could
+    /// not before.
+    fn images_to_embed(&self, _account: u32, _limit: usize) -> AppResult<Vec<u64>> {
+        Ok(Vec::new())
+    }
+    /// The person agrees to make the vectors of every account in the space of the server connected
+    /// now (D4 «reindex»). `redo` gets the messages that already have them and marks the others;
+    /// only then is the new space accepted, so that a stop in between asks again.
+    fn rebuild_vectors(&self, redo: &mut dyn FnMut(&std::collections::HashSet<u64>) -> AppResult<()>) -> AppResult<()> {
+        redo(&std::collections::HashSet::new())
     }
     fn install_status(&self) -> ModelInstallStatus {
         ModelInstallStatus { installed: self.installed(), ..Default::default() }

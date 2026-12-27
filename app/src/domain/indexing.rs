@@ -266,6 +266,19 @@ pub struct MessageIndexState {
     pub semantic_pending: bool,
 }
 
+/// The vectors of an account: what the search by meaning covers, and what a new index would redo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct VectorCoverage {
+    /// Messages with vectors of the space in use.
+    pub ready: u64,
+    /// Messages whose vectors are of another space: found by their words until they are made again.
+    pub other_space: u64,
+    /// Messages with images that wait for a service that embeds them.
+    pub images_waiting: u64,
+    /// Some vectors could not be read and were set aside.
+    pub unreadable: bool,
+}
+
 #[derive(Clone, Serialize)]
 pub struct AccountIndexStatus {
     pub account_id: u32,
@@ -280,6 +293,7 @@ pub struct AccountIndexStatus {
     pub history: Option<crate::domain::history::HistoryProgress>,
     /// Spam and Trash are listed with the history.
     pub include_spam_trash: bool,
+    pub vectors: VectorCoverage,
 }
 
 #[cfg(test)]

@@ -20,6 +20,18 @@ Il client API evita di richiedere l'accesso completo per questa sola funzione.
 Per conoscere lo stato del codice di partenza e la sequenza di attivazione
 vedi il [piano Gmail](superpowers/plans/2026-12-27-gmail-api.md#punto-di-partenza).
 
+**Stato al 27 dicembre 2026.** La finestra di accesso chiede ancora `https://mail.google.com/`, perché la posta
+passa da IMAP e SMTP. Il client delle API e il trasporto con solo `gmail.modify` esistono e sono provati nel
+simulatore. Nessuna casella reale li usa per leggere o inviare. Bozze, alias ed etichette passano già dal client
+comune e si fermano con un messaggio preciso quando manca qualcosa.
+
+| Messaggio in Qamille | Causa | Rimedio |
+| --- | --- | --- |
+| «Google non ha dato a Qamille questo permesso su Gmail» | Nella pagina di Google la casella di Gmail non è stata spuntata. | Accedere di nuovo e lasciare spuntata la voce di Gmail. |
+| «Gmail API è disattivata nel progetto Google di questo accesso» | Il servizio non è abilitato nel progetto OAuth. | Chi gestisce il progetto abilita **Gmail API** e attende qualche minuto. |
+| «L'amministratore di questo dominio Google non consente altre app su Gmail» | Regola del dominio Google Workspace. | Chiedere all'amministratore di consentire Qamille. |
+| «Google ha aperto una casella diversa da quella di questo account» (solo con la posta via API) | Nel browser era attivo un altro account. | Accedere con l'indirizzo della casella indicata. |
+
 ## Creare il progetto una volta
 
 1. Aprire [Google Cloud Console](https://console.cloud.google.com/) con l'account che gestisce Qamille, creare un progetto e selezionarlo.

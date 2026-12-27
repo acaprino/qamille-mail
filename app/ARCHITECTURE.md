@@ -191,6 +191,12 @@ memory repository and fake providers. It covers failed actions, stale drafts,
 failed/successful sends, deduplication, scheduler retries, secret exclusion,
 pagination, rollback, corrupted data and concurrent commits.
 
+`tests/gmail_api.rs` and `tests/gmail_shared.rs` start the Google of the tests
+(`desktop/tests/support/fake-google/serve.mjs`) as a separate program and give it
+orders on a local port. The same mailbox answers over the Gmail API, IMAP and
+SMTP. The first file moves the clocks of both sides instead of waiting. The
+second runs on Linux, where one process can trust a certificate made for it.
+
 ### Google mail
 
 `infrastructure/providers/gmail/` owns Google API and IMAP access,
@@ -206,6 +212,36 @@ the Gmail API for reads, label changes and delivery. A previously authorized
 IMAP IDLE connection may trigger a history check. App passwords keep the
 IMAP and SMTP path. API bandwidth, API rate limits and background IMAP bytes
 are tracked separately from local disk usage.
+
+`infrastructure/providers/gmail/api/` is the only client of the Gmail API. Drafts,
+aliases and labels of every OAuth account already use it. `GmailApi` checks the
+permissions that Google returned with the token, waits for its turn, sends one
+request and decides what follows a refusal. A read is repeated within limits. A
+write is asked once.
+
+| Module | Responsibility |
+| --- | --- |
+| `method.rs` | Units and accepted permissions of each method. |
+| `ledger.rs` | Units and pauses for each mailbox and Google project, in `gmail-api.sqlite3` under the workspace root. All processes share it. |
+| `refusal.rs` | Meaning of an error answer, with its code and text for the person. |
+| `batch.rs` | `multipart/mixed` requests and their answers, matched by `Content-ID`. |
+| `gateway.rs` | `ApiGateway`, a mailbox that lives on the API alone. |
+
+The bytes of background API answers go through the same `Budget` and `Meter` as
+IMAP, in the file of the API: each path has its own allowance. When the count is
+unavailable, background work stops and interactive requests go on.
+
+The Gmail adapter chooses the way for each account. `MailGateway::transport`
+returns another adapter for that mailbox, or none for the registered one, and
+`ProviderRegistry` follows it for `MailGateway` and `IndexSource` alike. Services,
+provider IDs and vault keys stay the same. `GmailGateway::new` moves no mailbox:
+only the test constructor can. `ApiGateway` declares only what already works
+there: sign-in check, drafts, aliases and labels.
+
+`infrastructure/oauth.rs` keeps one access token for each address with its
+permissions. Callers refused together share one renewal. Each authorization has
+an identity, so an answer that arrives after a revocation, a removal or a new
+sign-in is thrown away.
 
 An account-scoped Gmail ID maps to one local email across labels and transports.
 The history cursor advances after all pages and durable follow-up work are

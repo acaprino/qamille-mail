@@ -247,6 +247,27 @@ cartella, `UIDVALIDITY` e UID. Conservare il contatore IMAP delle ultime 24 ore.
 Con accesso solo API si può sospendere il nuovo percorso e continuare a
 consultare l'archivio locale. Nessun cambio automatico aggira quote o permessi.
 
+**Che cosa è attuato (passi 0 e 1).** Il client comune applica la tabella qui sopra a bozze, alias ed etichette
+di tutti gli account OAuth. Le scelte che la specifica lasciava aperte sono queste.
+
+| Punto | Scelta |
+| --- | --- |
+| Dove si decide il trasporto | Dentro l'adapter Gmail, per casella, con `MailGateway::transport`. `provider_id`, chiavi del vault e servizi restano uguali. Nella versione distribuita nessuna casella è sul nuovo trasporto e nessuna impostazione lo attiva. |
+| Condizioni per una casella API | `gmail.modify` o accesso completo fra i permessi che Google elenca con il token, e `getProfile` con lo stesso indirizzo dell'account. |
+| Coordinatore | Un file SQLite nella cartella dei dati, comune a tutti i processi, con unità e pause per casella e per progetto. Il lavoro in secondo piano usa al massimo metà del limite della casella. |
+| Pausa | Scritta prima della richiesta seguente. Vale dopo un riavvio e anche per le operazioni manuali. Non sposta il traffico su IMAP. |
+| Limite di invio | Ferma solo gli invii. |
+| Rinnovo del token | Uno per tutte le richieste rifiutate insieme. Un secondo 401 chiude l'accesso di quella casella. |
+| Risposta dopo una revoca | Scartata, anche se è arrivata con esito positivo. |
+| Scrittura con esito ignoto | Mai ripetuta. |
+| Conteggio non disponibile | Si ferma il lavoro in secondo piano. Ciò che chiede una persona prosegue. |
+
+Gli errori hanno un codice stabile: `sign_in_expired`, `gmail_permission_missing`, `gmail_api_disabled`,
+`gmail_domain_policy`, `gmail_account_mismatch` e `gmail_api_paused`. Le risposte di Google che li producono
+sono nella [guida del gestore](../provider/gmail.md#errori-e-che-cosa-fa-qamille).
+
+Un invio programmato di una bozza su Gmail rifiutato da una pausa non riparte da solo: è lavoro del passo 6.
+
 I log contengono metodo, formato, durata, classe di errore, conteggi e byte.
 Escludere token, query, indirizzi, MIME e intestazioni personali. Nessun nuovo
 permesso per MCP. L'uso di dati Gmail da parte di servizi esterni o agenti

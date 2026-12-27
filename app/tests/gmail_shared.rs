@@ -451,5 +451,12 @@ fn comparing_over_the_api_announces_and_changes_nothing() {
         assert!(!requests.is_empty() && requests.iter().all(|request| request["write"] == false), "{requests:?}");
         assert!(changes(&state).is_empty(), "{:?}", changes(&state));
         assert!(state["outbox"].as_array().unwrap().is_empty());
+
+        // The same eyes see a command of the person: it leaves once, over the way that is active.
+        app.mail.act(email.id, "unstar", None).unwrap();
+        let state = bench.state();
+        assert_eq!(changes(&state).len(), 1, "{:?}", changes(&state));
+        assert!(state["requests"].as_array().unwrap().is_empty());
+        assert_eq!(compared(), shown());
     });
 }

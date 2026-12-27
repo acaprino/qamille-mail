@@ -12,3 +12,8 @@ Segui `AGENTS.md` per le prove su GitHub. I casi reali richiedono il consenso de
 Per il trasporto comune usa `app/src/infrastructure/providers/imap/` e `app/tests/imap_protocol.rs`.
 
 Modifica il codice di Gmail in `app/src/infrastructure/providers/gmail/` e prova anche il registro per l’indice.
+
+Ogni richiesta alla Gmail API passa dal client comune in `api/` di quella cartella: permessi, unità, pause, banda e ripetizioni
+stanno solo lì. Un metodo nuovo si aggiunge in `method.rs` con prezzo e permessi, e nella tabella di `docs/provider/gmail.md`.
+Le prove sono in `app/tests/gmail_api.rs` e `app/tests/gmail_shared.rs`. Lanciano `serve.mjs` del simulatore come programma a parte.
+Nessuna casella reale va spostata sul nuovo trasporto prima dei passi del piano che lo prevedono.

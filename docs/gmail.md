@@ -10,6 +10,11 @@ le modifiche e l'invio per gli account OAuth migrati. Le caselle Gmail con
 password per app continuano a usare IMAP e SMTP. Le PEC seguono le impostazioni
 del loro gestore.
 
+**Oggi nessuna casella è ancora migrata.** Lettura, modifiche e invio passano da
+IMAP e SMTP anche per gli account Google. Usano già la Gmail API le bozze sul
+server, gli alias e le etichette. Il [piano](superpowers/plans/2026-12-27-gmail-api.md)
+dice a che punto è il passaggio.
+
 Se la tua casella è già collegata, durante il passaggio mantieni lo stesso
 account. Qamille riusa la posta che hai sul computer. Se serve un nuovo consenso,
 scegli **Riconnetti** per quella casella. Rimuovere e ricreare l'account può
@@ -68,6 +73,10 @@ l'anteprima prima di estenderla ai messaggi precedenti.
 | --- | --- |
 | Storico in aggiornamento | Continua a lavorare. Controlla la copertura se non trovi una vecchia email. |
 | Limite temporaneo di Google | Verifica l'ora di ripresa, se disponibile. Qamille rallenta o sospende il lavoro interessato e riprova al momento consentito. |
+| «Gmail limita le richieste di questa casella» | Per bozze, alias ed etichette. Riprova dopo i minuti indicati. Le altre caselle continuano. |
+| «Gmail limita l'invio di questa casella» | Puoi ancora leggere. Riprova l'invio della bozza dopo i minuti indicati. |
+| «Gmail limita le richieste di tutte le caselle di questo progetto Google» | La pausa vale per ogni account collegato con lo stesso progetto. Riprova dopo i minuti indicati. |
+| Permesso mancante, Gmail API disattivata o divieto del dominio | Segui il rimedio nella [tabella degli accessi](oauth-google.md#scegliere-i-permessi-della-posta). Riprovare senza cambiare nulla dà lo stesso esito. |
 | Spazio locale insufficiente | Controlla lo spazio libero e la quota della casella. Liberare spazio locale lascia gli originali in Gmail. |
 | Accesso da rinnovare | Usa **Riconnetti** per la casella indicata. Se il dominio blocca il servizio, consulta l'amministratore. |
 | Senza connessione | Consulta i dati disponibili sul dispositivo. Al ritorno della rete Qamille recupera le modifiche. |

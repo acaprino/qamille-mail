@@ -32,6 +32,8 @@ Questa ricognizione documentale non comprende prove con PEC reali.
    accettazione e consegna per due destinatari con esiti diversi.
 3. Interrompere la copia in Inviata dopo l'invio SMTP. Conservare la posta già letta, chiudere
    la sessione e ritentare solo la copia. Un nuovo invio SMTP produrrebbe un duplicato.
+   Se la connessione cade prima della risposta SMTP, l'avviso è «Invio da verificare»: Inviata
+   e la ricevuta di accettazione dicono se il gestore ha preso il messaggio.
 4. Dopo un rifiuto di credenziali, verificare la pausa anche all'avvio successivo e durante l'invio.
    Il tentativo esplicito con una password aggiornata è un caso distinto.
 

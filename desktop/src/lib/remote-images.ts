@@ -7,8 +7,10 @@ export type RemoteContent = 'none' | 'images' | 'all';
 
 // An address of the web, or one relative to its scheme. What no expression sees (an escape in CSS) the policy stops.
 const REMOTE = /^[\x00-\x20]*(?:https?:|[\\/]{2})/i;
-// Inside CSS and `srcset`, where an address stands among other words. What a `data:` address carries may hold `//`.
-const LOCAL_OR_REMOTE = /(\bdata:[^"')]*)|(?:https?:)?\/\/[^\s"'()<>,;]+/gi;
+// Inside CSS and `srcset`, where an address stands among other words. What a `data:` address carries may hold `//`: it goes on
+// to the end of its quotes or of its parentheses, and among those of a `srcset` to the next space.
+const LOCAL_OR_REMOTE =
+  /("\s*data:[^"]*"?|'\s*data:[^']*'?|\(\s*data:[^)]*|(?<=^|[\s,])data:[\w.+/;=-]*,\S*)|(?:https?:|\/\/)[^\s"'()<>,;]+/gi;
 // Rules whose address is not a picture's.
 const NOT_PICTURES = /@import[^;]*;?|@font-face\s*\{[^}]*\}?/gi;
 

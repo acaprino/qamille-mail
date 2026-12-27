@@ -35,6 +35,16 @@ test('PU16 a font or another sheet is taken out and offers no picture', () => {
   }
 });
 
+test('PU16 a picture beside something that only looks like one the message carries is offered too', () => {
+  const data = 'data:image/gif;base64,R0lGOD//lh=';
+  for (const [text, local] of [
+    ['.data:hover{background:url(https://a.example/x.png)}', '.data:hover{background:url(about:invalid)}'],
+    ['a{background:url(https:/a.example/x.png)}', 'a{background:url(about:invalid)}'],
+    [`${data} 1x, https://a.example/x.png 2x`, `${data} 1x, about:invalid 2x`],
+    [`a{background:url( "${data}" ), url('//a.example/x.png')}`, `a{background:url( "${data}" ), url('about:invalid')}`],
+  ]) assert.deepEqual(blockCss(text), { css: local, pictures: true });
+});
+
 test('what the message carries keeps its bytes', () => {
   for (const css of ['td{background:url(data:image/png;base64,AA//BB==)}', 'td{background:url("cid:logo@studio")}', 'p{color:red}/* nota */', ''])
     assert.deepEqual(blockCss(css), { css, pictures: false });

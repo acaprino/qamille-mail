@@ -5,7 +5,7 @@ import { copiedDraft, senderChoices, senderKey } from './composer';
 import { addressOf } from './people';
 import { tr } from './i18n';
 import { ownAddresses } from './reply-all';
-import { downloadSample, sampleThread } from './preview-export';
+import { downloadSample, sampleEml, sampleThread } from './preview-export';
 import { REPLY_CAP, conversationIds, groupConversations, replyRows } from './conversations';
 import { sampleSearch, sampleSnippet } from './preview-search';
 import { previewContacts } from './preview-contacts';
@@ -487,6 +487,14 @@ window.__previewEdit = (id, fields) => {
   if (email) Object.assign(email, fields);
 };
 
+/** The original on show: the sample mail has none, so an export stands for it, and mail written here is without one. */
+let original: { token: string; text: string } | null = null;
+function openedOriginal(args: Record<string, unknown>): string {
+  if (original?.token !== args.token) throw { message: 'The original is no longer open', code: 'original_closed' };
+  const text = original!.text.replaceAll('\r\n', '\n');
+  return args.headers ? text.slice(0, text.indexOf('\n\n') + 1) : text;
+}
+
 export async function previewCommand(
   command: string,
   args: Record<string, unknown>,
@@ -740,6 +748,30 @@ export async function previewCommand(
       }
       return structuredClone(emails);
     }
+    case 'open_original': {
+      original = null;
+      const email = view.emails.find((e) => e.id === args.id);
+      if (!email) throw { message: 'Message not found', code: 'not_found' };
+      if (email.folder === 'Sent') throw { message: 'This message has no original, neither here nor on its server', code: 'original_missing' };
+      original = { token: String(args.token), text: sampleEml(email) };
+      return [{ kind: 'message', section: '', name: '', size: original.text.length }];
+    }
+    case 'read_original': {
+      const text = openedOriginal(args);
+      return { text, page: 0, pages: 1, from: 0, to: text.length, total: text.length };
+    }
+    case 'find_in_original': {
+      const text = openedOriginal(args).toLowerCase();
+      const wanted = String(args.text).toLowerCase();
+      const next = text.indexOf(wanted, Number(args.from));
+      const start = next < 0 ? text.indexOf(wanted) : next;
+      return start < 0 ? null : { page: 0, start, end: start + wanted.length };
+    }
+    case 'save_original':
+      throw { message: 'The browser preview cannot save attachments. Open the desktop app.', code: 'preview_unsupported' };
+    case 'close_original':
+      if (original?.token === args.token) original = null;
+      return;
     case 'queue_mail_action': {
       const action = String(args.action);
       let value = args.value ? String(args.value) : null;

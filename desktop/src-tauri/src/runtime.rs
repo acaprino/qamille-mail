@@ -85,6 +85,7 @@ pub struct DesktopState {
     pub workers: Arc<WorkerRegistry>,
     pub mail: application::mail::MailService,
     pub previews: application::document_preview::DocumentPreviewService,
+    pub originals: application::original::OriginalService,
     pub drafts: application::drafts::DraftService,
     pub workspace: application::workspace::WorkspaceService,
     pub assistant: application::assistant::AssistantService,
@@ -176,6 +177,7 @@ impl DesktopState {
             Arc::new(GooglePeopleGateway::new(Arc::new(KeyringSecrets))),
         );
         let previews = application::document_preview::DocumentPreviewService::new(mail.clone());
+        let originals = application::original::OriginalService::new(mail.clone());
         let server_account = Arc::new(application::server_account::ServerAccountService::new(
             context.clone(),
             Arc::new(qamille::infrastructure::server_account::HttpServerAccount),
@@ -214,6 +216,7 @@ impl DesktopState {
             workers,
             mail,
             previews,
+            originals,
             workspace,
             assistant: application::assistant::AssistantService::new(
                 context.clone(),

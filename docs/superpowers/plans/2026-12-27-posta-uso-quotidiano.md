@@ -249,23 +249,47 @@ Le copie originali conservano anche i parametri rimossi nella vista pulita.
 
 ## 8. Originale del messaggio
 
-**Oggi.** L'esportazione può usare `rebuilt_eml` quando manca l'originale.
+**Prima.** L'esportazione può usare `rebuilt_eml` quando manca l'originale.
 Il pannello richiede una provenienza esplicita dei byte.
 
-- [ ] Seguire [ADR-0017](../../adr/ADR-0017-formato-dei-messaggi.md) e il
+- [x] Seguire [ADR-0017](../../adr/ADR-0017-formato-dei-messaggi.md) e il
   [formato dei messaggi](../../formato-email.md). Esporre a partire da
   `MailService::originals` e `MailGateway::originals` una lettura circoscritta
   alla fonte scelta, con permessi, revisione e annullamento. Distinguere copia
   esatta, assenza della fonte e ricostruzione disponibile.
-- [ ] Aggiungere **Mostra originale** ai menu del passo 5. Comporre con Sigrid
+- [x] Aggiungere **Mostra originale** ai menu del passo 5. Comporre con Sigrid
   le viste Intestazioni e Sorgente. Leggere a blocchi, mantenere il testo inerte,
   consentire ricerca e copia, gestire errore, assenza di rete e ritorno del focus.
-- [ ] Identificare busta PEC, contenuto e messaggi allegati per percorso MIME.
+- [x] Identificare busta PEC, contenuto e messaggi allegati per percorso MIME.
   Scrivere il file scelto progressivamente. Confrontare byte per byte con le
   fonti di prova e controllare che le intestazioni non compaiano nei log.
 
 **Uscita PU22–PU24.** Ogni originale coincide con la fonte corrispondente.
 Ogni copia ricostruita richiede il comando dedicato.
+
+**Realizzato.** Le fonti, le pagine e la ricerca sono in
+[`domain/original.rs`](../../../app/src/domain/original.rs), la lettura in
+[`application/original.rs`](../../../app/src/application/original.rs), il pannello in
+`OriginalDialog.tsx`. Prove PU22–PU24 in [`original.rs`](../../../app/tests/original.rs).
+Il percorso nell'app vera è in [`posta.mjs`](../../../desktop/tests/live/posta.mjs), che
+gira con la release.
+
+- Un solo originale alla volta sta in memoria, finché il pannello è aperto. Chiuderlo lo
+  libera anche se sta ancora arrivando.
+- La busta, il messaggio contenuto e ogni messaggio allegato si scelgono da un elenco con
+  il numero della parte MIME. Due file con lo stesso nome restano distinti.
+- Il testo arriva a pagine di circa 64 KB. La ricerca prosegue nelle pagine seguenti e
+  poi ricomincia dall'inizio. Non distingue le maiuscole dell'alfabeto latino.
+- I byte che non sono testo, i caratteri di controllo e quelli che invertono la direzione
+  della riga si vedono come segnaposto. Il file scaricato li conserva.
+- Prima di ogni lettura si ricontrollano la riga, la casella e il permesso. Uno
+  spostamento di cartella non chiude il pannello.
+- Per una PEC vale la copia tenuta su questo computer, anche se il server non ha più il
+  messaggio. La stessa scelta vale ora per **Scarica .eml**.
+- La riga di una conversazione mostra l'originale del messaggio che la riga presenta.
+- Limite. Uno scaricamento già partito si completa e il risultato si scarta. Gmail e IMAP
+  consegnano il messaggio in una sola risposta.
+- Da provare a mano nell'app: la finestra di salvataggio e un originale di molti MB.
 
 ## Verifica e attivazione
 

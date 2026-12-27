@@ -108,3 +108,9 @@ parametri pubblicitari e controlla gli appunti di Windows. Gira con la release.
 | PU22 | Dalla riga e dal lettore apri **Mostra originale** su un EML con `Received` ripetute, campi ripiegati, CRLF, HTML e base64. Cerca, copia, scarica e chiudi. | Ordine e ripiegature sono visibili. Nessuna navigazione o richiesta web. Il file è identico byte per byte alla fonte. Il focus ritorna al comando di partenza. |
 | PU23 | Usa una PEC con busta, messaggio interno e due EML omonimi diversi. Seleziona e salva ciascuna fonte, poi apri una copia locale ricostruibile priva di originale. | Ogni file coincide con la parte scelta. Nessuna attestazione di firma. La copia priva di originale offre separatamente **Esporta copia ricostruita**. |
 | PU24 | Con originale lungo solo online apri il pannello offline, poi riprova in rete. Durante il recupero cambia selezione, permessi o revisione. Ripeti completando la lettura. | Stato recuperabile e nessun file vuoto. Le risposte superate vengono scartate. Lettura a blocchi, flag invariati dal recupero, nessuna intestazione nei log. |
+
+| Casi | Prova automatica | Che cosa resta da fare a mano |
+| --- | --- | --- |
+| PU22 | [original.rs](../../app/tests/original.rs) per testo, pagine, ricerca e byte del file. [posta.mjs](../../desktop/tests/live/posta.mjs) per il pannello dalla riga e dal lettore e per il focus, con la release. | Finestra di salvataggio di Windows. Menu vero con Maiusc+F10. |
+| PU23 | [original.rs](../../app/tests/original.rs) per busta, messaggio contenuto, due EML omonimi e copia senza originale. | Una PEC ricevuta davvero, con il consenso del proprietario. |
+| PU24 | [original.rs](../../app/tests/original.rs) per rete assente, pannello chiuso durante il recupero, messaggio cambiato e permesso revocato. | Un originale di molti MB su rete lenta. Controllo dei file di log. |

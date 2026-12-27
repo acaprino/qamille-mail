@@ -58,7 +58,7 @@ pub async fn attachment_save(
 }
 
 /// The sender chooses attachment names: keep only a plain file name.
-fn safe_file_name(name: &str) -> String {
+pub(super) fn safe_file_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = base
         .chars()

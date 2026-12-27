@@ -106,6 +106,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 - «Stampa / Salva PDF» apre la finestra di stampa del sistema: da lì si sceglie la stampante o «Salva come PDF».
 - «Stampa conversazione», quando disponibile, apre l’anteprima con i messaggi della conversazione. La paginazione dipende anche dalla lunghezza del testo.
+- «Mostra originale» apre intestazioni e sorgente come testo, con ricerca, scelta tra busta PEC e messaggi contenuti e «Scarica originale .eml».
 - «Scarica .eml» salva il messaggio originale; dalla selezione multipla «Scarica .mbox» ne salva più d’uno in un file.
 - Mentre un’esportazione è in corso le voci di stampa ed esportazione sono spente.
 

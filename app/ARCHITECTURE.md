@@ -215,6 +215,15 @@ keeps, orders and deletes them. A stale revision is refused. The workspace snaps
 says for each one why it cannot run now, if it cannot. The interface then opens its
 editor and runs nothing. The dates of a period and the accounts become a query when
 the search is opened. The unread count is an ordinary local `MailService::list`.
+
+The original of a message has a path of its own (`application/original.rs`).
+`OriginalService` holds the bytes of one original while its panel is open and answers
+pages of text, places found and the bytes to save. `domain/original.rs` lists the
+messages inside it by MIME section. The panel names each opening with a token, so a
+late answer cannot reach another one. The row, its account and its permission are
+checked before every answer. `original_missing` is the only case where the interface
+offers a rebuilt copy, through the ordinary export.
+
 Message rules use a shared evaluator for preview and execution. Only new arrivals
 are eligible by default. Applying a rule to older messages requires separate
 confirmation of the candidate IDs and revisions. See the

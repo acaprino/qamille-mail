@@ -5,6 +5,7 @@ use qamille::{
         AppResult,
         mail::{ConversationReply, ExportFormat, MailPage, MailQuery, PreloadRequest, RemoteSearchCursor, RemoteSearchReport, SchedulePreset, SyncReport},
     },
+    domain::original::{Found, Page, Source},
     model::Email,
 };
 use tauri::State;
@@ -131,6 +132,66 @@ pub async fn export_mail(
         }))
     })
     .await
+}
+
+/// The panel of the original of a message (`application::original`): `token` is the name the panel gives itself, `source` the
+/// place of a message in the list `open_original` answers, `headers` its headers alone.
+#[tauri::command]
+pub async fn open_original(state: State<'_, DesktopState>, id: u64, token: String) -> AppResult<Vec<Source>> {
+    let s = state.originals.clone();
+    blocking(move || s.open(id, &token)).await
+}
+#[tauri::command]
+pub async fn read_original(state: State<'_, DesktopState>, token: String, source: usize, headers: bool, page: usize) -> AppResult<Page> {
+    let s = state.originals.clone();
+    blocking(move || s.page(&token, source, headers, page)).await
+}
+#[tauri::command]
+pub async fn find_in_original(
+    state: State<'_, DesktopState>,
+    token: String,
+    source: usize,
+    headers: bool,
+    text: String,
+    page: usize,
+    from: usize,
+) -> AppResult<Option<Found>> {
+    let s = state.originals.clone();
+    blocking(move || s.find(&token, source, headers, &text, page, from)).await
+}
+/// Saves the message chosen in the panel, byte for byte as it travelled. `None` when the dialog is cancelled.
+#[tauri::command]
+pub async fn save_original(
+    window: tauri::WebviewWindow,
+    state: State<'_, DesktopState>,
+    token: String,
+    source: usize,
+    italian: Option<bool>,
+) -> AppResult<Option<SavedFile>> {
+    let s = state.originals.clone();
+    // Taken before the dialog opens: what is saved is what was chosen, also if the panel closes meanwhile.
+    let (bytes, name) = blocking(move || s.file(&token, source)).await?;
+    let italian = italian.unwrap_or(false);
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title(if italian { "Salva l'originale" } else { "Save original" })
+        .add_filter(if italian { "Messaggio email" } else { "Email message" }, &["eml"])
+        .set_file_name(super::document_preview::safe_file_name(&name))
+        .save_file()
+        .await
+    else {
+        return Ok(None);
+    };
+    let path = file.path().to_path_buf();
+    blocking(move || {
+        let can_open = crate::zone::save_downloaded(&path, &bytes, None)?;
+        Ok(Some(SavedFile::remember(path, can_open)))
+    })
+    .await
+}
+#[tauri::command]
+pub fn close_original(state: State<'_, DesktopState>, token: String) {
+    state.originals.close(&token);
 }
 
 #[tauri::command]

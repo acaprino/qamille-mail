@@ -25,8 +25,8 @@ declare global {
   }
 }
 
-// The entries that open the composer instead of acting on the message.
-const composing = new Set(['reply', 'reply-all', 'forward']);
+// The entries that open the composer or a panel instead of acting on the message.
+const opening = new Set(['reply', 'reply-all', 'forward', 'original']);
 // The entries that are actions of `queue_mail_action`, with the value some of them carry.
 const actions: Record<string, string | undefined> = {
   archive: undefined,
@@ -88,6 +88,7 @@ export function rowMenuEntries(rows: EmailSummary[], view: Folder, locked: boole
   // since the Tasks and Snoozed views hold Inbox mail and a search holds mail of every folder.
   if (rows.some((row) => (row.folder || view) !== 'Inbox'))
     entries.push(separator, change('moveToInbox', tr('Sposta in Posta in arrivo', 'Move to inbox')));
+  if (rows.length === 1) entries.push(separator, entry('original', tr('Mostra originale', 'Show original')));
   return entries;
 }
 
@@ -121,9 +122,9 @@ export function searchMenuEntries(tr: Tr, index: number, count: number): RowMenu
   ];
 }
 
-/** The mail action behind a chosen entry; `null` for the entries that open the composer. */
+/** The mail action behind a chosen entry; `null` for the entries that open the composer or a panel. */
 export function rowMenuAction(value: string): { action: string; value?: string } | null {
-  if (composing.has(value) || !Object.hasOwn(actions, value)) return null;
+  if (opening.has(value) || !Object.hasOwn(actions, value)) return null;
   const extra = actions[value];
   return extra === undefined ? { action: value } : { action: value, value: extra };
 }

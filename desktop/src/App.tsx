@@ -30,6 +30,7 @@ import Reader from './components/Reader';
 import PrintPreview from './components/PrintPreview';
 import HistoryUnreadDialog from './components/HistoryUnreadDialog';
 import SavedSearchDialog from './components/SavedSearchDialog';
+import OriginalDialog from './components/OriginalDialog';
 import ConfirmDialog from './ui/ConfirmDialog';
 import { queueSelection } from './lib/undo-notices';
 import Onboarding from './components/Onboarding';
@@ -161,6 +162,8 @@ interface AppState {
   searchUndo: SearchUndo | null;
   /** The search being kept or changed, and the kept one about to be deleted. */
   searchEditor: SavedSearch | null;
+  /** The message whose original is open. */
+  original: { id: number; subject: string } | null;
   searchRemoval: SavedSearch | null;
   loading: boolean;
   // Messages whose triage action the backend has not accepted yet (INV-006). Only the controls
@@ -273,6 +276,7 @@ function MainWindow() {
     remoteAccount: null,
     searchUndo: null,
     searchEditor: null,
+    original: null,
     searchRemoval: null,
     loading: false,
     busyIds: new Set(),
@@ -355,6 +359,7 @@ function MainWindow() {
   const settingsPanel = useRef<SettingsHandle>(null);
   const searchElement = useRef<HTMLInputElement>(null);
   const searchOpener = useRef<HTMLElement | null>(null);
+  const originalOpener = useRef<HTMLElement | null>(null);
   const content = useRef<HTMLDivElement>(null);
   // An attachment open over the message the reader shows (Reader says when).
   const attachmentOpen = useRef(false);
@@ -451,6 +456,11 @@ function MainWindow() {
     } finally {
       s.outputBusy = false;
     }
+  }
+  function showOriginal(id: number, opener: HTMLElement | null) {
+    originalOpener.current = opener;
+    const subject = (s.selected?.id === id ? s.selected : s.page.items.find((item) => item.id === id))?.subject ?? '';
+    s.original = { id, subject };
   }
   async function exportEmails(ids: number[], format: 'eml' | 'mbox') {
     if (s.outputBusy) return;
@@ -1518,6 +1528,7 @@ function MainWindow() {
       await compose(id, choice === 'forward', choice === 'reply-all');
       return;
     }
+    if (choice === 'original') return showOriginal(id, mailRowButton(id));
     const command = rowMenuAction(choice);
     // The list may have changed while the menu was open: a row that left is not acted on.
     const rows = listedRows(rowIds);
@@ -2430,6 +2441,7 @@ function MainWindow() {
                     outputBusy={s.outputBusy}
                     printEmail={(id, thread) => void printEmails([id], thread)}
                     exportEmail={(id) => void exportEmails([id], 'eml')}
+                    showOriginal={showOriginal}
                     email={s.selected}
                     conversation={s.threads ? s.threadEmails : []}
                     people={s.people}
@@ -2644,6 +2656,16 @@ function MainWindow() {
             return s.workspace?.saved_searches.find((search) => search.id === id);
           }}
           onclose={() => (s.searchEditor = null)}
+        />
+      )}
+      {workspace && s.original && (
+        <OriginalDialog
+          key={s.original.id}
+          message={s.original}
+          opener={originalOpener}
+          notify={notify}
+          rebuild={(id) => void exportEmails([id], 'eml')}
+          onclose={() => (s.original = null)}
         />
       )}
       {s.searchRemoval && (

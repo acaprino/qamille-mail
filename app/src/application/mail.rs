@@ -1494,7 +1494,9 @@ impl MailService {
             let remote: Vec<_> = emails
                 .iter()
                 .filter(|e| {
-                    e.account_id == account_id && !e.local_sent && !e.remote_deleted && (!e.message_id.is_empty() || e.uid.is_some())
+                    // The original of a certified message is kept here, whatever its server still has.
+                    e.account_id == account_id && (crate::domain::pec::original(e).is_some()
+                        || (!e.local_sent && !e.remote_deleted && (!e.message_id.is_empty() || e.uid.is_some())))
                 })
                 .cloned()
                 .collect();
@@ -1509,6 +1511,29 @@ impl MailService {
             originals.extend(remote.into_iter().zip(raw).map(|(e, raw)| (e.id, raw)));
         }
         Ok(originals)
+    }
+    /// The original of one message with the row it was read for, never a copy rebuilt here: `original_missing` when there
+    /// is none. It marks nothing as read.
+    pub(crate) fn original(&self, id: u64) -> AppResult<(Email, Vec<u8>)> {
+        let store = crate::domain::undo::project_shared(self.context.read_shared()?);
+        let email = store.email(id).cloned().ok_or_else(|| AppError::missing("Message"))?;
+        let raw = self.originals(std::slice::from_ref(&email), "The original of this message could not be downloaded")?
+            .remove(&id)
+            .ok_or_else(|| AppError::new("original_missing", "This message has no original, neither here nor on its server"))?;
+        Ok((email, raw))
+    }
+    /// Whether `row` is still the message its original was read for, and its mailbox can still be read.
+    pub(crate) fn still_original(&self, row: &Email) -> AppResult<()> {
+        let store = crate::domain::undo::project_shared(self.context.read_shared()?);
+        // The text of an online message may arrive meanwhile, with the hash it did not have.
+        let same = store.email(row.id).is_some_and(|now| {
+            (now.account_id, now.remote_deleted) == (row.account_id, row.remote_deleted) && now.message_id == row.message_id
+                && (now.remote_content_hash == row.remote_content_hash || row.remote_content_hash.is_empty())
+        });
+        match store.account(row.account_id).filter(|_| same) {
+            Some(account) => self.context.mail.authorize_read(account),
+            None => Err(AppError::new("original_changed", "This message changed or was removed while its original was open")),
+        }
     }
     /// A message rebuilt from local content when the provider has no original.
     fn rebuilt_eml(&self, email: &Email) -> AppResult<Vec<u8>> {

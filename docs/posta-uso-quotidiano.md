@@ -150,8 +150,11 @@ mail salvata e non garantisce l'anonimato della visita.
 Apri **Altre azioni sul messaggio → Mostra originale**, oppure usa il menu
 della singola riga. Scegli **Intestazioni** per controllare, ad esempio,
 `Message-ID`, `Received` e `Reply-To`. **Sorgente** mostra il messaggio completo
-come testo, con le parti MIME e le loro codifiche. Puoi cercare una parola,
-copiare una selezione o usare **Scarica originale .eml**.
+come testo, con le parti MIME e le loro codifiche. Puoi cercare una parola con
+**Trova successivo**, copiare una selezione o usare **Scarica originale .eml**.
+Un messaggio lungo è diviso in parti, con le frecce per passare dall'una all'altra.
+
+Se il messaggio ne contiene altri, l'elenco in alto permette di scegliere quale leggere.
 
 Per una PEC, **Busta del gestore** e **Messaggio contenuto** identificano due
 livelli distinti. Se devi conservare la busta con gli allegati del gestore,

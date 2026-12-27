@@ -719,6 +719,49 @@ const steps = [
     await panel('rovinata.png').getByText('Il file dell’immagine è danneggiato o non è leggibile.').waitFor();
     await close('rovinata.png');
   }],
+  ['«Mostra originale»: intestazioni, sorgente, ricerca, il messaggio allegato e il suo file, con il fuoco che torna', async (app) => {
+    const inner = compose({ from: BRUNO, to: ALBA, subject: 'Offerta interna', body: 'Prezzo riservato.' });
+    const [id] = await fresh(app, ['Con originale'], { files: [{ name: 'offerta.eml', bytes: inner }] });
+    const panel = app.page.getByRole('dialog', { name: 'Originale del messaggio' });
+    // From the row, without opening the message: it stays unread on Gmail.
+    await answering(app, 'show_row_menu', 'original', async () => {
+      await app.row('Con originale').locator('[data-mail-open]').click({ button: 'right' });
+      await panel.waitFor();
+    });
+    await panel.getByText('Subject: Con originale').waitFor();
+    await app.button('Chiudi', panel).last().click();
+    await panel.waitFor({ state: 'hidden' });
+    await until('the row has the focus back', () => app.page.evaluate((row) => !!document.activeElement?.closest(`[data-row-id="${row}"]`), id));
+    assert.ok(!seen(app.box.one('Con originale')));
+
+    await app.open('Con originale');
+    await app.command('Mostra originale');
+    await panel.getByText('Message-ID:').waitFor();
+    assert.equal(await panel.getByText('Content-Transfer-Encoding').count(), 0, 'the headers alone');
+    await toggle('Sorgente', panel).click();
+    await panel.getByText('Content-Transfer-Encoding').waitFor();
+    await panel.getByRole('searchbox', { name: 'Cerca nell’originale' }).fill('content-transfer');
+    await app.button('Trova successivo', panel).click();
+    await panel.locator('mark').filter({ hasText: 'Content-Transfer' }).waitFor();
+    await panel.getByRole('combobox', { name: 'Quale messaggio' }).click();
+    await app.page.getByRole('option', { name: /offerta\.eml/ }).click();
+    await panel.getByText('Subject: Offerta interna').waitFor();
+    await answering(app, 'save_original', null, async (asked) => {
+      await app.button('Scarica originale .eml', panel).click();
+      assert.equal((await first(asked)).source, 1);
+    });
+    await app.page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'hidden' });
+    await until('«Altre azioni» has the focus back', () => app.button('Altre azioni sul messaggio', app.reader).evaluate((button) => button === document.activeElement));
+    await answering(app, 'open_original', { code: 'original_missing', message: 'This message has no original, neither here nor on its server' }, async () => {
+      await app.command('Mostra originale');
+      await panel.getByText('Originale non disponibile').waitFor();
+    }, { error: true });
+    await answering(app, 'export_mail', null, async (asked) => {
+      await app.button('Esporta copia ricostruita', panel).click();
+      assert.deepEqual((await first(asked)).ids, [id]);
+    });
+  }],
   ['Una newsletter HTML si legge, le immagini aspettano «Carica immagini» e i collegamenti vanno al posto giusto', async (app) => {
     await fresh(app, ['Listino'], { html: '<h1>Novità</h1><p><a href="https://example.invalid/listino?id=1&amp;utm_source=x&amp;id=2#prezzi">Il listino</a>, oppure <a href="mailto:carla.blu@example.invalid?subject=Una%20domanda">scrivi</a>.</p><img src="https://example.invalid/foto.png" width="10" height="10">' });
     const pictures = [];

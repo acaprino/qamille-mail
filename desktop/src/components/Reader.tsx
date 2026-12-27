@@ -47,6 +47,8 @@ export type ReaderProps = {
   outputBusy: boolean;
   printEmail: (id: number, thread: boolean) => void;
   exportEmail: (id: number) => void;
+  /** Shows the original of the message; the focus goes back to `opener`. */
+  showOriginal: (id: number, opener: HTMLElement | null) => void;
   /** The messages of the conversation; the list shows them, here it only decides the print menu. */
   conversation: Email[];
   dark: boolean;
@@ -83,6 +85,7 @@ export default function Reader({
   outputBusy,
   printEmail,
   exportEmail,
+  showOriginal,
   conversation,
   dark,
   people = noPeople,
@@ -149,6 +152,7 @@ export default function Reader({
     ? tr('Preparazione del riassunto…', 'Preparing summary…')
     : showSummary ? tr('Nascondi riassunto', 'Hide summary') : tr('Riassumi con l’IA', 'Summarize with AI');
   const summaryButton = useRef<HTMLButtonElement>(null);
+  const moreActions = useRef<HTMLButtonElement>(null);
   const focusSummary = useRef(false);
   const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
   const attachmentOpen = !!previewAttachment;
@@ -234,6 +238,11 @@ export default function Reader({
       icon: 'download',
       disabled: outputBusy,
       onSelect: () => exportEmail(shown.id),
+    });
+    commands.push({
+      value: 'original',
+      label: tr('Mostra originale', 'Show original'),
+      onSelect: () => showOriginal(shown.id, moreActions.current),
     });
     const state = { group: 'state', disabled: locked, title: whyLocked || undefined };
     if (shown.folder !== 'Inbox')
@@ -485,7 +494,7 @@ export default function Reader({
                     open={menu}
                     onOpenChange={setMenu}
                     label={tr('Azioni sul messaggio', 'Message actions')}
-                    trigger={<ToolbarButton label={tr('Altre azioni sul messaggio', 'More message actions')} icon={<Icon name="more" size={16} />} />}
+                    trigger={<ToolbarButton ref={moreActions} label={tr('Altre azioni sul messaggio', 'More message actions')} icon={<Icon name="more" size={16} />} />}
                     items={messageCommands(email)}
                   />
                 </Cluster>

@@ -12,6 +12,7 @@ pub mod mail_export;
 pub mod conversation;
 pub mod message;
 pub mod attached_message;
+pub mod original;
 pub mod search;
 pub mod search_remote;
 pub mod saved_search;

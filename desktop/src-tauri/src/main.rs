@@ -285,6 +285,7 @@ fn main() {
             google_sign_in_page,
             connect_password,
             connect_pec,
+            pec_catalog,
             calendar_mcp,
             mcp_configuration,
             save_mcp_configuration,

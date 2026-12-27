@@ -439,6 +439,10 @@ pub trait MailWatch: Send {
 pub const PICTURES_AT_ONCE: usize = 8 * 1024 * 1024;
 
 pub trait MailGateway: Send + Sync {
+    /// Pure policy for a known non-delivery. Never contacts a server.
+    fn retry_refused_delivery(&self, _account: &Account, reason: &str) -> bool {
+        super::connectivity::is_retryable_connect_error(reason)
+    }
     fn configure(&self, _account: &mut Account) -> AppResult<()> { Ok(()) }
     fn index_source(&self, _account: &Account) -> Option<&dyn super::indexing_ports::IndexSource> { None }
     fn list_sender_aliases(&self, _account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {

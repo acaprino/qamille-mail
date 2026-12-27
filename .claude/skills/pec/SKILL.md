@@ -10,3 +10,5 @@ Verifica la conservazione byte per byte dell'originale e l'assenza di invii dupl
 Segui `AGENTS.md` per le prove su GitHub. Usa solo dati inventati nei test del repository.
 
 Per il trasporto comune usa `app/src/infrastructure/providers/imap/` e `app/tests/imap_protocol.rs`.
+
+Il catalogo dei gestori e le regole comuni sono in `app/src/infrastructure/providers/pec/catalog.rs`. La pagina li riceve con `pec_catalog`.

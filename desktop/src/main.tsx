@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { installPecCatalog, type PecProvider } from './lib/pec';
 import './styles.css';
 // Last: the Contrast-theme rules must win over every page rule (docs/aspetto-nativo.md).
 import './theme/forced-colors.css';
@@ -27,7 +28,10 @@ function pageFailed(error: unknown) {
 // No StrictMode: the root talks to the backend on mount, and its effects must run once.
 // SigridRoot: Sigrid's words and motion (it honours the system's reduced-motion setting).
 // Sigrid's chunk with Motion first, so the lists render once, already able to move (a few ms from the app's own files).
-void startMotion().then(() => {
+const catalog = desktop
+  ? call<PecProvider[]>('pec_catalog').then(installPecCatalog).catch((error) => console.error(error))
+  : Promise.resolve();
+void Promise.all([startMotion(), catalog]).then(() => {
   createRoot(document.getElementById('app')!, { onUncaughtError: pageFailed }).render(
     <SigridRoot>
       <App />

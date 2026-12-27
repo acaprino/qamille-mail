@@ -89,3 +89,8 @@ pub async fn update_account_storage(
     let service = state.storage.clone();
     blocking(move || service.update(account_id, policy, confirm_cleanup)).await
 }
+
+#[tauri::command]
+pub fn pec_catalog() -> Vec<qamille::infrastructure::pec::catalog::Entry> {
+    qamille::infrastructure::pec::catalog::entries()
+}

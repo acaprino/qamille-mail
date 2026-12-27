@@ -7,7 +7,7 @@ author: Alfio Caprino
 scope:
   paths:
     - app/src/domain/pec.rs
-    - app/src/infrastructure/pec.rs
+    - app/src/infrastructure/providers/pec/mod.rs
     - desktop/src/lib/pec.ts
     - desktop/src/components/AddAccount.tsx
     - desktop/src/components/PecStatus.tsx
@@ -56,7 +56,7 @@ Qamille. Un messaggio PEC non è una mail comune: il gestore lo consegna dentro 
 ## Decision
 
 Una casella PEC è un account con `provider_id = "pec"`, letto con IMAP e inviato con SMTP, sempre su TLS, da
-`app/src/infrastructure/pec.rs`. Il gestore si sceglie da un elenco (`desktop/src/lib/pec.ts`), o si scrivono i server.
+`app/src/infrastructure/providers/pec/mod.rs`. Il gestore si sceglie da un elenco (`app/src/infrastructure/providers/pec/catalog.rs`), o si scrivono i server.
 Tutto ciò che capisce buste e ricevute sta in `app/src/domain/pec.rs`, senza rete.
 
 - Il lettore mostra il messaggio dentro la busta, con il mittente vero e i suoi allegati. L'originale consegnato dal

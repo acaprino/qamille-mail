@@ -1069,7 +1069,14 @@ impl UndoService {
                     }
                 }
                 Err(error) => {
-                    let retry = is_retryable(operation, error);
+                    let retry = match operation {
+                        UndoOperation::SendDraft { draft_id, .. } if error.code == "delivery_not_started" => {
+                            store.drafts.iter().find(|draft| draft.id == *draft_id)
+                                .and_then(|draft| store.account(draft.account_id))
+                                .is_some_and(|account| self.context.mail.retry_refused_delivery(account, &error.message))
+                        }
+                        _ => is_retryable(operation, error),
+                    };
                     let mut failed_now = false;
                     for action in store
                         .undo_actions

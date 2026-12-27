@@ -14,6 +14,8 @@ const KEPT: &str = "refused-sign-ins";
 #[derive(Clone, Serialize, Deserialize)]
 struct Refusal {
     at: i64,
+    #[serde(default)]
+    manual_only: bool,
     text: String,
 }
 
@@ -29,7 +31,7 @@ fn name(account: &Account) -> String {
 fn recent() -> BTreeMap<String, Refusal> {
     let unsaved = UNSAVED.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let mut refusals = unsaved.unwrap_or_else(|| serde_json::from_str(&super::secret::get(KEPT)).unwrap_or_default());
-    refusals.retain(|_, refusal| (0..PAUSE_SECONDS).contains(&now_ts().saturating_sub(refusal.at)));
+    refusals.retain(|_, refusal| refusal.manual_only || (0..PAUSE_SECONDS).contains(&now_ts().saturating_sub(refusal.at)));
     refusals
 }
 
@@ -68,8 +70,10 @@ pub fn attempt<T>(account: &Account, sign_in: impl FnOnce() -> AppResult<T>) -> 
 }
 
 fn record(account: &Account, text: String) {
+    let manual_only = account.is_pec()
+        && !super::pec::catalog::for_host(&account.imap_host).retry_password();
     change(|refusals| {
-        refusals.insert(name(account), Refusal { at: now_ts(), text });
+        refusals.insert(name(account), Refusal { at: now_ts(), text, manual_only });
     });
 }
 

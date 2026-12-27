@@ -221,6 +221,8 @@ fn pu05_only_the_words_of_the_author_count() {
         // A title between dashes is no forward, and a quotation nobody closed ends nowhere
         "<div>----- Offerta -----</div><div>In allegato il contratto</div>",
         "<div><blockquote>Domanda</div><p>In allegato il contratto</p>",
+        // A margin no screen has
+        "<div style=\"margin-left: 18446744073709551615px\"><p style=\"margin-left: 18446744073709551615px\">In allegato il contratto</p></div>",
     ] {
         assert_eq!(send_review::warnings(&html(body)), [MissingAttachment], "{body}");
     }

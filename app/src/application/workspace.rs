@@ -6,7 +6,7 @@ use crate::domain::{
     conversation::View,
     glance::{Glance, mark},
     model::{Account, Draft, Event, Meeting, SenderAlias, Settings, Signature, SignatureBinding},
-    saved_search::{GRAMMAR, SavedSearch},
+    saved_search::{GRAMMAR, NEWER, SavedSearch},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::{Arc, Mutex}};
@@ -424,6 +424,9 @@ impl WorkspaceService {
                     .ok_or_else(|| AppError::missing("Saved search"))?;
                 if kept.revision != search.revision {
                     return Err(searches_changed());
+                }
+                if kept.grammar > GRAMMAR {
+                    return Err(AppError::validation(NEWER));
                 }
                 search.revision += 1;
                 *kept = search.clone();

@@ -155,6 +155,12 @@ fn a_search_that_cannot_run_as_kept_says_why() {
     }).unwrap();
     assert!(app.problem("priority:high fattura".len() as u64).unwrap().contains("Unknown filter"));
     assert!(app.problem("fattura".len() as u64).unwrap().contains("newer Qamille"));
+
+    // Correcting it here would lose what the newer one wrote.
+    let later = app.context.read().unwrap().saved_searches.last().unwrap().clone();
+    let refused = app.workspace.save_search(SavedSearch { query: "ricevuta".into(), ..later.clone() }).unwrap_err();
+    assert!(refused.message.contains("newer Qamille"), "{refused:?}");
+    assert_eq!(app.context.read().unwrap().saved_searches.last(), Some(&later));
 }
 
 #[test]

@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the search grammar the texts are kept in.
 pub const GRAMMAR: u32 = 1;
+/// Of a search kept in a later one.
+pub const NEWER: &str = "This search was saved by a newer Qamille. Update the app to open it.";
 /// The periods computed again at every opening, in the time zone of that moment.
 const PERIODS: [&str; 4] = ["today", "yesterday", "week", "month"];
 
@@ -31,7 +33,7 @@ impl SavedSearch {
     /// for more than the person chose.
     pub fn problem(&self, store: &Store, now: i64, zone: &str, locale: &str) -> Option<String> {
         if self.grammar > GRAMMAR {
-            return Some("This search was saved by a newer Qamille. Update the app to open it.".into());
+            return Some(NEWER.into());
         }
         if !self.period.is_empty() && !PERIODS.contains(&self.period.as_str()) {
             return Some("Choose the period of this search again".into());

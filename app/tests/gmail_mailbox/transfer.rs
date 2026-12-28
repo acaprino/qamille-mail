@@ -378,7 +378,11 @@ fn the_local_command_changes_one_google_login_and_sends_only_when_asked() {
         let bice = bench.person("bice", &["mail"]);
         let password = bench.with_password("dora", false);
         let pec = bench.with_password("studio", true);
+        let status = || Command::parse(&[alba.id.to_string(), "status".into()]).unwrap().in_workspace();
+        assert_eq!(status().unwrap_err().code, "not_found");
+        assert!(!bench.root.join("ui.lock").exists() && !bench.root.join("workspace-engine.lock").exists());
         let app = App::new(&bench, &[&alba, &bice, &password, &pec]);
+        assert_eq!(status().unwrap_err().code, "workspace_busy");
         let run = |account: &Account, action: &str| {
             let mut args = vec![account.id.to_string()];
             args.extend(action.split_whitespace().map(str::to_owned));
@@ -417,6 +421,8 @@ fn the_local_command_changes_one_google_login_and_sends_only_when_asked() {
         for account in [&bice, &password, &pec] {
             assert_eq!(app.account(account).remote.generation, 0);
         }
+        drop(app);
+        assert_eq!(status().unwrap(), "imap");
     });
 }
 
@@ -434,10 +440,12 @@ fn the_local_command_refuses_partial_access_and_does_not_repeat_a_lost_send() {
         assert_eq!(run(&alba, "api", "--confirm").unwrap_err().code, "gmail_permission_missing");
         assert_eq!(app.account(&alba).remote.generation, 0);
         bench.fail(&bice, "drafts.send", json!({"lost": true}));
-        assert!(run(&bice, "probe", "--send-to-self").is_err());
+        assert_eq!(run(&bice, "probe", "--send-to-self").unwrap_err().code, "send_unconfirmed");
         let state = bench.state();
         assert_eq!(writes(requests(&state)), ["drafts.create", "drafts.send"]);
         assert_eq!(state["outbox"].as_array().unwrap().len(), 1);
+        google().order(json!({"do": "limits", "ownIds": true}));
+        assert_eq!(run(&bice, "probe", "--send-to-self").unwrap(), "sent_id_changed");
         assert_eq!(run(&bice, "suspend", "--confirm").unwrap(), "suspended");
         bench.state();
         assert!(run(&bice, "probe", "--send-to-self").is_err());

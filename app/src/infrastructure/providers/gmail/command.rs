@@ -1,9 +1,9 @@
-//! Explicit, offline-from-the-UI changes of transport for one Gmail login.
+//! Local command to change the transport of one Gmail login while the app is closed.
 use crate::application::{
     AppError, AppResult, ServiceContext, mail::MailService, mailbox_ports::Pace,
     ports::{NullSink, OutgoingMessage},
 };
-use crate::domain::{outbox::{self, DeliveryStatus, RemoteDraft}, remote_sync::Transport};
+use crate::domain::{conversation::normalize_id, outbox::{self, DeliveryStatus, RemoteDraft}, remote_sync::Transport};
 use crate::infrastructure::{
     compute_factory, gateways::{KeyringSecrets, LocalAttachments, SystemClock},
     meeting_repository::WorkspaceUiLock, provider_registry::ProviderRegistry,
@@ -57,9 +57,13 @@ impl Command {
             return Err(AppError::validation("This command is unavailable in the demo"));
         }
         let root = Store::data_dir();
+        let path = store_migration::sqlite_path(&root);
+        // Lock files in an empty data directory would prevent adoption of the previous install.
+        if !path.is_file() {
+            return Err(AppError::missing("SQLite workspace"));
+        }
         let _ui = WorkspaceUiLock::acquire(&root)?;
         let _alone = workspace_guard::migration_lock(&root)?;
-        let path = store_migration::sqlite_path(&root);
         if !store_migration::sqlite_active(&root)? || !path.is_file() {
             return Err(AppError::missing("SQLite workspace"));
         }
@@ -126,6 +130,7 @@ fn probe(context: &ServiceContext, account: &Account, send: bool) -> AppResult<&
             return Err(error);
         }
         headers.found.into_iter().find(|(key, _)| *key == id).and_then(|(_, row)| row)
+            .filter(|row| row.email.remote_global_id == Some(id))
             .ok_or_else(|| AppError::missing("Gmail message"))
     };
     if let Some(&(id, _)) = page.messages.first() {
@@ -134,11 +139,12 @@ fn probe(context: &ServiceContext, account: &Account, send: bool) -> AppResult<&
     if !send {
         return Ok(name(account.transport()));
     }
-    let id = send_to_self(context, account)?;
-    if !read(id).is_ok_and(|row| row.email.subject == SUBJECT) {
+    let (id, message_id) = send_to_self(context, account)?;
+    let sent = read(id).map_err(|_| unconfirmed())?.email;
+    if sent.subject != SUBJECT || !sent.remote_labels.iter().any(|label| label == "SENT") {
         return Err(unconfirmed());
     }
-    Ok("sent")
+    Ok(if normalize_id(&sent.message_id) == normalize_id(&message_id) { "sent" } else { "sent_id_changed" })
 }
 
 const SUBJECT: &str = "Qamille - prova Gmail API";
@@ -147,23 +153,33 @@ fn unconfirmed() -> AppError {
     AppError::new("send_unconfirmed", "Check Drafts and Sent in Gmail before doing anything else")
 }
 
-fn send_to_self(context: &ServiceContext, account: &Account) -> AppResult<u64> {
+fn send_to_self(context: &ServiceContext, account: &Account) -> AppResult<(u64, String)> {
     let address = account.email.parse::<lettre::Address>().map_err(|_| AppError::validation("Invalid mailbox address"))?;
+    // Distinct subjects let the read-back prove that Gmail used the uploaded MIME.
     let draft = Draft {
-        account_id: account.id, to: address.to_string(), subject: SUBJECT.into(),
+        account_id: account.id, to: address.to_string(), subject: "Qamille - bozza di prova Gmail API".into(),
         body: "Messaggio sintetico inviato alla stessa casella per verificare la bozza e l'invio con Qamille.".into(),
         cloud_sync_key: format!("gmail-probe-{}", context.clock.now_ms()),
         ..Default::default()
     };
+    let saved = context.mail.save_remote_draft(account, &RemoteDraft {
+        id: String::new(), revision: String::new(), raw: String::new(), thread_id: None, attachment_lease: None, draft: draft.clone(),
+    })?;
+    let actual = &saved.draft;
+    if saved.revision.is_empty() || actual.to != draft.to || !actual.cc.is_empty() || !actual.bcc.is_empty()
+        || actual.from_alias.is_some() || !actual.attachments.is_empty() || actual.subject != draft.subject
+        || actual.format != draft.format || actual.body.trim() != draft.body || actual.cloud_sync_key != draft.cloud_sync_key
+    {
+        return Err(AppError::new("revision_conflict", "Check the changed draft in Gmail"));
+    }
+    let message_id = outbox::message_id(&draft);
     let message = OutgoingMessage {
-        from_alias: None, message_id: Some(outbox::message_id(&draft)),
-        to: vec![draft.to.clone()], cc: vec![], bcc: vec![],
-        subject: draft.subject.clone(), plain: draft.body.clone(), html: None,
+        from_alias: None, message_id: Some(message_id.clone()),
+        to: vec![draft.to], cc: vec![], bcc: vec![],
+        subject: SUBJECT.into(), plain: draft.body, html: None,
         in_reply_to: None, references: vec![], thread: None, attachments: vec![],
     };
-    let saved = context.mail.save_remote_draft(account, &RemoteDraft {
-        id: String::new(), revision: String::new(), raw: String::new(), thread_id: None, attachment_lease: None, draft,
-    })?;
-    let receipt = context.mail.deliver(account, "Qamille", message, Some((&saved.id, &saved.revision)))?;
-    receipt.id.ok_or_else(unconfirmed)
+    let receipt = context.mail.deliver(account, "Qamille", message, Some((&saved.id, &saved.revision)))
+        .map_err(|error| if error.code == "delivery_not_started" { error } else { unconfirmed() })?;
+    Ok((receipt.id.ok_or_else(unconfirmed)?, message_id))
 }

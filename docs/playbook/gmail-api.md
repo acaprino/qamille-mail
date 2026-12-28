@@ -27,11 +27,11 @@ programma Windows e leggerne l'uscita. Controllare `$LASTEXITCODE` a ogni passag
 | `status` | Stato locale `imap`, `api` o `suspended`. Nessun accesso alla rete. |
 | `probe` | In modalità IMAP verifica anche IMAP e SMTP. Con entrambe le modalità verifica account, permesso effettivo, etichette e al massimo un'intestazione in Inbox via API, senza scritture remote. |
 | `api --confirm` | Verifica Google e passa ad API. Ripetere `status` e `probe`. |
-| `probe --send-to-self` | **Solo con autorizzazione separata e API attiva.** Crea una bozza sintetica, la invia alla stessa casella e rilegge l'ID restituito da Gmail. Atteso `sent`. Ogni esecuzione crea un nuovo messaggio. |
+| `probe --send-to-self` | **Solo con autorizzazione separata e API attiva.** Crea e controlla una bozza sintetica, la invia alla stessa casella con un oggetto diverso e verifica ID Gmail, oggetto finale ed etichetta `SENT`. Atteso `sent` se Gmail conserva il `Message-ID`, `sent_id_changed` se è diverso o manca. Ogni esecuzione crea un nuovo messaggio. |
 | `imap --confirm` | Verifica IMAP e SMTP prima del ritorno. Ripetere `status` e `probe`. Se IMAP è indisponibile, usare `suspend --confirm` per tenere consultabile l'archivio senza rete. |
 
 Il codice di uscita è 0 per il successo, 2 per sintassi errata, 1 per un errore
-operativo. Dopo un errore di invio fermarsi e verificare Bozze e Inviati in Gmail
+operativo. Dopo un errore di invio (in particolare `send_unconfirmed`) fermarsi e verificare Bozze e Inviati in Gmail
 prima di qualsiasi altra prova. Non ripetere l'invio. Con `mailbox_busy` verificare
 prima gli invii pendenti. Il controllo puntuale non sostituisce il confronto G03
 o l'inventario completo. Registrare solo conteggi ed esiti privi di dati personali.

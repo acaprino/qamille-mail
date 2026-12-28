@@ -1,4 +1,4 @@
-//! A mailbox that lives on the Gmail API alone, with IMAP and SMTP closed (transfer.rs opens them): Qamille's own services
+//! A mailbox over the Gmail API, with IMAP and SMTP closed except for transfers and the IMAP label test: Qamille's own services
 //! on a real archive, beside the Google of the tests. Every message is made up, and the clocks of the two sides move together. A second
 //! `App` on the same bench is Qamille started again.
 /// What the person and the rules change: G16–G18.

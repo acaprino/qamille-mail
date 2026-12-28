@@ -147,6 +147,7 @@ impl MailGateway for GmailGateway {
             RemoteAction::Move(v) => mail::Remote::Move(v),
             RemoteAction::Archive => mail::Remote::Archive,
             RemoteAction::Label(v) => mail::Remote::Label(v),
+            RemoteAction::ExistingLabel(v) => mail::Remote::ExistingLabel(v),
             RemoteAction::RemoveLabel(v)=>mail::Remote::RemoveLabel(v),
             RemoteAction::Spam=>mail::Remote::Spam,
         };
@@ -192,6 +193,7 @@ impl MailGateway for GmailGateway {
             RemoteAction::Move(v) => mail::Remote::Move(v),
             RemoteAction::Archive => mail::Remote::Archive,
             RemoteAction::Label(v) => mail::Remote::Label(v),
+            RemoteAction::ExistingLabel(v) => mail::Remote::ExistingLabel(v),
             RemoteAction::RemoveLabel(v)=>mail::Remote::RemoveLabel(v),
             RemoteAction::Spam=>mail::Remote::Spam,
         };

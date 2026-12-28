@@ -11,6 +11,7 @@ pub enum Remote {
     Move(String),
     Archive,
     Label(String),
+    ExistingLabel(String),
     RemoveLabel(String),
     Spam,
 }

@@ -116,6 +116,8 @@ const EXACT = new Map<string, string>([
   ['Gmail left out part of its answer', 'Gmail ha inviato solo una parte della risposta.'],
 
   // Rules (application/message_rules.rs, domain/message_rule.rs)
+  ['This version cannot read all rules. Rules are paused. Update Qamille to use them.', 'Questa versione non riesce a leggere tutte le regole. Le regole sono in pausa. Aggiorna Qamille per usarle.'],
+  ['The label of this rule is missing from this mailbox. Choose another label for the rule.', 'In questa casella manca l’etichetta della regola. Scegli un’altra etichetta per la regola.'],
   ['The mailbox of this rule is no longer connected. Choose another one.', 'La casella di questa regola non è più collegata. Scegline un’altra.'],
   ['Add at least one condition', 'Aggiungi almeno una condizione.'],
   ['Complete every condition', 'Completa tutte le condizioni.'],

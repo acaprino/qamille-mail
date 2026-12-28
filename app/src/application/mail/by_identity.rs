@@ -137,11 +137,12 @@ impl MailService {
     pub(super) fn look(&self, account_id: u32, added: &mut usize) -> AppResult<()> {
         let (account, seen) = self.opened(account_id)?;
         let source = self.source(&account)?;
+        let started = self.context.clock.now();
         match self.catch_up(source, &account, &seen) {
             Err(error) if error.code == CURSOR_EXPIRED => self.begin(source, &account, &seen, added),
             Ok(true) => {
                 self.read_waiting(source, account_id, added)?;
-                self.looked(account_id)
+                self.looked(account_id, started)
             }
             // Somebody else is at it.
             other => other.map(drop),
@@ -190,14 +191,14 @@ impl MailService {
     /// inventory reaches it. No notification announces these messages, and the rules see those that came after the last
     /// look (`Writing::enter_late`).
     fn begin(&self, source: &dyn MailboxSource, account: &Account, seen: &Store, added: &mut usize) -> AppResult<()> {
+        let started = self.context.clock.now();
         let start = source.start(account)?;
         let inbox = start.labels.iter().find(|label| label.name == "\\Inbox").map(|label| label.id.as_str());
         let page = source.page(account, inbox, "", FIRST, Pace::Asked)?;
         let ids: Vec<u64> = page.messages.iter().map(|(id, _)| *id).collect();
         let Headers { found, error } = source.headers(account, &ids, "", Pace::Asked);
-        let now = self.context.clock.now();
         let written = self.write_mailbox(account, seen, |writing| {
-            writing.account.remote.begin(start.cursor, start.labels, now);
+            writing.account.remote.begin(start.cursor, start.labels, started);
             // A walk that was not over leaves its own to this one.
             writing.account.remote.inventory.since = account.remote.inventory.since.or(account.last_sync);
             let read: HashSet<u64> = found.iter().map(|(id, _)| *id).collect();
@@ -216,7 +217,7 @@ impl MailService {
         *added += written.unwrap_or_default();
         match error {
             Some(error) => Err(error),
-            None => self.looked(account.id),
+            None => self.looked(account.id, started),
         }
     }
 
@@ -252,7 +253,7 @@ impl MailService {
     }
 
     /// The end of a look that went well.
-    fn looked(&self, account_id: u32) -> AppResult<()> {
+    fn looked(&self, account_id: u32, started: i64) -> AppResult<()> {
         let (account, seen) = self.opened(account_id)?;
         let nothing_left = ready(&account.remote, &seen, account_id)?.is_empty();
         let now = self.context.clock.now();
@@ -260,7 +261,10 @@ impl MailService {
             let own = &mut writing.account;
             own.last_sync = Some(now);
             own.offline_sync_error = None;
-            own.remote.looked_at = Some(now);
+            // The cursor predates the downloads. A rule switched on during them must not see earlier arrivals.
+            if !own.remote.waiting.iter().any(|row| row.arrived) {
+                own.remote.looked_at = Some(started);
+            }
             if own.remote.inventory.checked && !own.remote.inventory.complete && nothing_left {
                 own.remote.inventory.complete = true;
                 own.remote.inventory.since = None;
@@ -272,7 +276,7 @@ impl MailService {
             Ok(writing.store.next_id)
         })?;
         if let Some(last_id) = last_id {
-            lock_set(&self.synced).insert(account_id, LastMerge { last_id, unlisted: Vec::new() });
+            lock_set(&self.synced).insert(account_id, LastMerge { last_id, unlisted: Vec::new(), inbox: None });
             self.prove_sent(account_id);
             if let Err(error) = self.reconsider(account_id) {
                 eprintln!("rules: what account {account_id} has left open was not decided: {}", error.code);
@@ -809,9 +813,14 @@ impl Writing<'_> {
     }
 
     /// Of the messages just written, those of the Inbox, as the rules look at them.
-    fn inbox(&self, written: &[Written]) -> Vec<message_rule::Listed> {
+    fn inbox(&self, written: &[Written], new_since: Option<i64>) -> Vec<message_rule::Listed> {
         let here = |one: &&Written| self.store.email(one.id).is_some_and(|row| row.folder == "Inbox");
-        written.iter().filter(here).map(|one| message_rule::Listed { id: one.id, received: one.received, files_unknown: one.files_unknown }).collect()
+        written.iter().filter(here).map(|one| message_rule::Listed {
+            id: one.id,
+            received: one.received,
+            new_since: new_since.filter(|_| one.new),
+            files_unknown: one.files_unknown,
+        }).collect()
     }
     fn ask_rules(&mut self, mail: &MailService, listed: &[message_rule::Listed], announced: &mut Vec<u64>) {
         if message_rule::unseen(self.store, self.account.id) {
@@ -832,7 +841,7 @@ impl Writing<'_> {
         message_rule::passed_over(self.store, self.account.id);
         if !late.is_empty() {
             let late = self.enter(late, sorted)?;
-            let inbox = self.inbox(&late);
+            let inbox = self.inbox(&late, None);
             self.ask_rules(mail, &inbox, &mut Vec::new());
             written.extend(late);
         }
@@ -857,7 +866,7 @@ impl Writing<'_> {
         let listed: Vec<message_rule::Listed> = rows
             .iter()
             .filter(|row| row.folder == "Inbox" && row.remote_global_id.is_none_or(|id| !unread.contains(&id)))
-            .map(|row| message_rule::Listed { id: row.id, received: row.date, files_unknown: !files.contains_key(&row.id) })
+            .map(|row| message_rule::Listed { id: row.id, received: row.date, new_since: None, files_unknown: !files.contains_key(&row.id) })
             .collect();
         self.ask_rules(mail, &listed, &mut Vec::new());
         Ok(())
@@ -884,8 +893,10 @@ impl Writing<'_> {
             .filter(|one| one.new && since.is_some_and(|since| one.received >= since) && row(self.store, one.id) == Some((true, false)))
             .map(|one| one.id)
             .collect();
+        // Only messagesAdded proves arrival since a previous look. A label change or an inventory does not.
+        let mut inbox = self.inbox(&written, None);
+        inbox.extend(self.inbox(&arrivals, self.account.remote.looked_at));
         written.extend(arrivals);
-        let inbox = self.inbox(&written);
         self.ask_rules(mail, &inbox, &mut announced);
         self.events.push(AppEvent::MailArrived { account_id, ids: announced });
         Ok(written.iter().filter(|one| one.new).count())

@@ -385,6 +385,8 @@ pub trait AttachmentGateway: Send + Sync {
     }
 }
 
+pub(crate) const MISSING_RULE_LABEL: &str = "The label of this rule is missing from this mailbox. Choose another label for the rule.";
+
 #[derive(Clone, Debug)]
 pub enum RemoteAction {
     Seen(bool),
@@ -393,6 +395,8 @@ pub enum RemoteAction {
     /// Takes the message out of the inbox; it stays in the mailbox.
     Archive,
     Label(String),
+    /// A rule may apply a label, but only a person can create it.
+    ExistingLabel(String),
     RemoveLabel(String),
     Spam,
 }

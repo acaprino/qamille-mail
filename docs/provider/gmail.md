@@ -200,6 +200,13 @@ deve poter rispondere OK senza rimuovere un'etichetta. Rileggere lo stato dopo l
 Se uno spostamento viene rifiutato, provare che il client lasci il messaggio sul server.
 Copia, cancellazione e svuotamento possono eliminare anche la copia che si intendeva conservare.
 
+Con la sincronizzazione delle etichette attiva, una regola usa solo etichette già presenti nella casella.
+Se l’etichetta manca, l’azione fallisce e il messaggio resta com’è. La persona può ricrearla a mano.
+Le [prove con Gmail simulato](../../app/tests/gmail_mailbox/actions.rs) del 28 dicembre 2026
+controllano entrambi i percorsi. In IMAP la regola chiede `UID COPY` senza `CREATE`, anche se il
+server risponde `NO [TRYCREATE]`. Con le API la regola non chiede `labels.create`, anche quando
+la copia locale dell’elenco delle etichette contiene ancora il vecchio identificativo.
+
 ## Scaricamento e ricerca
 
 [Google Workspace](https://support.google.com/a/answer/1071518?hl=it) pubblica un limite

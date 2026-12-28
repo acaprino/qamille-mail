@@ -803,6 +803,9 @@ pub struct Store {
     /// The first active one that matches a message decides it.
     #[serde(default)]
     pub rules: Vec<super::message_rule::Rule>,
+    /// An older reader cannot safely skip one rule and let a lower priority one act instead.
+    #[serde(skip)]
+    pub rules_unavailable: bool,
     /// In the order of their ids.
     #[serde(default)]
     pub rule_decisions: Vec<super::message_rule::RuleDecision>,

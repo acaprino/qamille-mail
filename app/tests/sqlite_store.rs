@@ -532,6 +532,7 @@ fn full_store(data: &Path) -> Store {
             after_id: 100,
             seen_id: 101,
         }],
+        rules_unavailable: false,
         rule_decisions: vec![
             RuleDecision {
                 id: 8_201,
@@ -710,7 +711,7 @@ fn a_future_rule_or_decision_suspends_rules_but_leaves_the_mail_usable() {
         raw.execute(sql, []).unwrap();
         let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
         let before = repo.read_shared().unwrap();
-        assert!(before.rules.is_empty() && before.rule_decisions.is_empty());
+        assert!(before.rules_unavailable && before.rules.is_empty() && before.rule_decisions.is_empty());
         assert!(!before.undo_actions.iter().any(|row| row.id == 401), "no orphan action");
         assert!(before.undo_actions.iter().any(|row| row.id == 402));
         repo.transaction(&mut |s| {

@@ -18,7 +18,8 @@ pub(super) fn install(connection: &Connection) -> AppResult<()> {
     Ok(())
 }
 
-pub(super) fn read(connection: &Connection) -> AppResult<Vec<RuleDecision>> {
+/// None means this version does not understand all the decisions. No part of the queue may run for them.
+pub(super) fn read(connection: &Connection) -> AppResult<Option<Vec<RuleDecision>>> {
     let mut statement = connection
         .prepare_cached(
             "SELECT id, account_id, email_id, run, rule_id, revision, action, state, undo_id, held, at, error \
@@ -29,6 +30,8 @@ pub(super) fn read(connection: &Connection) -> AppResult<Vec<RuleDecision>> {
     let mut decisions = Vec::new();
     while let Some(row) = rows.next().map_err(db)? {
         let big = |at: usize| row.get::<_, i64>(at).map(|value| value as u64).map_err(db);
+        let Ok(action) = serde_json::from_str(&row.get::<_, String>(6).map_err(db)?) else { return Ok(None) };
+        let Ok(state) = serde_json::from_value(serde_json::Value::String(row.get(7).map_err(db)?)) else { return Ok(None) };
         decisions.push(RuleDecision {
             id: big(0)?,
             account_id: row.get(1).map_err(db)?,
@@ -36,15 +39,15 @@ pub(super) fn read(connection: &Connection) -> AppResult<Vec<RuleDecision>> {
             run: big(3)?,
             rule_id: big(4)?,
             revision: big(5)?,
-            action: serde_json::from_str(&row.get::<_, String>(6).map_err(db)?)?,
-            state: serde_json::from_value(serde_json::Value::String(row.get(7).map_err(db)?))?,
+            action,
+            state,
             undo_id: row.get::<_, Option<i64>>(8).map_err(db)?.map(|value| value as u64),
             held: row.get(9).map_err(db)?,
             at: row.get(10).map_err(db)?,
             error: row.get(11).map_err(db)?,
         });
     }
-    Ok(decisions)
+    Ok(Some(decisions))
 }
 
 /// Writes what changed. The rows are compared as values, so a write that touches no rule costs one comparison.

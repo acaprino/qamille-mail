@@ -11,8 +11,8 @@ export type SearchRun = { query: string; accountId: number | null };
 export const PERIODS: Exclude<SavedPeriod, ''>[] = ['today', 'yesterday', 'week', 'month'];
 const dated = (query: string, when: string, today: string) => withSearchDates(query, { when, day: '', end: '', radius: '' }, today);
 const sameParts = (a: string, b: string) => queryParts(a).sort().join(' ') === queryParts(b).sort().join(' ');
-/** A day anywhere in the text, also excluded or in a group: the backend keeps no period beside one. */
-const NAMES_DAY = /(?:^|[\s(-])(?:on|between|around|after|before):/i;
+/** A day anywhere in the text, also excluded or in a group but not inside quotes: the backend keeps no period beside one. */
+const namesDay = (query: string) => /(?:^|[\s(-])(?:on|between|around|after|before):/i.test(query.replace(/"(?:\\.|[^"\\])*"/g, '""'));
 
 /**
  * The kept search with another period: '' puts the dates of the period it had into the text, where they stay fixed. A date
@@ -20,8 +20,8 @@ const NAMES_DAY = /(?:^|[\s(-])(?:on|between|around|after|before):/i;
  */
 export function withPeriod(search: SavedSearch, period: SavedPeriod, today: string): SavedSearch {
   const undated = dated(search.query, 'none', today);
-  const typed = !sameParts(undated, search.query)
-    && !(period && PERIODS.some((when) => sameParts(dated(undated, when, today), search.query)));
+  const typed = namesDay(undated) || (!sameParts(undated, search.query)
+    && !(period && PERIODS.some((when) => sameParts(dated(undated, when, today), search.query))));
   const query = typed ? search.query : period ? undated : dated(search.query, search.period || 'query', today);
   return { ...search, period, query };
 }
@@ -42,7 +42,7 @@ export function proposal({ query, accountId, sort }: SearchRun & { sort: string 
     text = rest;
   }
   const undated = dated(text, 'none', today);
-  const period = undated === text || NAMES_DAY.test(undated)
+  const period = undated === text || namesDay(undated)
     ? undefined
     : PERIODS.find((when) => sameParts(dated(undated, when, today), text));
   return { id: 0, revision: 0, name: '', query: period ? undated : text, period: period ?? '', accounts: chosen, sort };

@@ -80,6 +80,14 @@ test('PU11 the editor leaves a date of the person where it was typed', () => {
   assert.deepEqual(beside, { ...typed, period: 'week' }, 'the backend refuses the two together and says why');
   assert.deepEqual(withPeriod(beside, 'month', TODAY), { ...typed, period: 'month' });
   assert.deepEqual(withPeriod(beside, '', TODAY), typed, 'without a period the date typed is the one that applies');
+  for (const query of ['fattura -on:2026-12-25', 'fattura (on:2026-12-25 OR on:2026-12-10)', 'fattura OR on:2026-12-25']) {
+    const kind = kept({ query });
+    assert.deepEqual(withPeriod(withPeriod(kind, 'week', TODAY), '', TODAY), kind, query);
+  }
+  // Words in quotes are not a date: a period stands beside them.
+  const quoted = kept({ query: '"riunione on: lunedì"', period: 'week' });
+  assert.equal(withPeriod(quoted, '', TODAY).query, '"riunione on: lunedì" between:2026-12-21..2026-12-27');
+  assert.equal(propose('"riunione on: lunedì" between:2026-12-21..2026-12-27').period, 'week');
 });
 
 test('a kept search is the one open while the list asks for the same', () => {

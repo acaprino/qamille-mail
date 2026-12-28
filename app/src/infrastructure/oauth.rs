@@ -22,6 +22,7 @@ pub const USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v3/userinfo";
 /// The scopes each service needs. Google's page asks for all of them at once (`every_scope`), whichever service
 /// the sign-in starts from; a service checks only its own.
 pub const SCOPE: &str = "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.email";
+pub(super) const IMAP_SCOPE: &str = "https://mail.google.com/ https://www.googleapis.com/auth/userinfo.email";
 pub const CALENDAR_SCOPE: &str = "https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy";
 pub const CONTACTS_SCOPE: &str = "https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/contacts.other.readonly";
 pub const CONSOLE_URL: &str = "https://console.cloud.google.com/apis/credentials";
@@ -94,9 +95,10 @@ fn check_granted(requested: &str, granted: &str) -> Result<(), String> {
     })
 }
 
-fn every_scope() -> String {
+fn every_scope(needed: &str) -> String {
+    let mail = if needed == IMAP_SCOPE { IMAP_SCOPE } else { SCOPE };
     let mut scopes: Vec<&str> = Vec::new();
-    for scope in [SCOPE, CALENDAR_SCOPE, CONTACTS_SCOPE].into_iter().flat_map(str::split_whitespace) {
+    for scope in [mail, CALENDAR_SCOPE, CONTACTS_SCOPE].into_iter().flat_map(str::split_whitespace) {
         if !scopes.contains(&scope) {
             scopes.push(scope);
         }
@@ -178,6 +180,10 @@ fn decode(s: &str) -> String {
 /// `login_hint` makes Google's page start on that account instead of the browser's current one. Without it the person
 /// chooses: asked only for the consent, Google goes on with the account that is already open.
 pub fn auth_url(client_id: &str, redirect: &str, state: &str, challenge: &str, login_hint: &str) -> String {
+    auth_url_for(client_id, redirect, state, challenge, login_hint, SCOPE)
+}
+
+fn auth_url_for(client_id: &str, redirect: &str, state: &str, challenge: &str, login_hint: &str, needed: &str) -> String {
     let prompt = match login_hint.trim() {
         "" => "select_account%20consent".to_string(),
         hint => format!("consent&login_hint={}", encode(hint)),
@@ -186,7 +192,7 @@ pub fn auth_url(client_id: &str, redirect: &str, state: &str, challenge: &str, l
         "{AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt={prompt}",
         encode(client_id),
         encode(redirect),
-        encode(&every_scope()),
+        encode(&every_scope(needed)),
         encode(state),
         encode(challenge)
     )
@@ -408,7 +414,7 @@ fn sign_in_flow(client_id: &str, client_secret: &str, stopped: &dyn Fn() -> bool
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let redirect = format!("http://127.0.0.1:{}", listener.local_addr().map_err(|e| e.to_string())?.port());
     let (state, verifier) = (random_text()?, random_text()?);
-    let page = auth_url(client_id, &redirect, &state, &pkce_challenge(&verifier), login_hint);
+    let page = auth_url_for(client_id, &redirect, &state, &pkce_challenge(&verifier), login_hint, needed);
     set_sign_in_page(Some(page.clone()));
     // Detached: a launcher that never returns must not hold the sign-in before its wait, where
     // the timeout and "Cancel" work.
@@ -577,7 +583,7 @@ mod tests {
         assert!(u.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
         assert!(u.contains("client_id=id.apps"));
         assert!(u.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A5000"));
-        let asked = every_scope();
+        let asked = every_scope(SCOPE);
         for scope in [SCOPE, CALENDAR_SCOPE, CONTACTS_SCOPE].into_iter().flat_map(str::split_whitespace) {
             assert_eq!(asked.split(' ').filter(|one| *one == scope).count(), 1, "{scope}");
         }
@@ -617,8 +623,11 @@ mod tests {
     #[test]
     fn new_logins_request_only_modify_for_mail_and_still_accept_the_old_grant() {
         let modify = "https://www.googleapis.com/auth/gmail.modify";
-        assert!(every_scope().split_whitespace().any(|scope| scope == modify));
-        assert!(!every_scope().contains("mail.google.com"));
+        assert!(every_scope(SCOPE).split_whitespace().any(|scope| scope == modify));
+        assert!(!every_scope(SCOPE).contains("mail.google.com"));
+        assert!(!every_scope(CALENDAR_SCOPE).contains("mail.google.com"));
+        assert!(every_scope(IMAP_SCOPE).contains("https://mail.google.com/"));
+        assert!(!every_scope(IMAP_SCOPE).contains(modify));
         assert!(covers(modify, SCOPE));
         assert!(covers("https://mail.google.com/", SCOPE));
         assert!(!covers(modify, "https://mail.google.com/"));

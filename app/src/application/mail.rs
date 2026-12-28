@@ -2,6 +2,7 @@ mod by_identity;
 mod changes;
 mod sent_proof;
 mod transfer;
+pub(super) use transfer::check_transfer;
 pub use changes::Act;
 pub(super) use changes::{Ends, UNCONFIRMED};
 
@@ -396,6 +397,8 @@ pub struct MailService {
     synced: Arc<Mutex<std::collections::HashMap<u32, LastMerge>>>,
     /// The accounts whose expired sign-in `AppEvent::SignInExpired` announced, until a sync works again.
     sign_in_expired: Arc<Mutex<std::collections::HashSet<u32>>>,
+    /// Permanent API refusals wait for a fresh login or a restart, even when IDLE is busy.
+    deferred_migrations: Arc<Mutex<std::collections::HashMap<u32, Option<String>>>>,
     /// Wakes the queue that carries out what the rules decide, in the process that has it (`UndoService::run_rules`).
     rule_queue: Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>,
     /// The labels of the messages of a mailbox, while its inventory needs them (`by_identity`).
@@ -582,6 +585,7 @@ impl MailService {
             announced: Arc::default(),
             synced: Arc::default(),
             sign_in_expired: Arc::default(),
+            deferred_migrations: Arc::default(),
             rule_queue: Arc::default(),
             census: Arc::default(),
             compared: Arc::default(),

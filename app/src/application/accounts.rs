@@ -49,6 +49,10 @@ pub struct AccountService {
     identity: Arc<dyn GoogleIdentity>,
     retire_mailbox: MailboxRetirement,
 }
+fn gmail_account<'a>(store: &'a Store, email: &str) -> Option<&'a Account> {
+    store.accounts.iter().find(|old| old.resolved_provider_id() == "gmail" && old.email.eq_ignore_ascii_case(email.trim()))
+}
+
 impl AccountService {
     pub fn new(context: Arc<ServiceContext>, identity: Arc<dyn GoogleIdentity>) -> Self {
         Self { context, identity, retire_mailbox: |_, detach| detach() }
@@ -68,7 +72,15 @@ impl AccountService {
             Err(error) => return Err(error),
         };
         let (client_id, secret) = self.identity.client_credentials(&store.settings.google_client_id, &secret)?;
-        let grant = self.identity.sign_in(&client_id, &secret, login_hint)?;
+        let grant = if gmail_account(&store, login_hint).is_some_and(|a| a.remote.keep_folders) {
+            let grant = self.identity.reconnect_imap(&client_id, &secret, login_hint)?;
+            if !grant.email.eq_ignore_ascii_case(login_hint.trim()) {
+                return Err(AppError::validation("The Google sign-in used a different email; no credentials were changed"));
+            }
+            grant
+        } else {
+            self.identity.sign_in(&client_id, &secret, login_hint)?
+        };
         let connection = self.connect(None, &grant.email, &grant.token, &client_id)?;
         // The mail's own token is saved with the account. The mailbox is connected even if these are not kept: the
         // calendar and the contacts then ask by themselves.
@@ -240,10 +252,7 @@ impl AccountService {
         };
         if account.has_google_login() {
             let store = self.context.read_shared()?;
-            let pinned = store.accounts.iter().any(|old| {
-                old.has_google_login() && old.email.eq_ignore_ascii_case(&email) && old.remote.keep_folders
-            });
-            if !pinned {
+            if !gmail_account(&store, &email).is_some_and(|a| a.remote.keep_folders) {
                 account.remote.transport = Transport::Identities;
             }
         }
@@ -253,6 +262,15 @@ impl AccountService {
         let mut changes = SettingsCredentials::new(None, None)?;
         changes.mailbox = Some((account_key(&email), password.to_owned()));
         let saved = self.context.update(|store| {
+            if account.has_google_login() && let Some(old) = gmail_account(store, &email) {
+                if account.by_identity() == old.remote.keep_folders {
+                    return Err(AppError::new("mailbox_moved", "The connection of this account changed meanwhile. Sync again."));
+                }
+                // Never replace a working password or IMAP grant while an outstanding send prevents migration.
+                if account.by_identity() && old.transport() == Transport::Folders {
+                    super::mail::check_transfer(store, old.id)?;
+                }
+            }
             self.context.secrets.stage_settings_credentials(&changes)?;
             store.settings.settings_credential_receipt = Some(changes.receipt.clone());
             let account_id = if let Some(old) = store.accounts.iter_mut().find(|a| {

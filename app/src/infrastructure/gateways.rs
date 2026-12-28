@@ -177,6 +177,9 @@ impl GoogleIdentity for GoogleOAuth {
     fn sign_in(&self, client_id: &str, client_secret: &str, login_hint: &str) -> AppResult<GoogleGrant> {
         oauth::sign_in(client_id, client_secret, oauth::SCOPE, login_hint).map_err(AppError::external)
     }
+    fn reconnect_imap(&self, client_id: &str, client_secret: &str, email: &str) -> AppResult<GoogleGrant> {
+        oauth::sign_in(client_id, client_secret, oauth::IMAP_SCOPE, email).map_err(AppError::external)
+    }
     fn cancel_sign_in(&self) {
         oauth::cancel_sign_in();
     }

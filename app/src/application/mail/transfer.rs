@@ -36,6 +36,10 @@ fn waits_for_send(store: &Store, id: u32) -> bool {
         && matches!(item.status, DeliveryStatus::Unknown | DeliveryStatus::SentNotSaved))
 }
 
+pub(crate) fn check_transfer(store: &Store, id: u32) -> AppResult<()> {
+    if under_way(store, id) || waits_for_send(store, id) { Err(busy_mailbox()) } else { Ok(()) }
+}
+
 impl MailService {
     /// The account worker runs this after login and at startup. The final sync of a transfer never re-enters it.
     pub fn sync_connected(&self, account_id: u32) -> AppResult<super::SyncReport> {
@@ -44,7 +48,11 @@ impl MailService {
             && account.has_google_login() && account.transport() == Transport::Folders && !account.remote.keep_folders
             && let Some(source) = self.context.mail.mailbox(account)
         {
-            let busy = under_way(&store, account_id) || waits_for_send(&store, account_id);
+            let receipt = store.settings.settings_credential_receipt.clone();
+            if lock_set(&self.deferred_migrations).get(&account_id) == Some(&receipt) {
+                return self.sync_account(account_id);
+            }
+            let busy = check_transfer(&store, account_id).is_err();
             let account = match self.context.account(&store, account_id) {
                 Ok(account) => account,
                 Err(error) => {
@@ -55,34 +63,34 @@ impl MailService {
             drop(store);
             let mut there = account.clone();
             there.remote.transport = Transport::Identities;
-            let folders = match source.opens_folders(&there) {
-                Ok(folders) => folders,
+            if busy {
+                return if source.opens_folders(&there)? { self.sync_account(account_id) } else { Err(busy_mailbox()) };
+            }
+            // A 401 during start can replace a full grant with gmail.modify. Only the renewed grant counts.
+            let start = match source.start(&there) {
+                Ok(start) => start,
                 Err(error) => {
+                    let refused = matches!(error.code, "gmail_api_disabled" | "gmail_domain_policy" | "gmail_permission_missing");
+                    if (refused || matches!(error.code, "gmail_api_paused" | "external")) && source.opens_folders(&there)? {
+                        if refused {
+                            lock_set(&self.deferred_migrations).insert(account_id, receipt);
+                            self.context.events.emit(AppEvent::Notice { text: error.message });
+                        }
+                        return self.sync_account(account_id);
+                    }
                     self.sync_failed(&account, &error)?;
                     return Err(error);
                 }
             };
-            if busy {
-                return if folders { self.sync_account(account_id) } else { Err(busy_mailbox()) };
-            }
-            let start = if folders {
-                match source.start(&there) {
-                    Ok(start) => Some(start),
-                    // This project may not have the API enabled. Leave the working IMAP account alone.
-                    Err(error) if matches!(error.code, "gmail_api_disabled" | "gmail_domain_policy" | "gmail_permission_missing" | "gmail_api_paused" | "external") => {
-                        eprintln!("Gmail migration deferred: {}", error.code);
-                        return self.sync_account(account_id);
-                    }
-                    Err(error) => return Err(error),
-                }
+            let start = if !source.opens_folders(&there)? {
+                None
+            } else if self.sync_account(account_id)?.errors.is_empty() {
+                Some(start)
             } else {
-                // With gmail.modify only, the first API sync must fetch the inbox itself.
+                // A denied IMAP login can pause this credential. Verify the API again and read Inbox from scratch.
                 self.context.mail.check_login(&there)?;
                 None
             };
-            if folders {
-                self.sync_account(account_id)?;
-            }
             self.commit_transfer(&account, Transport::Identities, start, true)?;
         }
         self.sync_account(account_id)
@@ -124,24 +132,24 @@ impl MailService {
 
     fn commit_transfer(&self, before: &Account, to: Transport, start: Option<Start>, automatic: bool) -> AppResult<()> {
         let account_id = before.id;
-        let (account, _) = self.opened(account_id)?;
-        if account.transport() != before.transport() || account.email != before.email || account.oauth_client_id != before.oauth_client_id
-            || account.password != before.password || (to == Transport::Identities && !account.same_way(before)) {
-            return Err(moved());
-        }
         let lock = self.account_lock(account_id);
         let _guard = lock.lock().map_err(|_| AppError::storage("Mail operation lock failed"))?;
         // The actions of this process that are not in the queue.
         let acting: Vec<u64> = lock_set(&self.in_flight).iter().copied().collect();
         self.context.update_with_events(|store| {
+            // A reconnect can replace the token without changing the address or the client id.
+            let account = self.context.account(store, account_id)?;
+            if account.transport() != before.transport() || account.email != before.email || account.oauth_client_id != before.oauth_client_id
+                || account.password != before.password || (to == Transport::Identities && !account.same_way(before))
+                || (automatic && account.remote.keep_folders) {
+                return Err(moved());
+            }
             if under_way(store, account_id) || (automatic && waits_for_send(store, account_id))
                 || acting.iter().any(|id| store.email(*id).is_some_and(|row| row.account_id == account_id)) {
                 return Err(busy_mailbox());
             }
             let now = self.context.clock.now();
-            let own = store.accounts.iter_mut().find(|own| own.id == account_id)
-                .filter(|own| own.same_way(&account) && own.oauth_client_id == account.oauth_client_id && !(automatic && own.remote.keep_folders))
-                .ok_or_else(moved)?;
+            let own = store.accounts.iter_mut().find(|own| own.id == account_id).ok_or_else(moved)?;
             own.offline_sync_error = None;
             match start {
                 None => go_back(own, to),

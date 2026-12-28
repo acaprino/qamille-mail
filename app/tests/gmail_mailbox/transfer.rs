@@ -93,12 +93,71 @@ fn a_disabled_api_keeps_working_folders_and_a_different_profile_is_never_importe
         google().order(json!({"do": "disable", "project": "900"}));
         assert!(app.mail.sync_connected(alba.id).unwrap().errors.is_empty());
         assert!(app.row(&alba, "Ancora IMAP").uid.is_some());
+        bench.state();
+        assert!(app.mail.sync_connected(alba.id).unwrap().errors.is_empty());
+        assert!(bench.requests().is_empty(), "a permanent refusal is not retried on each IMAP signal");
         google().order(json!({"do": "profile", "email": bice.email, "shown": "altra@example.invalid"}));
         assert_eq!(app.mail.sync_connected(bice.id).err().unwrap().code, "gmail_account_mismatch");
         for account in [&alba, &bice] {
             assert_eq!(app.account(account).remote.generation, 0);
             assert_eq!(app.account(account).transport(), Transport::Folders);
         }
+    });
+}
+
+#[test]
+fn the_renewed_grant_decides_if_the_last_imap_sync_is_allowed() {
+    alone("transfer::the_renewed_grant_decides_if_the_last_imap_sync_is_allowed", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["mail", "modify"]);
+        let bice = bench.person("bice", &["mail", "metadata"]);
+        let app = App::new(&bench, &[&alba, &bice]);
+        for (account, scope) in [(&alba, "modify"), (&bice, "metadata")] {
+            app.context.mail.check_login(&over_api(account.clone())).unwrap();
+            google().order(json!({"do": "expire", "email": account.email, "scopes": [format!("https://www.googleapis.com/auth/gmail.{scope}")]}));
+            let before = bench.state()["connections"].clone();
+            let synced = app.mail.sync_connected(account.id);
+            if scope == "modify" {
+                assert!(synced.unwrap().errors.is_empty());
+                assert!(app.account(account).by_identity());
+            } else {
+                assert_eq!(synced.err().unwrap().code, "gmail_permission_missing");
+                assert!(!app.account(account).by_identity());
+            }
+            assert_eq!(bench.state()["connections"], before);
+        }
+    });
+}
+
+#[test]
+fn a_full_grant_with_imap_closed_reads_the_first_inbox_page_over_the_api() {
+    alone("transfer::a_full_grant_with_imap_closed_reads_the_first_inbox_page_over_the_api", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["mail"]);
+        let app = App::new(&bench, &[&alba]);
+        arrive(&alba, "Prima pagina", json!({}));
+        google().order(json!({"do": "mail", "open": false}));
+        assert!(app.mail.sync_connected(alba.id).unwrap().errors.is_empty());
+        assert!(app.account(&alba).by_identity());
+        assert_eq!(app.row(&alba, "Prima pagina").subject, "Prima pagina");
+    });
+}
+
+#[test]
+fn a_concurrent_credential_replacement_discards_the_old_cursor() {
+    alone("transfer::a_concurrent_credential_replacement_discards_the_old_cursor", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["mail"]);
+        let app = App::new(&bench, &[&alba]);
+        hold("AUTHENTICATE");
+        std::thread::scope(|scope| {
+            let moving = scope.spawn(|| app.mail.sync_connected(alba.id));
+            until("the previous token is in flight", || bench.state()["held"] == 1);
+            app.context.secrets.set(&alba.credential_key(), "another-test-token").unwrap();
+            release();
+            assert_eq!(moving.join().unwrap().err().unwrap().code, "mailbox_moved");
+        });
+        assert_eq!(app.account(&alba).remote.generation, 0);
     });
 }
 

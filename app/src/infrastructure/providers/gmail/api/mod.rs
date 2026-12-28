@@ -322,7 +322,7 @@ impl GmailApi {
             let mut batch = flight();
             let refusal = match self.ask(call, &access, &request) {
                 Ok(answer) => {
-                    let (found, refusal) = self.parts(&answer, size)?;
+                    let (found, refusal) = self.parts(call, &answer, size)?;
                     // A successful neighbour does not give a refused part another renewal or retry.
                     if refusal.is_none() {
                         progress = Progress::default();
@@ -332,7 +332,7 @@ impl GmailApi {
                         each(waiting[at], message);
                     }
                     waiting.retain(|index| !came.contains(index));
-                    refusal.map(|refusal| self.held(call, refusal))
+                    refusal
                 }
                 Err(refusal) => Some(refusal),
             };
@@ -347,7 +347,7 @@ impl GmailApi {
 
     /// What came of the `asked` parts of a batch, by their place in it. What is left to do is said by the heaviest
     /// refusal; a part that did not come back is asked again too.
-    fn parts(&self, answer: &Answer, asked: usize) -> AppResult<(Vec<(usize, Option<Value>)>, Option<Refusal>)> {
+    fn parts(&self, call: &Call, answer: &Answer, asked: usize) -> AppResult<(Vec<(usize, Option<Value>)>, Option<Refusal>)> {
         let parts = batch::decode(&answer.kind, &answer.body).ok_or_else(|| AppError::external("Gmail sent an answer that cannot be read"))?;
         let mut found: Vec<(usize, Option<Value>)> = Vec::new();
         let mut refusal: Option<Refusal> = None;
@@ -362,7 +362,13 @@ impl GmailApi {
             }
             match refusal::read(part.status, |name| part.header(name), &part.body, self.clock.now()) {
                 Refusal::Missing => found.push((part.index, None)),
-                one => if refusal.as_ref().is_none_or(|heaviest| heaviest.weight() < one.weight()) { refusal = Some(one) },
+                one => {
+                    // A project pause can end before a mailbox pause in the same batch.
+                    let one = self.held(call, one);
+                    if refusal.as_ref().is_none_or(|heaviest| heaviest.weight() < one.weight()) {
+                        refusal = Some(one);
+                    }
+                }
             }
         }
         let left_out = (found.len() < asked).then(|| Refusal::Passing { until: None, reason: "Gmail left out part of its answer".into() });
@@ -404,12 +410,20 @@ impl GmailApi {
         })
     }
 
-    /// Writes down the pause of a limit, and gives it the time when it ends.
-    fn held(&self, call: &Call, refusal: Refusal) -> Refusal {
-        let Refusal::Limit { of, daily, until } = refusal else { return refusal };
+    /// Keep a 503 with Retry-After distinct from a quota refusal: a write may already have succeeded.
+    fn held(&self, call: &Call, mut refusal: Refusal) -> Refusal {
+        let (of, daily, until) = match &mut refusal {
+            Refusal::Limit { of, daily, until } => (*of, *daily, until),
+            Refusal::Passing { until, .. } if until.is_some() => (refusal::Limited::Mailbox, false, until),
+            _ => return refusal,
+        };
         let now = self.clock.now();
-        let until = self.ledger().pause(&Payer::of(call.account), of, daily, until, now).unwrap_or_else(|_| until.unwrap_or(now + ledger::backoff(1)));
-        Refusal::Limit { of, daily, until: Some(until) }
+        let end = self.ledger().pause(&Payer::of(call.account), of, daily, *until, now).unwrap_or_else(|_| {
+            eprintln!("Gmail API: a pause could not be saved");
+            until.unwrap_or(now + ledger::backoff(1))
+        });
+        *until = Some(end);
+        refusal
     }
 
     fn send(&self, call: &Call, access: &Access, request: &Request) -> Result<Answer, Refusal> {

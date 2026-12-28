@@ -297,10 +297,8 @@ export function canonicalSearchDate(value: string, locale = 'en-US'): string | n
     const regional = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value);
     if (!regional) return null;
     year = regional[3];
-    const fields = new Intl.DateTimeFormat(locale)
-      .formatToParts(new Date('2026-10-15T12:00:00Z'))
-      .filter((part) => part.type === 'month' || part.type === 'day');
-    const monthFirst = fields[0]?.type === 'month';
+    // The rule of the engine (`date` in app/src/domain/search.rs): the same words must name the same day.
+    const monthFirst = locale.toLowerCase().startsWith('en-us');
     month = regional[monthFirst ? 1 : 2].padStart(2, '0');
     day = regional[monthFirst ? 2 : 1].padStart(2, '0');
   }

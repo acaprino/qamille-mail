@@ -96,6 +96,8 @@ test('a date is written the same for every region, whatever its case and also wh
     ['Around:05/04/2026/3d', 'around:2026-04-05/3d'],
   ]) assert.equal(canonicalSearchQuery(typed, 'it-IT'), written);
   assert.equal(canonicalSearchQuery('On:05/04/2026', 'en-US'), 'on:2026-05-04');
+  // Where the region puts the month first and the engine reads the day first, the engine is right: it runs the search.
+  for (const region of ['ja-JP', 'sv-SE', 'en-CA']) assert.equal(canonicalSearchQuery('on:05/04/2026', region), 'on:2026-04-05', region);
   for (const kept of ['subject:"on:05/04/2026"', '-"on:05/04/2026"', 'a - b --', 'On:99/99/2026', '-(a OR "b  c")']) {
     assert.equal(canonicalSearchQuery(kept, 'it-IT'), kept);
   }

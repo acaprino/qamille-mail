@@ -68,12 +68,12 @@ try {
   for (const index of [open + 1, open - 1]) if (index >= 0 && index < await rows.count()) beside.push(await idAt(index));
   const asked = () => page.evaluate(() => window.mailPrefetches.map(({ generation, rows }) => ({ generation, ids: rows.map(row => row.id) })));
   await expect.poll(async () => (await asked()).at(-1)?.ids.toSorted(), { timeout: 1500 }).toEqual(beside.toSorted());
-  const before = (await asked()).length;
+  const requests = (await asked()).length;
   for (const index of [one, two]) {
     await rows.nth(index).locator('[data-mail-open]').hover();
     await page.waitForTimeout(200);
   }
-  assert.equal((await asked()).length, before, 'The pointer over the list prepares nothing');
+  assert.equal((await asked()).length, requests, 'The pointer over the list prepares nothing');
   const generations = (await asked()).map(({ generation }) => generation);
   assert.ok(generations.every((value, index) => !index || value > generations[index - 1]), 'Each request replaces the one before');
   console.log('PASS The rows beside the open message are prepared; the pointer over the list asks for nothing');

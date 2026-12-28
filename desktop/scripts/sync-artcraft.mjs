@@ -1,7 +1,7 @@
 // Keep the verified engine code, licences and provenance in a single generated tree.
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ARTCRAFT_ENGINES, latestArtcraftRelease } from './artcraft-github.mjs';
 import { isPlainFileName } from './github-release.mjs';
@@ -14,17 +14,24 @@ export function isEngineCode(name, engine) {
   return [`${engine}.js`, `${engine}.d.ts`, `${engine}_bg.wasm`, `${engine}_bg.wasm.d.ts`].includes(name);
 }
 
-// For the one-time migration of older offline installs, code and notices come from two directories.
-function verifiedFiles(engine, directories) {
-  const files = new Map();
-  for (const dir of new Set(directories)) {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (!entry.isFile() || !isPlainFileName(entry.name) || files.has(entry.name)) {
-        throw new Error(`${engine}: invalid or duplicate file ${entry.name}`);
-      }
-      files.set(entry.name, join(dir, entry.name));
+// Provenance uses forward slashes even on Windows. Only notices under licenses/ may be nested.
+function collectFiles(engine, dir, files, prefix = '') {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const name = prefix + entry.name;
+    const path = join(dir, entry.name);
+    if (!isPlainFileName(entry.name) || /[\\:]/.test(entry.name) || files.has(name)) {
+      throw new Error(`${engine}: invalid or duplicate file ${name}`);
     }
+    if (entry.isDirectory() && (prefix || entry.name === 'licenses')) collectFiles(engine, path, files, name + '/');
+    else if (entry.isFile()) files.set(name, path);
+    else throw new Error(`${engine}: invalid file ${name}`);
   }
+}
+
+// For the one-time migration of older offline installs, code and notices come from two directories.
+export function verifiedFiles(engine, directories) {
+  const files = new Map();
+  for (const dir of new Set(directories)) collectFiles(engine, dir, files);
   const manifest = files.get(provenanceName);
   if (!manifest) throw new Error(`${engine}: missing ${provenanceName}`);
   const provenance = JSON.parse(readFileSync(manifest, 'utf8'));
@@ -37,7 +44,7 @@ function verifiedFiles(engine, directories) {
     if (!Object.hasOwn(hashes, name)) throw new Error(`${engine}: ${name} is missing from provenance`);
   }
   for (const name of Object.keys(hashes)) {
-    if (name === provenanceName || !isPlainFileName(name) || !files.has(name)) {
+    if (name === provenanceName || !files.has(name)) {
       throw new Error(`${engine}: invalid or missing file named by provenance: ${name}`);
     }
   }
@@ -71,8 +78,11 @@ export function syncArtcraft({ desktop, release, source, engines = ARTCRAFT_ENGI
     replaceGeneratedDirectory(target, (part) => {
       for (const { engine, files } of selected) {
         const into = join(part, engine);
-        mkdirSync(into, { recursive: true });
-        for (const [name, path] of files) copyFileSync(path, join(into, name));
+        for (const [name, path] of files) {
+          const destination = join(into, name);
+          mkdirSync(dirname(destination), { recursive: true });
+          copyFileSync(path, destination);
+        }
         verifiedFiles(engine, [into]);
       }
     });

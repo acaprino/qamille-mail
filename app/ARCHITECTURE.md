@@ -264,6 +264,8 @@ keeps, orders and deletes them. A stale revision is refused. The workspace snaps
 says for each one why it cannot run now, if it cannot. The interface then opens its
 editor and runs nothing. The dates of a period and the accounts become a query when
 the search is opened. A folder that a saved search names is valid also when it is empty.
+SQLite keeps the original JSON of searches with a newer grammar or an unknown
+field type when another search changes. The editor cannot downgrade them.
 
 `MailService::count_unread` counts the unread mail of all of them in one pass, with the
 same filters as the list. It uses only what is on this computer and reads no file: what
@@ -294,14 +296,22 @@ The answer is yes, no or unknown, and an unknown one never acts. The rules are t
 - A rule looks once at each message new to this computer, whoever wrote it. `seen_id`
   is the last number the store had given then. A message moved into the Inbox later is
   not an arrival. Only one noted as `Waiting` is looked at again.
+- On a fast PC, a delivery after a sync started with the rule active can qualify
+  even outside the 15 minute allowance. IMAP requires both UID and INTERNALDATE
+  to advance in the same generation of INBOX during this session. Gmail history
+  requires a newly inserted message from `messagesAdded`.
+- `missing_file_lists` keeps the IDs of messages listed without their structure.
+  Even a known empty list clears the marker. Only manual actions may create labels.
 - Messages are read without their texts (`Parts::Heads`), a few at a time. The preview
   and its confirmation look at the messages of one mailbox. Everything else asks for
   the messages it is about. Only a sync with thousands of decisions (`FEW`) looks at
   the whole mailbox at a glance to see which of them are still there.
 - A decision is a row of `rule_decisions`, one for each message and occasion. An
-  arrival listed twice, or again after a restart, is decided once. A new kind of
-  condition, action or state needs a new `SCHEMA_VERSION`: a Qamille that knows the
-  rules and not the kind could no longer open the profile.
+  arrival listed twice, or again after a restart, is decided once. An unknown
+  condition, action or state pauses the rules and hides their queue rows. A
+  new manual action on a message with an unresolved decision requires an upgrade.
+  Consider the schema version before introducing new kinds for older clients
+  that predate this safeguard.
 - Actions run in the confirmation queue (`UndoService`), with no undo window. The
   decision holds the ID of its queue row. Such rows are neither shown nor projected.
   Each mailbox has its own room in the queue (`RUNNING`), so that one that cannot be
@@ -313,8 +323,9 @@ The answer is yes, no or unknown, and an unknown one never acts. The rules are t
   takes the rows of a rule in one job and looks before each request (`MailService::ask`).
   One that was never asked is refused in the same way. One that was already tried is
   looked for in the changes, and never asked again.
-- The queue carries out the person's rows first, and never in one batch with those of a
-  rule: refused together, the person would see their own action fail.
+- The queue carries out the person's rows first, separately from a rule's rows.
+  Once the undo windows close, a due action takes its earlier retries on the
+  same message along in order, so a connection failure cannot reverse two moves.
 - `give_way` ends what a rule had still to do, to decide or to take back about a message
   when the person acts on the same part of it, and the message is not announced any more.
   A rule that was `Waiting` to ask for that very thing stays open: the next look finds it

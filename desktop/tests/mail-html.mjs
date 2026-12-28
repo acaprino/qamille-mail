@@ -290,11 +290,12 @@ try {
 
   // A message that sets its page as tall as its window still sets the height of the frame: without padding the frame
   // stayed at its first height and the message scrolled inside it, with padding it grew without end. So does a part of it,
-  // and what is placed below the window.
-  for (const [id, subject, css, inside = ''] of [
+  // and what is placed below the window: three screens down stands three messages down.
+  for (const [id, subject, css, inside = '', most = 1400] of [
     [12, 'Photos from the trip', 'html,body{height:100%!important;margin:0!important;padding:0!important}'],
     [11, 'Invoice #2291 for October', 'html,body{height:100%!important;min-height:100vh}'],
     [6, '[qamille] New issue: Search crashes on empty query', '.part{height:10vh}', '<p class="part">Part</p><p style="position:absolute;top:100%;height:20px;margin:0">Below</p>'],
+    [3, 'Q4 proposal: can you review by Thursday?', '', '<p style="position:absolute;top:300%;height:20px;margin:0">Far below</p>', 3800],
   ]) {
     await page.evaluate(([target, html]) => window.__previewEdit(target, { body_html: html }),
       [id, `<html><head><style>${css}</style></head><body><h1>${subject}</h1><div style="height:1100px">Space</div>${inside}</body></html>`]);
@@ -307,7 +308,7 @@ try {
     await expect.poll(async () => (await heights()).frame, `${css}: the frame is as tall as its message`).toBeGreaterThan(1100);
     await page.waitForTimeout(500);
     const settled = await heights();
-    assert.ok(settled.frame < 1400, `${css}: the frame stops growing: ${JSON.stringify(settled)}`);
+    assert.ok(settled.frame < most, `${css}: the frame stops growing: ${JSON.stringify(settled)}`);
     assert.ok(settled.hidden <= 1, `${css}: nothing scrolls inside the frame: ${JSON.stringify(settled)}`);
   }
   // A card in the middle of its window, with nothing else but the picture that counts who reads: all of it is in sight.

@@ -88,14 +88,16 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
     if (times > OWN_GROWTHS) return;
     growths.current.set(root.clientWidth, times);
     const before = host.style.height;
+    let last = missing();
     grow();
     // What is placed on the window (a card in its middle, a coloured sheet behind the words) moves with the frame, until
-    // both rest. What still runs ahead of it (`top:100%`) is placed on the page instead.
+    // both rest. What still runs ahead of it (`top:100%`), or faster every time (`top:200%`), is placed on the page instead.
     for (let followed = 1; missing() > 0 && root.style.position !== 'relative'; followed++) {
-      if (followed === FOLLOWED) {
+      if (followed === FOLLOWED || missing() > last) {
         root.style.setProperty('position', 'relative', 'important');
         host.style.height = before;
       }
+      last = missing();
       grow();
     }
   }

@@ -362,6 +362,9 @@ try {
     [10, 'Invitation: Partnership kickoff @ Tue 10:00', `<p${Array.from({ length: 50_000 }, (_, i) => ` data-a${i}=1`).join('')}>x</p>`],
     // The quote opened in a comment, where the browser reads no tag, does not hide those that follow.
     [11, 'Invoice #2291 for October', `<!--<b a="--><p>${thousand((i) => `<font color=#${i}>`)}</p>${'<p>x'.repeat(1000)}"`],
+    // The cleaning reads every form again for each of its fields, and a few tags left open make many elements of a short text.
+    [6, '[qamille] New issue: Search crashes on empty query', '<form>x</form>'.repeat(20_000)],
+    [8, 'This week: 5 tools for focused work', `<p><b><i><u><s><em><strong><small><big></p>${'<p>x'.repeat(62_000)}`],
   ]) {
     const words = `The words of message ${id}.`;
     await page.evaluate(([target, body_html, body]) => window.__previewEdit(target, { body_html, body }), [id, html, words]);

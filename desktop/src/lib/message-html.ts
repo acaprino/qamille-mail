@@ -32,11 +32,15 @@ const REOPENED =
   /<(big|code|em|font|nobr|small|strike|strong|tt|[bisu])(?=[\t\n\f\r />])(?:[\t\n\f\r /]+|[^\t\n\f\r />][^\t\n\f\r />=]*(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >]*))?)*/gi;
 const OPENING = /<(?:big|code|em|font|nobr|small|strike|strong|tt|[bisu])[\t\n\f\r />]/gi;
 
-/** Whether one tag has more attributes than the reader can go through: it looks for each among the ones before it, and with
- *  25,000 that takes seconds. */
-function laden(part: ParentNode): boolean {
-  for (const element of part.querySelectorAll('*'))
-    if (element.attributes.length > 1000 || (element instanceof HTMLTemplateElement && laden(element.content))) return true;
+/** Whether the message holds more than the reader can go through: elements, attributes on one tag (it looks for each among the
+ *  ones before it, and with 25,000 that takes seconds) or forms (for each it lists again the fields of them all). `left`: what
+ *  the whole message may still have, its templates included. */
+function laden(part: ParentNode, left = { elements: 500_000, forms: 1000 }): boolean {
+  for (const element of part.querySelectorAll('*')) {
+    if (--left.elements < 0 || element.attributes.length > 1000) return true;
+    if (element instanceof HTMLFormElement && --left.forms < 0) return true;
+    if (element instanceof HTMLTemplateElement && laden(element.content, left)) return true;
+  }
   return false;
 }
 

@@ -841,10 +841,11 @@ impl Writing<'_> {
 
     /// Asks the rules again about what they have left open; `files`: those of the messages whose list was just read.
     fn reconsider(&mut self, mail: &MailService, files: &HashMap<u64, Vec<Attachment>>) -> AppResult<()> {
-        let named: Vec<u64> = files.iter().filter(|(_, files)| !files.is_empty()).map(|(id, _)| *id).collect();
+        let named: Vec<u64> = files.keys().copied().collect();
         let touched = &mut self.touched;
         self.store.emails.change_each(&named, |row| {
-            if row.remote_only && row.attachments.is_empty() {
+            if row.remote_only && row.attachments.is_empty() && (row.attachments_unknown || !files[&row.id].is_empty()) {
+                row.attachments_unknown = false;
                 row.attachments = files[&row.id].clone();
                 touched.push(row.id);
             }

@@ -417,12 +417,13 @@ fn same_query(owners: &str, email: &Email) -> (String, Vec<Value>) {
 fn columns(parts: Parts) -> &'static str {
     static WHOLE: OnceLock<String> = OnceLock::new();
     static HEADS: OnceLock<String> = OnceLock::new();
-    match parts {
-        Parts::Whole => WHOLE.get_or_init(|| EMAILS.cols.join(", ")),
-        Parts::Heads => HEADS.get_or_init(|| {
-            EMAILS.cols.iter().map(|column| if *column == "body" { "'' AS body" } else { *column }).collect::<Vec<_>>().join(", ")
-        }),
-    }
+    let columns = match parts { Parts::Whole => &WHOLE, Parts::Heads => &HEADS };
+    columns.get_or_init(|| {
+        EMAILS.cols.iter()
+            .map(|&column| if column == "body" && parts == Parts::Heads { "'' AS body" } else { column })
+            .chain(["id IN (SELECT email_id FROM missing_file_lists)"])
+            .collect::<Vec<_>>().join(", ")
+    })
 }
 
 /// Reads the rows of `sql`, which names a message in its first column, in the order it gives them.

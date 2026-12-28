@@ -160,7 +160,7 @@ pub struct Email {
     pub assigned_to: Option<String>,
     pub attachments: Vec<Attachment>,
     /// The provider listed the message without its structure: an empty list of files is not an answer.
-    /// Set by a download only and never stored, like `received_at`.
+    /// SQLite remembers these ids separately until a listing or a download settles the question.
     #[serde(skip)]
     pub attachments_unknown: bool,
     #[serde(default)]

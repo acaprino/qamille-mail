@@ -2,18 +2,17 @@
 //! one row of `meta`, as the kept searches are.
 use super::sqlite_store::db;
 use crate::{application::AppResult, domain::message_rule::RuleDecision};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use std::collections::HashMap;
 
 const SCHEMA: &str = include_str!("sqlite_rules.sql");
 
-/// Creates the table when it is missing; otherwise it takes no write lock.
+/// Take no write lock once the tables are present.
 pub(super) fn install(connection: &Connection) -> AppResult<()> {
-    let installed: Option<i64> = connection
-        .query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rule_decisions'", [], |row| row.get(0))
-        .optional()
+    let installed: i64 = connection
+        .query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('rule_decisions', 'missing_file_lists')", [], |row| row.get(0))
         .map_err(db)?;
-    if installed.is_none() {
+    if installed != 2 {
         connection.execute_batch(SCHEMA).map_err(db)?;
     }
     Ok(())

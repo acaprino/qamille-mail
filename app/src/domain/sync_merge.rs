@@ -188,10 +188,13 @@ pub fn merge(old: &mut Email, email: &Email, seen: Option<&Email>) -> bool {
             changed = true;
         }
     }
-    // Listed without its structure when the row was written, it names its files now.
-    if email.remote_only && old.remote_only && old.attachments.is_empty() && !email.attachments.is_empty() {
-        old.attachments = files(old.id, email);
-        changed = true;
+    if email.remote_only && old.remote_only && old.attachments.is_empty() {
+        // A structure with zero files settles the question too.
+        changed |= put(&mut old.attachments_unknown, &email.attachments_unknown);
+        if !email.attachments.is_empty() {
+            old.attachments = files(old.id, email);
+            changed = true;
+        }
     }
     if !email.remote_only {
         changed |= keep(old, email);
@@ -222,6 +225,7 @@ pub fn keep(old: &mut Email, email: &Email) -> bool {
     changed |= put(&mut old.remote_content_hash, &email.remote_content_hash);
     changed |= put(&mut old.body, &email.body);
     changed |= put(&mut old.remote_only, &false);
+    changed |= put(&mut old.attachments_unknown, &false);
     changed |= put(&mut old.storage_evicted, &false);
     changed
 }

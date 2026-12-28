@@ -1459,7 +1459,6 @@ pub(super) fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
         due: c.get()?,
         assigned_to: c.get()?,
         attachments: Vec::new(),
-        attachments_unknown: false,
         classified: c.get()?,
         returned_at: c.get()?,
         bulk: c.get()?,
@@ -1473,6 +1472,7 @@ pub(super) fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
         remote_thread: c.get()?,
         remote_labels: c.json()?,
         remote_generation: c.get()?,
+        attachments_unknown: c.get()?,
     })
 }
 
@@ -1920,6 +1920,15 @@ fn write_children(
 ) -> AppResult<bool> {
     let existing = previous.is_some();
     let mut written = false;
+    if previous.is_some_and(|old| old.attachments_unknown) != email.attachments_unknown {
+        let sql = if email.attachments_unknown {
+            "INSERT INTO missing_file_lists (email_id) VALUES (?1)"
+        } else {
+            "DELETE FROM missing_file_lists WHERE email_id = ?1"
+        };
+        connection.prepare_cached(sql).and_then(|mut s| s.execute([id])).map_err(db)?;
+        written = true;
+    }
     if previous.is_none_or(|old| old.labels != email.labels) {
         written = true;
         if existing {

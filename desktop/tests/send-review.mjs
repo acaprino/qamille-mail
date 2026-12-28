@@ -78,6 +78,7 @@ try {
   await expect(text).toContainText('Please find attached the contract');
 
   // The person goes on with another draft while this one leaves: its question brings it back in front.
+  await settled(to);
   await subject.fill('');
   await sendHeld();
   await newMessage();

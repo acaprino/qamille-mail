@@ -189,6 +189,7 @@ fn pu05_the_expressions_of_version_three_promise_a_file() {
         // A question about the file, and a denial that belongs to another verb
         "Ciao Marco, fammi sapere se la bozza in allegato va bene.", "Controlla se l'elenco in allegato è completo",
         "Mi confermi se i dati in allegato sono corretti?", "Non so se la versione in allegato è l'ultima",
+        "Dimmi se la fattura che ti mando in allegato è giusta", "Fammi sapere se la bozza che è in allegato va bene",
         "Senza impegno le allego il nostro preventivo", "Non avendo ricevuto risposta allego nuovamente la fattura",
         "Per non perdere tempo ti giro il contratto allegato", "Nessun problema trovi allegata la fattura",
         "Thanks please find attached the invoice", "No problem please find attached the form",
@@ -210,6 +211,8 @@ fn pu05_the_expressions_of_version_three_promise_a_file() {
         "Dimmi se il contratto non è in allegato", "Se vuoi lo mando in allegato", "If you want I attach the invoice",
         // Whether there is one
         "Dimmi se il contratto è allegato", "Fammi sapere se trovi allegato il contratto", "Let me know if the invoice is attached",
+        "Dimmi se il contratto è in allegato oppure no.", "Fammi sapere se lo preferisci in allegato.",
+        "Dimmi se la mando in allegato o la carico sul portale",
         // The file of somebody else
         "Grazie per il file in allegato.", "Ho ricevuto i documenti in allegato alla tua mail.", "Manca il file in allegato.",
         "Non vedo nulla in allegato, puoi rimandarmelo?", "Non c'era niente in allegato.", "Hai dimenticato il contratto in allegato?",

@@ -37,6 +37,10 @@ const LIKELY_PROMISES: [&str; 11] = [
 ];
 /// «Fammi sapere se la bozza in allegato va bene»: the question is about the file, not whether there is one.
 const ABOUT_THE_FILE: &str = "se IL .. in allegato";
+/// In that expression they ask whether there is one, or whether to send it so: «se lo vuoi in allegato».
+const WHETHER: &str = "è sono era erano hai ha avete vuoi vuole volete preferisci preferisce preferite metto mettiamo metti \
+    mette mettete mettere spedisco spedisci spedisce spedite mando mandiamo mandate mandare invio inviamo inviate inviare \
+    arriva arrivano";
 /// Asks to look at the file, unless it is the author alone who does: «I have read the attached file», not «can we review
 /// the attached budget».
 const LOOK_AT_IT: &str = "see|review|check|open|read the attached|enclosed";
@@ -202,7 +206,7 @@ fn promises_file(text: &str) -> bool {
         says(sentence, &DEEDS, |near, at| denied(&near[..at]) || has(&near[at..], &[DENIALS]) || has(near, &[CONDITIONS]))
             || says(sentence, &PROMISES, |near, _| has(near, &[DENIALS, CONDITIONS]))
             || says(sentence, &LIKELY_PROMISES, |near, _| has(near, &[DENIALS, CONDITIONS, OF_OTHERS]))
-            || says(sentence, &[ABOUT_THE_FILE], |near, at| has(&near[at..], &[DENIALS, OF_OTHERS]))
+            || says(sentence, &[ABOUT_THE_FILE], |near, at| has(&near[at..], &[DENIALS, OF_OTHERS, WHETHER]))
             || says(sentence, &[LOOK_AT_IT], |near, at| {
                 let mut who = near[..at].iter().filter(|word| !in_list(AUXILIARIES, word));
                 let author = who.next().is_some_and(|word| in_list(AUTHOR, word)) && who.next().is_none();

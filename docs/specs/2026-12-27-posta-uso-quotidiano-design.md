@@ -96,8 +96,8 @@ in [`send_review.rs`](../../app/src/domain/send_review.rs), con gli esempi nella
   «review the attached», e «vedi», «ecco», «see» o «here's» con un nome di file PDF, DOCX,
   XLSX, PPTX o ZIP. Tacciono anche con le parole di chi il file lo riceve o lo aspetta, come
   «grazie», «ricevuto», «manca», «mandami», «thanks» e «received». «Review», «see»,
-  «check», «open» e «read the attached» tacciono anche quando a farlo è chi scrive: «I have
-  read the attached file».
+  «check», «open» e «read the attached» tacciono anche quando a farlo è solo chi scrive: «I
+  have read the attached file» tace, «Can we review the attached budget?» chiede.
 
 Sono negazioni parole come «non», «senza», «nessun», «not» e «without», condizioni «se» e
 «if». Una parola fa tacere l'espressione solo se ne fa parte o sta nelle quattro prima,
@@ -107,10 +107,12 @@ allego il verbale» quindi chiede. Una promessa in un'altra frase resta valida.
 Due regole tengono fuori le parole che riguardano altro:
 
 - Prima di un verbo come «allego», «ti mando» o «trovi» la negazione conta solo se gli sta
-  accanto, pronomi a parte. «Non te lo allego» tace, «Non avendo ricevuto risposta allego la
-  fattura» chiede.
+  accanto, pronomi a parte. «Non te lo allego» e «Non l'ho allegato» tacciono, «Non avendo
+  ricevuto risposta allego la fattura» chiede.
 - «Se» seguito da un articolo e dal file «in allegato» è una domanda sul file, non una
-  condizione: «Fammi sapere se la bozza in allegato va bene» chiede.
+  condizione: «Fammi sapere se la bozza in allegato va bene» chiede. Tace quando la frase
+  domanda se il file c'è o se mandarlo così: «Dimmi se il contratto è in allegato», «Fammi
+  sapere se lo preferisci in allegato».
 
 Restano due domande in più: un file promesso per un altro giorno («Domani ti allego la
 fattura») e «Ho ricevuto in allegato il contratto».
@@ -153,12 +155,13 @@ quelli specifici del gestore, compresi quelli Aruba PEC. Denominazioni stabili
 distinguono `missing_attachment` e `missing_subject`. Il dialogo offre le correzioni
 pertinenti, **Torna alla bozza** e **Invia comunque**. Esc e chiusura tornano alla
 bozza. Il focus iniziale favorisce la correzione. La bozza di cui parla la domanda torna
-davanti, anche se intanto ne è stata aperta un'altra. La conferma è vincolata a ID,
-revisione, mittente e insieme degli avvisi. Ogni cambiamento invalida l'accettazione.
-Il compositore invia con la revisione e l'elenco degli avvisi accettati. Il motore
-li ricalcola e, se non coincidono, rifiuta con `send_confirmation_required` senza
-accodare nulla. Una revisione superata è rifiutata con `revision_conflict`. Il
-cambio di mittente produce una nuova revisione.
+davanti, anche se intanto ne è stata aperta un'altra. Con due domande la seconda arriva
+appena la bozza davanti non ne ha una sua, e la chiusura dell'app la mostra prima di uscire.
+La conferma è vincolata a ID, revisione, mittente e insieme degli avvisi. Ogni cambiamento
+invalida l'accettazione. Il compositore invia con la revisione e l'elenco degli avvisi
+accettati. Il motore li ricalcola e, se non coincidono, rifiuta con
+`send_confirmation_required` senza accodare nulla. Una revisione superata è rifiutata con
+`revision_conflict`. Il cambio di mittente produce una nuova revisione.
 
 L'accodamento verifica la revisione e preserva l'idempotenza. Un doppio clic
 produce al massimo un invio e una finestra di annullamento. I controlli obbligatori
@@ -184,7 +187,8 @@ dalla sezione **Ricerche salvate** della barra laterale.
 Si salvano i criteri. Risultati, cursori e corpi si ricavano al momento dell'apertura.
 La cronologia è indipendente. Se manca un account selezionato, l'utente corregge
 l'ambito prima dell'esecuzione. Una nuova casella con lo stesso indirizzo non
-eredita un ID ritirato. Cancellare una vista non modifica i messaggi.
+eredita un ID ritirato. Cancellare una vista non modifica i messaggi. La vista aperta resta
+segnata anche se i suoi filtri sono scritti in un altro ordine, tranne accanto a un `OR`.
 
 Il contatore dei non letti riguarda le email distinte verificabili localmente. Un solo
 comando conta tutte le viste e legge ogni messaggio non letto una volta. Non estrae il
@@ -203,9 +207,9 @@ del mittente, modificabili prima del salvataggio. Nessuna azione è preseleziona
 
 - **Condizioni.** Una casella e almeno una condizione esplicita. Mittente e
   destinatario usano un indirizzo esatto ciascuno (il nome accanto a un indirizzo
-  incollato non conta, due indirizzi insieme sono rifiutati), l'oggetto usa termini, gli
-  allegati usano presenza o nome. L'utente sceglie se richiedere tutte o almeno una delle
-  condizioni.
+  incollato non conta, due indirizzi insieme e uno senza la parte prima di `@` sono
+  rifiutati), l'oggetto usa termini, gli allegati usano presenza o nome. L'utente sceglie
+  se richiedere tutte o almeno una delle condizioni.
   Si applica la logica a tre valori della ricerca. Un dato sconosciuto non diventa
   una corrispondenza. Non si scaricano corpi per valutare la regola.
 - **Azioni.** Si sceglie una tra applicare un'etichetta esistente, segnare come
@@ -246,14 +250,17 @@ del mittente, modificabili prima del salvataggio. Nessuna azione è preseleziona
   resta aperta e può toccare alla regola seguente.
 - **Controllo.** In **Impostazioni → Posta → Regole** si modifica ordine, stato e
   contenuto. Disattivare, cancellare o interrompere ferma le operazioni ancora da
-  avviare e quelle rimaste senza risposta, e lascia il posto alle altre regole. Quella
-  che il gestore sta già svolgendo finisce da sola. Se non riesce non si ripete, nemmeno
-  quando torna la rete o dopo un riavvio, e non conta tra gli errori.
+  avviare, comprese quelle già in coda, e quelle rimaste senza risposta, e lascia il posto
+  alle altre regole. Solo quella che il gestore sta già svolgendo finisce da sola. Se non
+  riesce non si ripete, nemmeno quando torna la rete o dopo un riavvio, e non conta tra gli
+  errori.
   Ogni azione usa la coda, i controlli di concorrenza e la cronologia della posta.
   L'utente vede quante operazioni sono riuscite o fallite e può annullare quelle
   ancora reversibili, di ogni applicazione alla posta precedente. L'annullamento
-  comprende ciò che il gestore sta svolgendo e ciò di cui manca la risposta: torna
-  indietro appena risulta fatto, anche se intanto la regola è spenta. Dopo una modifica
+  comprende ciò che il gestore sta svolgendo, che torna indietro appena risulta fatto, e
+  ciò di cui manca la risposta. Quest'ultimo si ripristina alla sincronizzazione seguente
+  in ogni caso, perché la copia locale di un messaggio meno recente può non dire che cosa
+  ha fatto il gestore. Vale anche se intanto la regola è spenta. Dopo una modifica
   gli errori della versione prima si chiudono e l'annullamento dice quante modifiche
   vengono da quella. Un esito remoto incerto richiede riconciliazione prima del
   nuovo tentativo: lo stabilisce la sincronizzazione seguente dalla copia del
@@ -278,10 +285,11 @@ del documento e divieto di script valgono in entrambe le modalità.
 
 Il riquadro del lettore è alto quanto il messaggio. Le misure prese dall'altezza della
 finestra (`vh` e simili) valgono quindi su una finestra di 600 pixel. Ciò che il messaggio
-appoggia alla finestra, come una scheda al centro, si muove con il riquadro finché tutti
-e due sono fermi, e si vede per intero. Se non si ferma mai, perché sta sotto il bordo,
-si appoggia alla pagina. Un messaggio che fermerebbe la finestra, per esempio con migliaia
-di elementi lasciati aperti, si legge come testo, e il lettore lo dice.
+appoggia alla finestra, come una scheda al centro o fissa, si muove con il riquadro finché
+tutti e due sono fermi, e si vede per intero. Se non si ferma mai, perché sta sotto il
+bordo, si appoggia alla pagina. Una pagina che terrebbe una parte dietro una barra sua si
+allunga fino a mostrarla. Un messaggio che fermerebbe la finestra, per esempio con migliaia
+di elementi lasciati aperti o di moduli, si legge come testo, e il lettore lo dice.
 
 **Carica immagini** si mostra in presenza di immagini bloccate e spiega che il
 mittente può rilevare l'apertura. L'eccezione temporanea consente solo le immagini
@@ -321,8 +329,10 @@ originale** e **Apri link originale**, con gli stessi controlli di navigazione.
    schema, host, porta e percorso prima dell'apertura. La destinazione indicata
    in anteprima, cioè nel tooltip del link, coincide con quella passata al browser.
    Vale anche per un link in un disegno SVG, da cui si tolgono i titoli del mittente, per
-   uno che contiene una formula e per uno raggiunto da tastiera. Una seconda pulizia
-   restituisce lo stesso indirizzo.
+   uno che contiene una formula e per uno raggiunto da tastiera. Il clic e il menu
+   riguardano solo il link su cui è sceso il pulsante, anche se uno stile del messaggio
+   lo sposta e sotto il puntatore ne resta un altro. Una seconda pulizia restituisce lo
+   stesso indirizzo.
 
 ## 8. Originale del messaggio
 

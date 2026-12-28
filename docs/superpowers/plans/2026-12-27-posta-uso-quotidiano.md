@@ -385,6 +385,23 @@ Le correzioni sono state rilette a loro volta. Anche questi difetti sono corrett
   sul file. Le domande di due messaggi arrivano una alla volta. Una firma non salva più il
   riquadro grigio al posto della sua immagine.
 
+Una seconda rilettura ha riguardato solo queste correzioni. I casi trovati, in gran parte
+minori, sono corretti anch'essi:
+
+- **Regole.** Dopo **Interrompi** non parte più nulla di ciò che era già in coda.
+  **Annulla** riporta com'era anche un messaggio vecchio di cui era mancata la risposta.
+  `@fornitore.example` è rifiutato, perché nessun messaggio ha quell'indirizzo. La pagina
+  delle regole si aggiorna quando la sincronizzazione chiarisce un esito.
+- **Ricerche.** Il modulo dei filtri riscrive solo i campi cambiati, quindi un `OR` resta
+  com'è. Legge anche i giorni scritti con una cifra. La vista aperta si riconosce con i
+  filtri in un'altra sequenza.
+- **Lettura.** Un messaggio di 21 KB con una virgoletta in un commento fermava ancora la
+  finestra: era il caso più serio, e ora si legge come testo. Un clic apre solo il link che
+  si è premuto. Una scheda fissa si vede per intero.
+- **Scrittura.** «Non l'ho allegato» tace e «Can we review the attached budget?» chiede. La
+  domanda di un messaggio rimasto indietro arriva anche passando a una terza bozza, e prima
+  di uscire.
+
 ## Verifica e attivazione
 
 - [ ] Integrare in Verify su GitHub Actions le prove veloci di dominio, archivio
@@ -403,13 +420,14 @@ Le correzioni sono state rilette a loro volta. Anche questi difetti sono corrett
   Conservare la possibilità di copiare gli indirizzi originali e di esportare
   separatamente le copie ricostruite.
 
-**Stato al 28 dicembre 2026.** Gli otto passi e le correzioni della revisione sono su
-`develop`, e le loro prove veloci girano in Verify. Le prove nel programma Windows con il
-gestore simulato, in `desktop/tests/live/`, sono passate tutte (298) con la pre-release
-[`dev-a2da784`](https://github.com/acaprino/qamille-mail/releases/tag/dev-a2da784), che
-non contiene ancora le correzioni. Restano aperti:
+**Stato al 28 dicembre 2026.** Gli otto passi, le correzioni della revisione e quelle
+delle due riletture sono su `develop`, e le loro prove veloci girano in Verify. Le prove nel
+programma Windows con il gestore simulato, in `desktop/tests/live/`, sono passate tutte (298)
+con la pre-release
+[`dev-0cc56dc`](https://github.com/acaprino/qamille-mail/releases/tag/dev-0cc56dc), che
+contiene le correzioni della revisione e non ancora quelle delle riletture. Restano aperti:
 
-- le stesse prove con una pre-release che contiene le correzioni;
+- le stesse prove con una pre-release che contiene anche queste;
 - ciò che il [playbook](../../playbook/posta-uso-quotidiano.md) elenca nella colonna
   **Che cosa resta da fare a mano**, con i percorsi da tastiera nelle due lingue, le
   notifiche di Windows e una PEC reale con il consenso del proprietario;

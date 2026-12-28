@@ -306,7 +306,10 @@ The answer is yes, no or unknown, and an unknown one never acts. The rules are t
   decision holds the ID of its queue row. Such rows are neither shown nor projected.
   Each mailbox has its own room in the queue (`RUNNING`), so that one that cannot be
   reached does not hold the others. `feed` fills it, arrivals before earlier mail and
-  before what is being taken back: what is not in the queue yet can still be stopped.
+  before what is being taken back.
+- The queue hands over all that is due, and the mailbox carries it out one at a time. The
+  action of a rule is therefore looked at again when its turn comes (`plan_actions`,
+  `plan_together`), and is refused with `rule_stopped` if nobody wants it any more.
 - The queue carries out the person's rows first, and never in one batch with those of a
   rule: refused together, the person would see their own action fail.
 - `give_way` cancels what a rule had still to do or to decide about a message when the
@@ -315,11 +318,14 @@ The answer is yes, no or unknown, and an unknown one never acts. The rules are t
   removes a row that the message no longer needs.
 - A message that a rule may archive or mark read leaves the notification until the
   outcome. A failure or a lost answer announces it, together with the others that
-  wait in that mailbox. A turn to wait for in the queue announces nothing.
+  wait in that mailbox. One left alone because its rule was stopped is announced by
+  itself. A turn to wait for in the queue announces nothing.
 - An answer lost while the provider worked becomes `Uncertain`. The next sync looks
   at the copy of the message, whether the provider listed it or not, and either closes
-  the decision or queues it again. `stop` ends such a decision too. The next sync then
-  only says how it went (`RuleDecision::unseen`).
+  the decision or queues it again. One being taken back is undone whatever the copy
+  shows: a sync lists only the newest messages, so an older copy may not tell. `stop` ends
+  such a decision too. The next sync then only says how it went (`RuleDecision::unseen`)
+  and sends `RulesChanged` to the page.
 - What the provider has in hand when the person stops the rule ends by itself. Its
   decision keeps `STOPPED` in place of the revision of the rule, and is not asked again
   after an error, a lost answer or a restart (`unwanted`). `take_back` writes

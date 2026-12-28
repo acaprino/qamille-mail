@@ -41,9 +41,10 @@ Se il file è già stato consegnato in un altro modo, puoi scegliere **Invia com
 | Inglese | «I attach the invoice», «I have attached the contract», «I'm attaching the invoice», «Please find attached», «Please see the attached invoice», «The invoice is attached», «See attached», «Here's the file report.pdf» |
 
 Qamille non chiede nulla se nella stessa frase dici che il file non c'è, o non ancora:
-«Nessun allegato», «Non lo allego», «Se vuoi te lo allego». Non chiede nemmeno quando
-parli del file di un altro: «Grazie per il file in allegato», «Manca il file in
-allegato», «Mi mandi la fattura in allegato?», «I have read the attached file».
+«Nessun allegato», «Non l'ho allegato», «Se vuoi te lo allego», «Fammi sapere se lo
+preferisci in allegato». Non chiede nemmeno quando parli del file di un altro: «Grazie per
+il file in allegato», «Manca il file in allegato», «Mi mandi la fattura in allegato?»,
+«I have read the attached file».
 
 Chiede invece quando il «se» o il «non» riguardano altro: «Fammi sapere se la bozza in
 allegato va bene», «Senza impegno le allego il preventivo», «Non avendo ricevuto risposta
@@ -69,9 +70,9 @@ comunque l'invio.
 
 La domanda compare solo quando premi **Invia**, con la sua bozza davanti anche se nel
 frattempo ne hai aperta un'altra. Se aspettano una risposta due messaggi, le domande
-arrivano una alla volta. I messaggi programmati, le riprove dopo un errore di
-rete e gli invii chiesti da un [assistente](mcp-specifica.md) seguono le loro regole e
-non aprono finestre.
+arrivano una alla volta, e Qamille non si chiude prima di averti mostrato l'ultima. I
+messaggi programmati, le riprove dopo un errore di rete e gli invii chiesti da un
+[assistente](mcp-specifica.md) seguono le loro regole e non aprono finestre.
 
 ## 4. Salvare una ricerca
 
@@ -112,7 +113,8 @@ fornitore sotto la stessa etichetta.
 1. Fai clic destro sul singolo messaggio e scegli **Crea regola**. Da tastiera
    usa **Maiusc+F10** sulla riga. Trovi il comando anche in **Altre azioni sul messaggio**.
 2. Verifica la casella e il mittente proposti. Un indirizzo incollato con il nome,
-   come `Fornitore <ordini@fornitore.example>`, va bene. Ogni campo ne accetta uno solo.
+   come `Fornitore <ordini@fornitore.example>`, va bene. Ogni campo ne accetta uno solo,
+   scritto per intero: `@fornitore.example` non vale per tutta l'azienda ed è rifiutato.
    Aggiungi, per esempio, il testo «preventivo» in **Oggetto contiene**. Un campo vuoto
    non conta. Con più campi scegli se devono valere tutti o almeno uno.
 3. In **Azione** scegli **Applica etichetta** e poi «Preventivi». L'etichetta deve
@@ -139,10 +141,10 @@ In **Impostazioni → Posta → Regole** trovi l'elenco con gli esiti. Da lì pu
 - usare **Interrompi** mentre lavora sulla posta precedente e **Riprova** per i
   messaggi non riusciti. Se modifichi la regola, gli errori di prima si chiudono;
 - annullare ciò che ha cambiato, in tutte le volte che l'hai applicata, dove il messaggio
-  è ancora come lo ha lasciato la regola. Torna indietro anche il messaggio che il
-  gestore stava cambiando in quel momento. Quelli che hai spostato altrove restano dove
-  sono. Se nel frattempo hai cambiato l'azione, la domanda dice quante modifiche vengono
-  da quella di prima.
+  è ancora come lo ha lasciato la regola. Tornano indietro anche il messaggio che il
+  gestore stava cambiando in quel momento e quello di cui non era arrivata la risposta.
+  Quelli che hai spostato altrove restano dove sono. Se nel frattempo hai cambiato
+  l'azione, la domanda dice quante modifiche vengono da quella di prima.
 
 Se la regola non riesce, il messaggio resta dov'è e la notifica arriva lo stesso.
 Se elimini in Gmail l'etichetta che una regola applica, la regola la crea di nuovo:
@@ -180,7 +182,8 @@ pubblicitari che riconosce. Puoi disattivare questa funzione in
 | `https://negozio.example/ordine?id=42&utm_source=mail#stato` | `https://negozio.example/ordine?id=42#stato` |
 | `https://negozio.example/file?sig=abc&utm_source=mail` | Invariato perché sembra firmato. |
 
-Fermati con il mouse su un link per leggere l'indirizzo che si aprirà. Se ci arrivi con
+Fermati con il mouse su un link per leggere l'indirizzo che si aprirà. Il clic apre solo
+quello, anche se il messaggio sposta i suoi link mentre premi. Se ci arrivi con
 **Tab**, lo annuncia il lettore di schermo. Con il tasto destro trovi **Apri link** e
 **Copia link**, poi **Apri link originale** e **Copia link originale**. Usa gli ultimi
 due se la pagina si comporta diversamente dal previsto. I link di accesso,

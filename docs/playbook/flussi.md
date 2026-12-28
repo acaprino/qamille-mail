@@ -48,7 +48,7 @@ Ogni riga è una prova separata. Apri la scheda, esegui tutti i passi e riparti 
 | Prova | Verifica finale | Test correlato |
 |---|---|---|
 | [Cercare nella posta](../ux-flows/flussi/cerca-posta.md) | Usa testo, suggerimento, operatore e cronologia. Cancella e verifica il ritorno alla cartella. | [search](../../desktop/tests/search.mjs) |
-| [Filtrare la ricerca](../ux-flows/flussi/cerca-filtri.md) | Per ogni filtro verifica inclusioni ed esclusioni. Modifica un chip, rimuovilo e azzera. | [search](../../desktop/tests/search.mjs) |
+| [Filtrare la ricerca](../ux-flows/flussi/cerca-filtri.md) | Per ogni filtro verifica inclusioni ed esclusioni. Modifica un chip, rimuovilo e azzera. Con `subject:preventivo OR subject:fattura` applica solo lo stato **Da leggere**: le due alternative restano. | [search](../../desktop/tests/search.mjs) |
 | [Allargare una ricerca che non trova](../ux-flows/flussi/cerca-non-trovo.md) | Parti da zero risultati, amplia e annulla. Tornano query, account, righe e posizione. | [search](../../desktop/tests/search.mjs) |
 | [Completare una ricerca sul server](../ux-flows/flussi/cerca-risultati-parziali.md) | Carica due pagine senza duplicati. Annulla durante l’attesa e ignora la risposta tardiva. | [remote-search](../../desktop/tests/remote-search.mjs) |
 

@@ -156,7 +156,8 @@ Scegli un'altra etichetta o ricrea quella che vuoi usare e premi **Riprova**.
 
 Se apri un archivio di una versione più recente, puoi continuare a leggere la posta.
 Le ricerche che Qamille non riconosce restano salvate. Se una regola è illeggibile,
-Qamille sospende tutte le regole per rispettarne l'ordine. Aggiorna il programma per usarle.
+Qamille sospende tutte le regole per rispettarne l'ordine. Prima di cambiare
+un messaggio con un'azione della regola ancora in attesa, aggiorna il programma.
 
 Se l'orologio del PC è avanti, Qamille può riconoscere i nuovi arrivi anche dalla
 sequenza delle consegne. Senza un confronto affidabile, per esempio al primo

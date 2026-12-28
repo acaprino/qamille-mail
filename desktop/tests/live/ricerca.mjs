@@ -506,9 +506,12 @@ export default [
     const reload = app.button('Ricarica', edit);
     await reload.waitFor();
     // Let a refresh supersede Reload while the sidebar still has the old snapshot.
-    await app.page.evaluate(() => {
+    await reload.evaluate((button) => {
       const real = window.fetch;
       const held = [];
+      let armed = false;
+      const arm = () => { armed = true; };
+      button.addEventListener('click', arm, { capture: true, once: true });
       window.holdSearch = {
         held,
         refresh() {
@@ -522,10 +525,15 @@ export default [
           }
           throw new Error('No app-event listener');
         },
-        end() { window.fetch = real; for (const resume of held) resume(); delete window.holdSearch; },
+        end() {
+          button.removeEventListener('click', arm, true);
+          window.fetch = real;
+          for (const resume of held) resume();
+          delete window.holdSearch;
+        },
       };
       window.fetch = async (url, options) => {
-        if (String(url).endsWith('/workspace_snapshot')) await new Promise((resume) => held.push(resume));
+        if (armed && String(url).endsWith('/workspace_snapshot')) await new Promise((resume) => held.push(resume));
         return real(url, options);
       };
     });

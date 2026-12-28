@@ -385,22 +385,30 @@ Le correzioni sono state rilette a loro volta. Anche questi difetti sono corrett
   sul file. Le domande di due messaggi arrivano una alla volta. Una firma non salva più il
   riquadro grigio al posto della sua immagine.
 
-Una seconda rilettura ha riguardato solo queste correzioni. I casi trovati, in gran parte
-minori, sono corretti anch'essi:
+Una seconda rilettura ha riguardato solo queste correzioni, e una terza, breve, solo le
+ultime. I casi trovati, in gran parte minori, sono corretti anch'essi, tranne i due detti
+sotto:
 
 - **Regole.** Dopo **Interrompi** non parte più nulla di ciò che era già in coda.
   **Annulla** riporta com'era anche un messaggio vecchio di cui era mancata la risposta.
   `@fornitore.example` è rifiutato, perché nessun messaggio ha quell'indirizzo. La pagina
-  delle regole si aggiorna quando la sincronizzazione chiarisce un esito.
+  delle regole si aggiorna quando la sincronizzazione chiarisce un esito. Un messaggio
+  spostato a mano mentre si annulla resta dov'è.
 - **Ricerche.** Il modulo dei filtri riscrive solo i campi cambiati, quindi un `OR` resta
   com'è. Legge anche i giorni scritti con una cifra. La vista aperta si riconosce con i
   filtri in un'altra sequenza.
 - **Lettura.** Un messaggio di 21 KB con una virgoletta in un commento fermava ancora la
   finestra: era il caso più serio, e ora si legge come testo. Un clic apre solo il link che
-  si è premuto. Una scheda fissa si vede per intero.
+  si è premuto. Un registro di due megabyte conserva la sua grafica.
 - **Scrittura.** «Non l'ho allegato» tace e «Can we review the attached budget?» chiede. La
   domanda di un messaggio rimasto indietro arriva anche passando a una terza bozza, e prima
   di uscire.
+
+Restano due casi rari del lettore, già presenti nella 0.0.13. Una scheda fissata alla
+finestra (`position:fixed`), o messa al centro di una pagina con una posizione sua, è
+tagliata quando è più alta del resto. Un testo più lungo del suo riquadro, alla fine di un
+messaggio, scorre dentro il riquadro. La correzione provata copriva il titolo di altri
+messaggi o lasciava spazio vuoto sotto il testo, ed è stata ritirata.
 
 ## Verifica e attivazione
 
@@ -421,7 +429,7 @@ minori, sono corretti anch'essi:
   separatamente le copie ricostruite.
 
 **Stato al 28 dicembre 2026.** Gli otto passi, le correzioni della revisione e quelle
-delle due riletture sono su `develop`, e le loro prove veloci girano in Verify. Le prove nel
+delle riletture sono su `develop`, e le loro prove veloci girano in Verify. Le prove nel
 programma Windows con il gestore simulato, in `desktop/tests/live/`, sono passate tutte (298)
 con la pre-release
 [`dev-0cc56dc`](https://github.com/acaprino/qamille-mail/releases/tag/dev-0cc56dc), che

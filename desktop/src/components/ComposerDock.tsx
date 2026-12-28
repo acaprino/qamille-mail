@@ -121,6 +121,12 @@ export default function ComposerDock(props: ComposerDockProps) {
     };
   }, [activeId]);
   const states = useReactive(() => ({}) as Record<number, ComposerState>);
+  // The drafts whose question has been in front: Qamille closes once the person has seen them all.
+  const seen = useRef(new Set<number>()).current;
+  for (const { id } of drafts) {
+    if (!states[id]?.asking) seen.delete(id);
+    else if (id === activeId) seen.add(id);
+  }
   // A closed composer fades out for a moment. A draft that comes back meanwhile (Undo) must get a new
   // composer, not that one: each time a draft id appears it gets a new generation, part of the key.
   const generations = useRef({ of: new Map<number, number>(), shown: new Set<number>() }).current;
@@ -209,7 +215,7 @@ export default function ComposerDock(props: ComposerDockProps) {
         return false;
       }
       // A question that nobody has seen yet: that message has not left.
-      const unseen = now().find((draft) => draft.id !== latest.current.activeId && states[draft.id]?.asking);
+      const unseen = now().find(({ id }) => id !== latest.current.activeId && states[id]?.asking && !seen.has(id));
       if (unseen) {
         setActiveId(unseen.id);
         return false;

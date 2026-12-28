@@ -56,6 +56,13 @@ test('PU20 a generic parameter stays, and so does a name that only looks like ad
   );
 });
 
+test('PU19 a page is not private for the name it has', () => {
+  for (const page of [
+    'https://notizie.example/weekly-digest', 'https://www.apple.com/it/mac/', 'https://www.pinterest.it/pin/1234567/',
+    'https://assistenza.example/how-to-pin-a-tab', 'https://notizie.example/h/abc', 'https://eventi.example/ticket/123',
+  ]) assert.equal(cleaned(`${page}?utm_medium=email`), page);
+});
+
 test('PU20 a signed, private or personal address stays whole', () => {
   untouched([
     'https://negozio.example/file?sig=abc&utm_medium=mail',
@@ -76,7 +83,7 @@ test('PU20 a signed, private or personal address stays whole', () => {
     'https://negozio.example/download/listino.pdf?utm_source=x',
     'https://negozio.example/p?utm_source=x#access_token=ab',
     // The names a signature is given: without the parameters it was made on, the page refuses the address.
-    ...['h', 'mac', 'digest', 'checksum', 'ticket', 'pin'].map((name) => `https://negozio.example/p?id=1&${name}=ab12&utm_source=x`),
+    ...['h', 'mac', 'digest', 'checksum', 'ticket', 'pin', 'urlMac', 'request_ticket', 'content-digest'].map((name) => `https://negozio.example/p?id=1&${name}=ab12&utm_source=x`),
     // An opaque value that nothing names: it may be a signature of the whole address.
     'https://negozio.example/p?u=Zk3v9QpL0aXw7TtR2bNc&utm_source=x',
     'https://negozio.example/r/550e8400-e29b-41d4-a716-446655440000?utm_source=x',

@@ -364,3 +364,51 @@ fn a_passage_cut_while_the_contents_come_goes_on_and_loses_nothing() {
 fn only_reads(requests: &[Value]) {
     assert!(writes(requests).is_empty(), "{:?}", writes(requests));
 }
+
+#[test]
+fn the_local_command_changes_one_google_login_and_sends_only_when_asked() {
+    use qamille::infrastructure::providers::gmail::command::Command;
+    alone("transfer::the_local_command_changes_one_google_login_and_sends_only_when_asked", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["mail"]);
+        let bice = bench.person("bice", &["mail"]);
+        let password = bench.with_password("dora", false);
+        let pec = bench.with_password("studio", true);
+        let app = App::new(&bench, &[&alba, &bice, &password, &pec]);
+        let run = |account: &Account, action: &str| {
+            let mut args = vec![account.id.to_string()];
+            args.extend(action.split_whitespace().map(str::to_owned));
+            Command::parse(&args)?.run(app.context.clone())
+        };
+        for bad in ["", "all api --confirm", "0 api --confirm", "1 api", "1 imap", "1 api --confirm extra",
+            "1 probe --send-to-self extra", "1 test-to-self", "1 --mcp", "1 api --send-to-self"] {
+            assert!(Command::parse(&bad.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).is_err(), "{bad}");
+        }
+        assert_eq!(run(&alba, "status").unwrap(), "imap");
+        for account in [&password, &pec] {
+            assert_eq!(run(account, "api --confirm").unwrap_err().code, "unsupported_capability");
+        }
+        assert!(run(&alba, "probe --send-to-self").is_err());
+        assert!(bench.requests().is_empty());
+        assert_eq!(run(&alba, "api --confirm").unwrap(), "api");
+        assert_eq!(run(&alba, "probe").unwrap(), "api");
+        assert_eq!(run(&alba, "api --confirm").unwrap(), "api");
+        assert_eq!(app.account(&alba).remote.generation, 1);
+        let before = bench.state();
+        assert!(before["outbox"].as_array().unwrap().is_empty());
+        only_reads(requests(&before));
+        assert_eq!(run(&alba, "probe --send-to-self").unwrap(), "sent");
+        let state = bench.state();
+        let sent = state["outbox"].as_array().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["to"], json!([alba.email]));
+        assert_eq!(sent[0]["via"], "api");
+        assert_eq!(writes(requests(&state)), ["drafts.create", "drafts.send"]);
+        assert_eq!(run(&alba, "imap --confirm").unwrap(), "imap");
+        assert_eq!(run(&alba, "status").unwrap(), "imap");
+        assert_eq!(app.account(&alba).remote.generation, 2);
+        for account in [&bice, &password, &pec] {
+            assert_eq!(app.account(account).remote.generation, 0);
+        }
+    });
+}

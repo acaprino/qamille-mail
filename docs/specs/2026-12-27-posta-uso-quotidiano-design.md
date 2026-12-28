@@ -81,7 +81,7 @@ visibile scritto dall'utente, con spazi normalizzati, confronto senza distinzion
 di maiuscole e confini di parola. Esclude firme, testo citato, messaggi inoltrati,
 markup, destinazioni dei link e URL. Il rilevamento è deterministico e locale.
 
-L'elenco delle espressioni è versionato e coperto da esempi per lingua. La versione 3 è
+L'elenco delle espressioni è versionato e coperto da esempi per lingua. La versione 4 è
 in [`send_review.rs`](../../app/src/domain/send_review.rs), con gli esempi nella
 [guida](../posta-uso-quotidiano.md#2-controllare-gli-allegati) e nelle
 [prove](../../app/tests/send_review.rs). Ha due gruppi.
@@ -114,8 +114,8 @@ Due regole tengono fuori le parole che riguardano altro:
   domanda se il file c'è o se mandarlo così: «Dimmi se il contratto è in allegato», «Fammi
   sapere se lo preferisci in allegato».
 
-Restano due domande in più: un file promesso per un altro giorno («Domani ti allego la
-fattura») e «Ho ricevuto in allegato il contratto».
+«Domani ti allego la fattura» e «Ho ricevuto in allegato il contratto» tacciono.
+Resta l'avviso se domani è il giorno della riunione o se si allega anche una copia adesso.
 
 Firma e testo citato sono campi separati nelle bozze di Qamille. In una bozza
 importata dal gestore stanno nel corpo: li distinguono la citazione, la riga «-- »
@@ -222,16 +222,20 @@ del mittente, modificabili prima del salvataggio. Nessuna azione è preseleziona
   Mostra regola, azione, account, corrispondenze, modifiche effettive, già conformi,
   escluse e indeterminate. Offre esempi e l'elenco paginato. Indica se una regola
   con priorità maggiore decide già l'azione. Non modifica messaggi, flag,
-  notifiche o dati remoti. Sono indeterminati i nuovi arrivi che aspettano ancora
-  l'elenco dei file. Per la posta precedente l'archivio non conserva questo dato.
+  notifiche o dati remoti. L'archivio conserva gli ID dei messaggi che aspettano
+  l'elenco dei file fino alla risposta, anche se vuota. Per gli archivi precedenti
+  il dato si completa quando il gestore fornisce di nuovo i metadati.
 - **Attivazione.** La regola salva ID, account, ordine, condizioni, azione, stato,
   revisione e punto di attivazione. La prima regola attiva che corrisponde decide
   l'azione. Una condizione ancora indeterminata che potrebbe cambiare la precedenza
   sospende l'azione e lascia arrivare la notifica. Si rivaluta all'aggiornamento
   dei metadati. L'importazione iniziale e il recupero dello storico sono esclusi.
   Un messaggio è nuovo se non era qui all'attivazione ed è stato ricevuto dopo, con 15
-  minuti di margine sull'orologio del computer. Con un orologio più avanti di così la
-  regola salta la posta appena arrivata.
+  minuti di margine sull'orologio del computer. Anche con uno scarto maggiore si
+  riconosce un arrivo successivo a un controllo fatto con la regola attiva. In IMAP
+  devono avanzare sia UID sia INTERNALDATE nella stessa INBOX e UIDVALIDITY. Il confronto
+  vale fino al riavvio. Con l'API di Gmail vale un nuovo messaggio in `messagesAdded`.
+  Senza questi riscontri resta il margine di 15 minuti. Sono esclusi messaggi di oltre 60 giorni.
 - **Posta precedente.** **Salva regola** riguarda solo gli arrivi successivi.
   **Applica ai messaggi in anteprima** richiede una seconda conferma con conteggio.
   Un riferimento temporaneo lega account, revisioni delle regole, permessi, ID e
@@ -270,8 +274,11 @@ del mittente, modificabili prima del salvataggio. Nessuna azione è preseleziona
   nuovo tentativo: lo stabilisce la sincronizzazione seguente dalla copia del
   messaggio, anche se l'elenco del server non lo comprende. I successi già confermati
   non si ripetono.
-- **Etichetta eliminata.** Un'etichetta tolta in Gmail viene creata di nuovo dalla
-  regola che la applica. Per evitarlo si modifica o si elimina prima la regola.
+- **Etichetta eliminata.** Solo una richiesta della persona può creare un'etichetta.
+  Una regola che non la trova segnala l'errore e si può riprovare.
+- **Compatibilità.** Se una regola o una decisione non è leggibile, si sospendono
+  tutte le regole e le loro azioni in coda. La posta e le azioni manuali restano
+  disponibili. Una ricerca di tipo sconosciuto resta intatta se si modifica un'altra vista.
 
 ## 6. Immagini remote
 
@@ -291,8 +298,9 @@ Il riquadro del lettore è alto quanto il messaggio. Le misure prese dall'altezz
 finestra (`vh` e simili) valgono quindi su una finestra di 600 pixel. Ciò che il messaggio
 appoggia alla finestra, come una scheda al centro, si muove con il riquadro finché tutti
 e due sono fermi, e si vede per intero. Se non si ferma mai, perché sta sotto il bordo,
-si appoggia alla pagina. Ciò che il messaggio fissa (`position:fixed`) resta ai bordi del
-riquadro e non lo allunga: una scheda fissata al centro, più alta del resto, è tagliata.
+si appoggia alla pagina. Il lettore allunga il riquadro per le schede fisse più alte
+già in vista. Conserva la posizione delle intestazioni e ignora le schede fuori pagina.
+Per limitare il lavoro esamina al massimo 1024 elementi e segue al massimo 16 schede.
 Un messaggio che fermerebbe la finestra, per esempio con migliaia di elementi lasciati
 aperti o di moduli, si legge come testo, e il lettore lo dice.
 

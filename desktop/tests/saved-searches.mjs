@@ -48,7 +48,9 @@ test('PU11 the dates of a period that moves with the day are proposed as that pe
     const search = propose(`fattura ${dates} is:unread`);
     assert.deepEqual([search.query, search.period], ['fattura is:unread', period], dates);
   }
-  for (const fixed of ['on:2026-12-20', 'between:2026-12-20..2026-12-27', 'around:2026-12-27/6d', 'after:2026-12-27', 'on:2026-12-27 before:2026-12-28', 'on:2026-12-27 OR fattura']) {
+  for (const fixed of ['on:2026-12-20', 'between:2026-12-20..2026-12-27', 'around:2026-12-27/6d', 'after:2026-12-27', 'on:2026-12-27 before:2026-12-28', 'on:2026-12-27 OR fattura',
+    // Beside another date, excluded or in a group, the backend refuses a period.
+    '-on:2026-12-25 between:2026-12-21..2026-12-27', 'on:2026-12-27 -before:2026-12-01', '(casa OR after:2026-12-01) on:2026-12-26']) {
     const search = propose(fixed);
     assert.deepEqual([search.query, search.period], [fixed, ''], fixed);
   }

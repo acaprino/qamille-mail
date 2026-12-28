@@ -11,6 +11,8 @@ export type SearchRun = { query: string; accountId: number | null };
 export const PERIODS: Exclude<SavedPeriod, ''>[] = ['today', 'yesterday', 'week', 'month'];
 const dated = (query: string, when: string, today: string) => withSearchDates(query, { when, day: '', end: '', radius: '' }, today);
 const sameParts = (a: string, b: string) => queryParts(a).sort().join(' ') === queryParts(b).sort().join(' ');
+/** A day anywhere in the text, also excluded or in a group: the backend keeps no period beside one. */
+const NAMES_DAY = /(?:^|[\s(-])(?:on|between|around|after|before):/i;
 
 /**
  * The kept search with another period: '' puts the dates of the period it had into the text, where they stay fixed. A date
@@ -26,7 +28,8 @@ export function withPeriod(search: SavedSearch, period: SavedPeriod, today: stri
 
 /**
  * The search on screen as one to keep. The mailboxes its text names become a choice by number, and dates that are today's
- * «Ieri» or «Ultimi 7 giorni» become that period, which the editor can turn back into fixed dates.
+ * «Ieri» or «Ultimi 7 giorni» become that period, which the editor can turn back into fixed dates. They stay fixed beside
+ * another date, as in «-on:2026-12-25».
  */
 export function proposal({ query, accountId, sort }: SearchRun & { sort: string }, accounts: Mailbox[], today: string, locale: string): SavedSearch {
   let text = canonicalSearchQuery(mailSearchQuery(query), locale);
@@ -39,7 +42,9 @@ export function proposal({ query, accountId, sort }: SearchRun & { sort: string 
     text = rest;
   }
   const undated = dated(text, 'none', today);
-  const period = undated === text ? undefined : PERIODS.find((when) => sameParts(dated(undated, when, today), text));
+  const period = undated === text || NAMES_DAY.test(undated)
+    ? undefined
+    : PERIODS.find((when) => sameParts(dated(undated, when, today), text));
   return { id: 0, revision: 0, name: '', query: period ? undated : text, period: period ?? '', accounts: chosen, sort };
 }
 

@@ -42,7 +42,16 @@ test('PU16 a picture beside something that only looks like one the message carri
     ['a{background:url(https:/a.example/x.png)}', 'a{background:url(about:invalid)}'],
     [`${data} 1x, https://a.example/x.png 2x`, `${data} 1x, about:invalid 2x`],
     [`a{background:url( "${data}" ), url('//a.example/x.png')}`, `a{background:url( "${data}" ), url('about:invalid')}`],
+    ['a[href^="https://"]{background:url(https://a.example/x.png)}', 'a[href^="https://"]{background:url(about:invalid)}'],
+    ['p:before{content:"["}p{background:url(https://a.example/x.png)}', 'p:before{content:"["}p{background:url(about:invalid)}'],
   ]) assert.deepEqual(blockCss(text), { css: local, pictures: true });
+});
+
+test('PU16 a rule about web links and an address in a comment are no pictures', () => {
+  for (const css of [
+    'a[href^="http://"]{color:#06c}', "a[href^='https://']{color:red}", 'a[href*="https://www.example.com/"]:after{content:attr(href)}',
+    '/* https://a.example/reset */p{margin:0}', 'p{margin:0}/* //a.example',
+  ]) assert.deepEqual(blockCss(css), { css, pictures: false });
 });
 
 test('what the message carries keeps its bytes', () => {
@@ -65,7 +74,7 @@ test('PU16 an answer of the assistant asks for no picture, whatever the mail it 
 });
 
 test('a long style, whatever it leaves open, does not stop the window', () => {
-  for (const part of ['@font-face{', '@font-face', '@import ', 'data:', '"data:', '" ', '//', 'https:', '@font-face {src:url(']) {
+  for (const part of ['@font-face{', '@font-face', '@import ', 'data:', '"data:', '" ', '//', 'https:', '@font-face {src:url(', '[', '[a', ']', '/*', '/* ']) {
     const started = performance.now();
     blockCss(part.repeat(100_000));
     assert.ok(performance.now() - started < 1000, part);

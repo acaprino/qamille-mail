@@ -334,6 +334,8 @@ try {
     [4, 'Design review moved to 3 pm', `<p>${thousand((i) => `<font color="#${i}">`)}</p>${'<p>x'.repeat(1000)}`],
     [3, 'Q4 proposal: can you review by Thursday?', `<table>${thousand((i) => `<math><mi><nobr c=${i}>`)}</table>${'<p>x'.repeat(1000)}`],
     [10, 'Invitation: Partnership kickoff @ Tue 10:00', `<p${Array.from({ length: 50_000 }, (_, i) => ` data-a${i}=1`).join('')}>x</p>`],
+    // The quote opened in a comment, where the browser reads no tag, does not hide those that follow.
+    [11, 'Invoice #2291 for October', `<!--<b a="--><p>${thousand((i) => `<font color=#${i}>`)}</p>${'<p>x'.repeat(1000)}"`],
   ]) {
     const words = `The words of message ${id}.`;
     await page.evaluate(([target, body_html, body]) => window.__previewEdit(target, { body_html, body }), [id, html, words]);

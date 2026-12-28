@@ -26,9 +26,11 @@ const REMOTE_SOURCES: Record<RemoteContent, string> = {
   all: 'img-src data: cid: https: http:; font-src data: https:',
 };
 
-// The tags that the parser opens again in every block after the one where they were left open, each with its attributes.
+// The tags that the parser opens again in every block after the one where they were left open, each with its attributes. Its
+// white space is not all that `\s` takes.
 const REOPENED =
-  /<(big|code|em|font|nobr|small|strike|strong|tt|[bisu])(?=[\s/>])(?:[\s/]+|[^\s/>][^\s/>=]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?)*/gi;
+  /<(big|code|em|font|nobr|small|strike|strong|tt|[bisu])(?=[\t\n\f\r />])(?:[\t\n\f\r /]+|[^\t\n\f\r />][^\t\n\f\r />=]*(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r >]*))?)*/gi;
+const OPENING = /<(?:big|code|em|font|nobr|small|strike|strong|tt|[bisu])[\t\n\f\r />]/gi;
 
 /** Whether one tag has more attributes than the reader can go through: it looks for each among the ones before it, and with
  *  25,000 that takes seconds. */
@@ -46,6 +48,9 @@ function tangled(html: string): boolean {
   let open = 0;
   for (const match of html.matchAll(REOPENED)) {
     const [tag, name] = match;
+    // A quote opened where the parser reads no tag, as in a comment, hides the tags up to the next one: they are open too.
+    open += `${tag.slice(1)}>`.match(OPENING)?.length ?? 0;
+    if (open > 1000) return true;
     const before = times.get(tag) ?? 0;
     if (before === 3 || html.startsWith(`</${name}>`, html.indexOf('<', match.index + tag.length))) continue;
     times.set(tag, before + 1);

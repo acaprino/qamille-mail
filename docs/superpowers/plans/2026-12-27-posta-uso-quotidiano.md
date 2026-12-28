@@ -421,7 +421,7 @@ La coda offline rispetta l'ordine degli spostamenti dello stesso messaggio
   menu, focus, file e programma completo con gestore simulato, secondo
   [AGENTS.md](../../../AGENTS.md). Ripetere i percorsi da tastiera in entrambe
   le lingue e con profili nuovi e aggiornati.
-- [ ] Per ogni passo registrare nel [playbook](../../playbook/README.md)
+- [x] Per ogni passo registrare nel [playbook](../../playbook/README.md)
   versione, dati sintetici, esito ed eventuali limiti in un rapporto separato.
   Una prova senza simulatore disponibile resta bloccata. Correggere le discrepanze
   prima di estendere l'attivazione.
@@ -432,15 +432,12 @@ La coda offline rispetta l'ordine degli spostamenti dello stesso messaggio
   Conservare la possibilità di copiare gli indirizzi originali e di esportare
   separatamente le copie ricostruite.
 
-**Stato al 28 dicembre 2026.** Gli otto passi, le correzioni della revisione e quelle
-delle riletture sono su `develop`, e le loro prove veloci girano in Verify. Le prove nel
-programma Windows con il gestore simulato, in `desktop/tests/live/`, sono passate tutte (298)
-con la pre-release
-[`dev-0cc56dc`](https://github.com/acaprino/qamille-mail/releases/tag/dev-0cc56dc), che
-contiene le correzioni della revisione e non ancora quelle delle riletture. Restano aperti:
-
-- le stesse prove con una pre-release che contiene anche queste;
-- ciò che il [playbook](../../playbook/posta-uso-quotidiano.md) elenca nella colonna
-  **Che cosa resta da fare a mano**, con i percorsi da tastiera nelle due lingue, le
-  notifiche di Windows e una PEC reale con il consenso del proprietario;
-- il rapporto di collaudo, da compilare con quelle prove.
+**Stato al 28 dicembre 2026.** La pre-release
+[`dev-6169e10`](https://github.com/acaprino/qamille-mail/releases/tag/dev-6169e10)
+comprende le riletture, la coda offline e le correzioni successive. Sullo stesso
+commit sono passati [Verify](https://github.com/acaprino/qamille-mail/actions/runs/52273564862)
+e i quattro gruppi Windows con il gestore simulato, **299 prove su 299**.
+Il [verbale PU01–PU24](../../playbook/2026-12-28-collaudo-posta-quotidiana.md)
+riporta le varianti automatiche, i tempi e i limiti. Restano le prove manuali
+del [playbook](../../playbook/posta-uso-quotidiano.md), inclusi i percorsi da
+tastiera nelle due lingue, le notifiche e una PEC reale con il consenso del proprietario.

@@ -73,6 +73,9 @@ test('PU16 an answer of the assistant asks for no picture, whatever the mail it 
     ['\\![](https://a.example/x.gif)', '\\!\\[](https://a.example/x.gif)'],
     ['[![a](https://a.example/x.gif)](https://a.example/)', '[!\\[a](https://a.example/x.gif)](https://a.example/)'],
     ['Ciao! [Apri](https://a.example/)', 'Ciao! [Apri](https://a.example/)'],
+    ['`vec![1]`', '`vec![1]`'],
+    ['```rust\nlet a = vec![1, 2];\n```\n![1](https://a.example/x.gif)', '```rust\nlet a = vec![1, 2];\n```\n!\\[1](https://a.example/x.gif)'],
+    ['![a [b]](https://a.example/x.gif)', '!\\[a [b]](https://a.example/x.gif)'],
   ]) assert.equal(withoutPictures(quoted), drawn);
 });
 

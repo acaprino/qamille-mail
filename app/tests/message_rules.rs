@@ -987,6 +987,26 @@ fn pu15_a_first_import_the_history_and_a_receipt_are_no_arrival() {
 }
 
 #[test]
+fn pu15_a_new_inbox_uid_after_activation_counts_even_when_the_pc_is_an_hour_fast() {
+    let h = harness(None);
+    let a = h.account_id;
+    let received = NOW - 3600;
+    let inbox = |number, at| Email { received_at: Some(at), ..message(a, number, "Inbox", "Preventivo") };
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![inbox(100, received)]);
+
+    h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    h.sync(vec![
+        inbox(99, received - 1), // History first listed here.
+        inbox(100, received),
+        inbox(101, received + 60),
+        inbox(102, received - 86_400), // An old message with a new UID.
+    ]);
+    h.work();
+    assert_eq!(h.applied(), [(101, format!("{:?}", RemoteAction::Archive))]);
+}
+
+#[test]
 fn pu15_the_person_comes_before_a_rule() {
     let h = harness(Some(NOW - 600));
     let a = h.account_id;

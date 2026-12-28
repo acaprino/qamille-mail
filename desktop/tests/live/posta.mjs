@@ -857,6 +857,34 @@ const steps = [
       await discard(app);
     } finally { app.page.off('request', spy); }
   }],
+  ['Le schede al centro e il testo in fondo si leggono per intero, la barra fissa lascia libero il titolo', async (app) => {
+    const card = (position) => `<div style="position:${position};top:50%;left:50%;transform:translate(-50%,-50%);width:70%;height:330px">${position}</div>`;
+    const cases = [
+      ['Scheda fissa', `${card('fixed')}<div style="position:fixed;top:300%">Fuori pagina</div>`, 'fixed'],
+      ['Scheda sulla pagina', `<body style="position:relative;height:100vh">${card('absolute')}</body>`, 'absolute'],
+      ['Testo in fondo', '<body style="padding:0"><div style="height:60px"><div style="height:330px">Codice</div></div></body>', 'Codice'],
+    ];
+    for (const [subject, html] of cases) arrives(app, subject, { html });
+    await fresh(app, ['Ricevuta con barra'], { html: '<div style="position:relative;margin-top:70px"><div style="position:fixed;top:0;height:60px">Negozio</div><h1>Ricevuta</h1></div>' });
+    await app.open('Ricevuta con barra');
+    const body = app.page.frameLocator('iframe[title="Contenuto del messaggio"]');
+    const bar = await body.getByText('Negozio').evaluate((node) => node.getBoundingClientRect().toJSON());
+    assert.equal(bar.top, 0);
+    assert.ok(bar.bottom <= await body.getByRole('heading', { name: 'Ricevuta' }).evaluate((node) => node.getBoundingClientRect().top));
+    for (const [subject, , text] of cases) {
+      await app.open(subject);
+      await until(subject, async () => {
+        const [top, bottom, height, whole] = await body.getByText(text, { exact: true }).evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          const doc = node.ownerDocument;
+          // A nested scrollbar can hide the last line even if the frame itself is tall enough.
+          return [box.top, box.bottom, doc.documentElement.clientHeight, doc.elementFromPoint(box.left + 5, box.bottom - 2) === node];
+        });
+        assert.ok(top >= -1 && bottom <= height + 1 && height <= 365 && whole, JSON.stringify({ top, bottom, height, whole }));
+        return true;
+      });
+    }
+  }],
   ['Un’immagine contenuta nel messaggio si vede al suo posto, e si scarica solo lei', async (app) => {
     const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
     await fresh(app, ['Con il logo'], { html: '<p>Saluti</p><img src="cid:logo%40studio" alt="Logo">', pictures: [{ id: 'logo@studio', name: 'logo.gif', type: 'image/gif', bytes: gif }], files: [{ name: 'grande.bin', bytes: Buffer.alloc(300_000, 7) }] });

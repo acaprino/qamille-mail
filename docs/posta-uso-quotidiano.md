@@ -52,8 +52,9 @@ allego di nuovo la fattura».
 
 I nomi di file riconosciuti finiscono in PDF, DOCX, XLSX, PPTX o ZIP. Maiuscole e
 spazi non contano. Con altre parole, come «ti mando il file», l'avviso non compare.
-Compare invece anche per un file promesso per dopo, come in «Domani ti allego la fattura».
-Il controllo avviene sul tuo computer e non usa l'AI. Questa è la versione 3 dell'elenco.
+«Domani ti allego la fattura» e «Ho ricevuto in allegato il contratto» non fanno
+scattare l'avviso. «Per la riunione di domani ti allego l'ordine del giorno» lo fa.
+Il controllo avviene sul tuo computer e non usa l'AI. Questa è la versione 4 dell'elenco.
 
 ## 3. Inviare senza oggetto
 
@@ -122,8 +123,8 @@ fornitore sotto la stessa etichetta.
    esistere già. Puoi anche scegliere **Segna come letto** o **Archivia**.
 4. Premi **Anteprima**. Vedi quanti messaggi corrispondono e quanti cambierebbero.
    Le schede separano quelli già a posto, quelli di un'altra regola, quelli da
-   verificare, cioè appena arrivati e senza ancora l'elenco dei file, e quelli
-   esclusi. Finora non è cambiato nulla.
+   verificare perché manca ancora l'elenco dei file e quelli esclusi. Qamille
+   ricorda gli elenchi in attesa anche se chiudi e riapri il programma.
 5. Con **Salva regola** la regola vale per la posta che arriva da quel momento.
    Se ci sono messaggi precedenti che cambierebbero, Qamille li mostra. Premi
    **Chiudi** per lasciarli stare o **Applica ai messaggi in anteprima** per
@@ -150,8 +151,17 @@ In **Impostazioni → Posta → Regole** trovi l'elenco con gli esiti. Da lì pu
   quante modifiche vengono da quella di prima.
 
 Se la regola non riesce, il messaggio resta dov'è e la notifica arriva lo stesso.
-Se elimini in Gmail l'etichetta che una regola applica, la regola la crea di nuovo:
-prima cambia o elimina la regola.
+Se elimini in Gmail l'etichetta di una regola, la regola segnala che manca.
+Scegli un'altra etichetta o ricrea quella che vuoi usare e premi **Riprova**.
+
+Se apri un archivio di una versione più recente, puoi continuare a leggere la posta.
+Le ricerche che Qamille non riconosce restano salvate. Se una regola è illeggibile,
+Qamille sospende tutte le regole per rispettarne l'ordine. Aggiorna il programma per usarle.
+
+Se l'orologio del PC è avanti, Qamille può riconoscere i nuovi arrivi anche dalla
+sequenza delle consegne. Senza un confronto affidabile, per esempio al primo
+controllo IMAP dopo il riavvio, vale un margine di 15 minuti. Controlla l'ora
+del PC se le regole saltano i primi messaggi.
 
 ## 6. Bloccare le immagini remote
 

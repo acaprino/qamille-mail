@@ -289,11 +289,12 @@ del documento e divieto di script valgono in entrambe le modalità.
 
 Il riquadro del lettore è alto quanto il messaggio. Le misure prese dall'altezza della
 finestra (`vh` e simili) valgono quindi su una finestra di 600 pixel. Ciò che il messaggio
-appoggia alla finestra, come una scheda al centro o fissa, si muove con il riquadro finché
-tutti e due sono fermi, e si vede per intero. Se non si ferma mai, perché sta sotto il
-bordo, si appoggia alla pagina. Una pagina che terrebbe una parte dietro una barra sua si
-allunga fino a mostrarla. Un messaggio che fermerebbe la finestra, per esempio con migliaia
-di elementi lasciati aperti o di moduli, si legge come testo, e il lettore lo dice.
+appoggia alla finestra, come una scheda al centro, si muove con il riquadro finché tutti
+e due sono fermi, e si vede per intero. Se non si ferma mai, perché sta sotto il bordo,
+si appoggia alla pagina. Ciò che il messaggio fissa (`position:fixed`) resta ai bordi del
+riquadro e non lo allunga: una scheda fissata al centro, più alta del resto, è tagliata.
+Un messaggio che fermerebbe la finestra, per esempio con migliaia di elementi lasciati
+aperti o di moduli, si legge come testo, e il lettore lo dice.
 
 **Carica immagini** si mostra in presenza di immagini bloccate e spiega che il
 mittente può rilevare l'apertura. L'eccezione temporanea consente solo le immagini

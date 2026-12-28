@@ -10,11 +10,11 @@ le modifiche e l'invio per gli account OAuth migrati. Le caselle Gmail con
 password per app continuano a usare IMAP e SMTP. Le PEC seguono le impostazioni
 del loro gestore.
 
-**Oggi nessuna casella è ancora migrata.** Lettura, modifiche e invio passano da
-IMAP e SMTP anche per gli account Google. Usano già la Gmail API le bozze sul
-server, gli alias e le etichette. Il nuovo percorso è pronto e provato su caselle
-simulate. Il [piano](superpowers/plans/2026-12-27-gmail-api.md) dice che cosa manca
-prima di attivarlo.
+**Il passaggio avviene solo su richiesta, una casella alla volta.** Fino al
+[comando del pilota](playbook/gmail-api.md#pilota-autorizzato) lettura, modifiche
+e invio restano su IMAP e SMTP. Usano già la Gmail API le bozze sul server, gli
+alias e le etichette. Il [piano](superpowers/plans/2026-12-27-gmail-api.md)
+riporta le verifiche ancora aperte.
 
 Se la tua casella è già collegata, durante il passaggio mantieni lo stesso
 account. Qamille riusa la posta che hai sul computer. Se serve un nuovo consenso,

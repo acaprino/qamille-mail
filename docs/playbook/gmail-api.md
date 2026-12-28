@@ -9,6 +9,33 @@ varianti indipendenti. Registrare versione, configurazione, azione, risultato
 osservato, scostamenti, numero di richieste per metodo, byte, tempi e chiamate
 di scrittura. In assenza della funzione o del simulatore segnare la prova bloccata.
 
+## Pilota autorizzato
+
+Usare la build Windows verificata, con il consenso del proprietario. Chiudere Qamille
+con **Esci** e fermare i processi MCP che usano lo stesso archivio. Per una prova
+temporanea usare una copia privata e coerente del profilo SQLite e impostare
+`QAMILLE_DATA` sulla copia. L'accesso a Gmail resta reale anche su una copia.
+Su un archivio vecchio un cambio confermato può aggiornare lo schema SQLite.
+Usare un profilo già aggiornato con questa versione per `status` e `probe`.
+
+Eseguire `Qamille.exe --gmail-transport <id> <operazione>` con l'ID numerico della
+sola casella scelta. In PowerShell aggiungere `| Out-String` per attendere il
+programma Windows e leggerne l'uscita. Controllare `$LASTEXITCODE` a ogni passaggio.
+
+| Operazione | Controllo |
+| --- | --- |
+| `status` | Stato locale `imap`, `api` o `suspended`. Nessun accesso alla rete. |
+| `probe` | In modalità IMAP verifica anche IMAP e SMTP. Con entrambe le modalità verifica account, permesso effettivo, etichette e al massimo un'intestazione in Inbox via API, senza scritture remote. |
+| `api --confirm` | Verifica Google e passa ad API. Ripetere `status` e `probe`. |
+| `probe --send-to-self` | **Solo con autorizzazione separata e API attiva.** Crea una bozza sintetica, la invia alla stessa casella e rilegge l'ID restituito da Gmail. Atteso `sent`. Ogni esecuzione crea un nuovo messaggio. |
+| `imap --confirm` | Verifica IMAP e SMTP prima del ritorno. Ripetere `status` e `probe`. Se IMAP è indisponibile, usare `suspend --confirm` per tenere consultabile l'archivio senza rete. |
+
+Il codice di uscita è 0 per il successo, 2 per sintassi errata, 1 per un errore
+operativo. Dopo un errore di invio fermarsi e verificare Bozze e Inviati in Gmail
+prima di qualsiasi altra prova. Non ripetere l'invio. Con `mailbox_busy` verificare
+prima gli invii pendenti. Il controllo puntuale non sostituisce il confronto G03
+o l'inventario completo. Registrare solo conteggi ed esiti privi di dati personali.
+
 ## 0. Riferimento iniziale
 
 | ID | Preparazione e azione | Risultato atteso |

@@ -25,6 +25,12 @@ Valori di riferimento dalla [tabella Google delle quote](https://developers.goog
 consultata il 27 dicembre 2026. Verificare in Cloud Console le quote effettive
 del progetto prima di ogni estensione del servizio. I valori sono configurabili.
 
+Il 28 dicembre 2026 la lettura del progetto del pilota con
+`gcloud quotas info list --service=gmail.googleapis.com` ha confermato per
+`total_query_cost` 6.000 unità al minuto per utente e 1.200.000 per progetto.
+La metrica distinta `default` indica 15.000 per utente e 1.200.000 per progetto.
+Il client mantiene il limite più basso. Gmail API risulta abilitata.
+
 | Risorsa o metodo | Unità di quota |
 | --- | ---: |
 | Per utente nello stesso progetto, al minuto | 6.000 |
@@ -80,8 +86,8 @@ Lo [spazio su disco](../posta-online-specifica.md#5-budget-di-spazio-e-memoria)
 ### Che cosa fa il client di Qamille
 
 Il client comune è in `app/src/infrastructure/providers/gmail/api/`. Oggi lo usano bozze, alias ed etichette di
-ogni account OAuth. Lettura, ricerca, indice, azioni e invio via API sono scritti e provati sul simulatore, ma la posta
-continua a passare da IMAP e SMTP: nessuna casella vera è sul nuovo trasporto.
+ogni account OAuth. Lettura, ricerca, indice, azioni e invio via API richiedono il
+[passaggio esplicito della singola casella](../playbook/gmail-api.md#pilota-autorizzato).
 
 | Regola | Valore e posto nel codice |
 | --- | --- |

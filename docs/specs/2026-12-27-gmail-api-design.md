@@ -256,7 +256,8 @@ richiede una verifica separata di consenso e condizioni Google applicabili.
 ## 9. Che cosa è attuato
 
 I passi da 0 a 7 del [piano](../superpowers/plans/2026-12-27-gmail-api.md) sono nel codice e provati sul simulatore.
-**Nella versione distribuita nessuna casella è sul nuovo trasporto e nessuna impostazione lo attiva.** Il client comune
+**Nessuna casella cambia trasporto da sola.** Il [comando locale](../playbook/gmail-api.md#pilota-autorizzato)
+lo cambia per una sola casella OAuth, con conferma esplicita. Il client comune
 serve già bozze, alias ed etichette di tutti gli account OAuth. Le scelte che la specifica lasciava aperte sono queste.
 
 ### Client, quote e pause
@@ -326,7 +327,7 @@ serve già bozze, alias ed etichette di tutti gli account OAuth. Le scelte che l
 
 ### Passaggio, ritorno e sospensione
 
-`MailService::move_to` sposta una casella fra cartelle IMAP, API e sospensione. Oggi lo chiamano solo i test. Lettura,
+`MailService::move_to` sposta una casella fra cartelle IMAP, API e sospensione. Lo chiama anche il comando locale. Lettura,
 azioni e invio passano insieme, invece che uno alla volta come prevede la sezione 8: due strade per la stessa casella
 avrebbero chiesto di tenere allineate le posizioni nelle cartelle e le identità.
 

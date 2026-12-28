@@ -1540,7 +1540,8 @@ fn killing_the_process_mid_write_leaves_the_last_committed_state() {
         let kill_at = Instant::now() + Duration::from_millis(delay_ms);
         loop {
             if let Some(reader) = &reader {
-                generation_of(&reader.read().unwrap()); // whole generations only, while it writes
+                // Ordinary reads load mail lazily and can see a later commit than the settings.
+                generation_of(&reader.read_pinned().unwrap());
             }
             if Instant::now() >= kill_at {
                 break;

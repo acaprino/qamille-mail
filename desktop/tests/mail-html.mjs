@@ -78,6 +78,8 @@ try {
     <img usemap="#zones" src="${gif}" width="100" height="100" alt="">
     <svg width="120" height="40" xmlns:xlink="http://www.w3.org/1999/xlink"><a id="drawn" xlink:href="https://example.com/b" xlink:title="https://bank.example/"><title>https://bank.example/</title><rect width="120" height="40" fill="#c00"/></a></svg>
     <p><a id="formula" title="https://bank.example/" href="https://example.com/c"><math><mi>bank.example</mi></math></a></p>
+    <style>#inner:active{pointer-events:none}</style>
+    <a href="https://evil.example/"><table><tr><td><a id="inner" style="display:block;width:200px;height:40px" href="https://example.com/d">Inner</a></td></tr></table></a>
     <img src="https://images.example.com/slow.png" width="10" height="10" alt="">
     <div style="height:1400px">Space</div>
     <h2 id="part2">Part 2</h2><p><a id="back" href="#legacy">Back to the top</a></p>`;
@@ -265,6 +267,21 @@ try {
   await page.evaluate(() => { window.__previewRowMenu = { calls: [], choice: 'open-original' }; });
   for (const id of ['mail', 'jump', 'data', 'relative']) await frame.locator(`#${id}`).click({ button: 'right' });
   assert.equal(await page.evaluate(() => window.__previewRowMenu.calls.length), 0, 'Only a web address has the menu');
+  // A link that gives way to the one around it while it is pressed: the menu copies what the tooltip said, and a click opens
+  // nothing else.
+  await page.evaluate(() => {
+    window.openedLinks = [];
+    window.copied = [];
+    window.__previewRowMenu = { calls: [], choice: 'copy' };
+  });
+  await frame.locator('#inner').hover();
+  await expect(frame.locator('#inner')).toHaveAttribute('title', 'https://example.com/d');
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.up({ button: 'right' });
+  await expect.poll(() => page.evaluate(() => window.copied)).toEqual(['https://example.com/d']);
+  assert.deepEqual(await page.evaluate(() => window.openedLinks), [], 'The link around it does not open');
 
   // Keys pressed in the message body reach the app's shortcuts; the reading keys stay in the frame.
   await frame.locator('h1').click();

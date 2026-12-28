@@ -112,6 +112,9 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
       grow();
     }
   }
+  // The link the mouse button went down on, whose tooltip was on screen. A click falls on what holds both that place and the
+  // one where the button came up, and a style on the pressed link can make that another link.
+  const pressed = useRef<string | null>(null);
   /** Where a link of the message leads: what its tooltip says, a click opens and «Copia link» copies. */
   const destination = (address: string) => (reading.current.strip_link_tracking ? cleanLink(address) : address);
   function follow(address: string) {
@@ -127,6 +130,8 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
     // web address opens in the system browser, a mail address in Qamille's composer (rule 32);
     // anything else does nothing, a relative address included: it would only resolve against the app's own.
     event.preventDefault();
+    // `detail`: with the keyboard nothing is pressed.
+    if (event.detail > 0 && href !== pressed.current) return;
     const fragment = fragmentOf(href);
     if (fragment !== null) {
       scrollToFragment(target.ownerDocument, fragment);
@@ -170,7 +175,8 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
   async function openLinkMenu(event: MouseEvent) {
     const target = event.target as Element | null;
     const host = frame.current;
-    const address = externalAddress((target && linkHref(target)) ?? '');
+    const href = event.button === 2 ? pressed.current : target && linkHref(target);
+    const address = externalAddress(href ?? '');
     if (!target || !host || address === null || isMailto(address)) return;
     event.preventDefault();
     const selection = target.ownerDocument.getSelection()?.toString() ?? '';
@@ -238,6 +244,9 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
     if (!doc || wired.current === doc) return;
     wired.current = doc;
     growths.current.clear();
+    doc.addEventListener('mousedown', (event) => {
+      pressed.current = linkHref(event.target as Element);
+    });
     doc.addEventListener('click', openLink);
     doc.addEventListener('mouseover', sayDestination);
     // With the keyboard: a screen reader says it.

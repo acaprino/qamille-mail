@@ -227,6 +227,7 @@ fn pu05_the_expressions_of_version_three_promise_a_file() {
         "We have carefully read the attached contract and have no objections.", "Tomorrow I will read the attached document.",
         "I tried to open the attached file but I get an error.", "When I open the attached file I get an error message.",
         "How do I open the attached file?", "I need to review the attached contract with my lawyer first.",
+        "I was unable to open the attached document. Could you please send it again?",
         // A file that is only named
         "Il file si chiama offerta.pdf", "Ecco come aprire listino.pdf", "Ho aperto offerta.pdf e va bene",
         // Addresses

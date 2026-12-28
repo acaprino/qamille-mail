@@ -47,8 +47,8 @@ const WHETHER_YOU: &str = "spedite mandate inviate";
 const LOOK_AT_IT: &str = "see|review|check|open|read the attached|enclosed";
 const AUTHOR: &str = "i we";
 /// Words between the author and that verb.
-const AUXILIARIES: &str = "have ve had will ll shall did am m are re was were going to try tried trying managed able just \
-    already also now still only finally carefully quickly briefly certainly gladly";
+const AUXILIARIES: &str = "have ve had will ll shall did am m are re was were going to try tried trying managed able \
+    unable just already also now still only finally carefully quickly briefly certainly gladly";
 /// And after «I» alone: «we need to review the attached budget» can be about the reader too.
 const OF_ONE: &str = "can could do must should would d like need want hope";
 /// They say there is none when they stand in a promise or in the four words before it.

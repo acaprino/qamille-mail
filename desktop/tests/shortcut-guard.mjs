@@ -213,10 +213,11 @@ test('App keyboard(): arrows only from the page, the list or the reader; AltGr i
     assert.equal(await selected(), first, 'ArrowUp in the reader opens the previous message');
 
     // Ctrl+K focuses the search; AltGr (Ctrl+Alt) with the same letter is a character and does not.
-    await page.getByRole('toolbar', { name: 'Message actions' }).getByRole('button', { name: 'Reply', exact: true }).focus();
+    const reply = page.getByRole('toolbar', { name: 'Message actions' }).getByRole('button', { name: 'Reply', exact: true });
+    await reply.focus();
     await page.keyboard.press('Control+Alt+k');
     await page.waitForTimeout(150);
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Reply'), true, 'Ctrl+Alt+K must leave the focus where it was');
+    assert.equal(await reply.evaluate((button) => button === document.activeElement), true, 'Ctrl+Alt+K must leave the focus where it was');
     await page.keyboard.press('Control+k');
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search mail');
 

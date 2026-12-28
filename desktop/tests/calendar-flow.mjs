@@ -281,9 +281,9 @@ try {
 
   // Google ends the permission while the calendar is open: a new read is enough for the row to say it.
   await page.evaluate(() => { window.needsConsent = window.permissionExpired = true; });
-  await page.getByRole('button', { name: 'Next period' }).click();
+  await page.getByRole('button', { name: /^Next (day|week|month)$/ }).click();
   await expect.poll(async () => (await section('account-1'))?.entries.map((e) => e.label)).toEqual(['Reconnect Google Calendar']);
-  await page.getByRole('button', { name: 'Previous period' }).click();
+  await page.getByRole('button', { name: /^Previous (day|week|month)$/ }).click();
   // The consent given while another page is open connects the calendar all the same.
   await page.evaluate(() => { window.holdConsent = true; });
   await press('account-1', 'connect');
@@ -718,7 +718,7 @@ try {
   await chooseView('Day');
   await expect(columns).toHaveCount(1);
   await expect(page.locator('[data-slot="schedule-now-line"]')).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'Next period' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Next day', exact: true })).toBeVisible();
   await chooseView('Month');
   await expect(page.locator('[data-slot="schedule-month"]')).toBeVisible();
   // The weeks that hold the month's days: five or six, by where the month starts.

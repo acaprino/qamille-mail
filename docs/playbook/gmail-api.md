@@ -17,6 +17,9 @@ temporanea usare una copia privata e coerente del profilo SQLite e impostare
 `QAMILLE_DATA` sulla copia. L'accesso a Gmail resta reale anche su una copia.
 Su un archivio vecchio un cambio confermato può aggiornare lo schema SQLite.
 Usare un profilo già aggiornato con questa versione per `status` e `probe`.
+Se la build non include il client OAuth che ha autorizzato la casella, fornire al solo processo
+la coppia del [client desktop originale](../oauth-google.md). Con un client assente o diverso
+il rinnovo può fallire già prima della prima richiesta Gmail.
 
 Eseguire `Qamille.exe --gmail-transport <id> <operazione>` con l'ID numerico della
 sola casella scelta. In PowerShell aggiungere `| Out-String` per attendere il
@@ -35,6 +38,29 @@ operativo. Dopo un errore di invio (in particolare `send_unconfirmed`) fermarsi 
 prima di qualsiasi altra prova. Non ripetere l'invio. Con `mailbox_busy` verificare
 prima gli invii pendenti. Il controllo puntuale non sostituisce il confronto G03
 o l'inventario completo. Registrare solo conteggi ed esiti privi di dati personali.
+
+### Esito del 28 dicembre 2026
+
+[`dev-1bd93b6`](https://github.com/acaprino/qamille-mail/releases/tag/dev-1bd93b6) ha superato
+[Verify](https://github.com/acaprino/qamille-mail/actions/runs/52294711926) e le
+[299 prove sull'app Windows](https://github.com/acaprino/qamille-mail/actions/runs/52296230672).
+Il test G06 del primo backoff misura ora 1.000–1.999 ms con l'orologio manuale del simulatore.
+Prima il tempo speso su disco riduceva l'attesa misurata sul runner Windows.
+
+Il pilota autorizzato ha usato una copia privata del profilo e il client desktop originale
+fornito a runtime. Senza quel client le due caselle erano rimaste su IMAP con errore `external`.
+
+| Prova | Risultato osservato |
+| --- | --- |
+| Due caselle OAuth, una alla volta | Accesso IMAP e SMTP, profilo, etichette e lettura API riusciti. Passaggio ad API in 54,7 e 4,9 s. Ritorno a IMAP in 3,6 e 3,4 s. Generazione 0 → 1 → 2 per ciascuna. |
+| Bozza e invio solo a se stessi sulla prima casella | Una creazione, un invio e una sola copia locale con l'oggetto finale. Etichetta `SENT` presente. Esito `sent_id_changed`. Nessun reinvio. |
+| Archivio prima e dopo | Tutti gli ID locali iniziali hanno conservato lo stesso ID Gmail. Zero duplicati per casella. Coda e bozze locali vuote. Profilo installato invariato e copia temporanea rimossa. |
+| Contatori del pilota | 50 richieste riuscite, 483 unità. 72.616 byte API e 248.140 byte IMAP nei rispettivi contatori. |
+
+Il registro API riporta 13 `getProfile`, 11 `labels.list`, 9 `messages.list`, 11 `messages.get(metadata)`,
+2 `history.list` e una richiesta per ciascuno di `drafts.create`, `drafts.get(raw)`,
+`drafts.get(minimal)` e `drafts.send`. Nessuna prova reale di cestino, inventario completo
+o accesso limitato al solo `gmail.modify`. Nessun confronto con la banda misurata da Google.
 
 ## 0. Riferimento iniziale
 

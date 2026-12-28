@@ -355,9 +355,11 @@ sei sono nella [guida del gestore](../provider/gmail.md#errori-e-che-cosa-fa-qam
 
 ### Da verificare su una casella vera
 
-- Se Gmail conserva il `Message-ID` scritto da Qamille.
+Nel [pilota del 28 dicembre 2026](../playbook/gmail-api.md#esito-del-28-dicembre-2026) Gmail ha
+sostituito il `Message-ID` e `drafts.send` ha usato il MIME caricato con il nuovo oggetto.
+Restano aperte le prove seguenti.
+
 - Se `batchModify` accetta `TRASH`. Il simulatore lo accetta e la guida non lo esclude.
 - Se `messages.untrash` su un messaggio che non è nel Cestino risponde senza cambiare nulla. Qamille lo chiede quando non
   conosce ancora le etichette di quel messaggio.
-- Se `drafts.send` con un MIME caricato sostituisce il contenuto della bozza. Lo dice solo il documento di discovery.
 - La differenza fra i byte contati qui e la banda contata da Google.

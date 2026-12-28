@@ -158,11 +158,12 @@ Fonti lette il 27 dicembre 2026: [documento di discovery](https://gmail.googleap
   `/upload/gmail/v1/users/me/messages/send` e `/drafts/send`.
 - Con `uploadType=multipart` il corpo è `multipart/related` in due parti: il JSON e poi il messaggio (`message/rfc822`).
   Qamille usa questa forma, così un allegato grande non cresce di un terzo come nel campo `raw`.
-- `drafts.send` con ID e messaggio aggiorna la bozza e la invia insieme. Che valga anche per un messaggio caricato lo
-  dice solo il documento di discovery: va verificato sul pilota.
+- `drafts.send` con ID e messaggio aggiorna la bozza e la invia insieme. Nel
+  [pilota del 28 dicembre 2026](../playbook/gmail-api.md#esito-del-28-dicembre-2026) il messaggio in Inviati
+  aveva l'oggetto del MIME caricato, diverso da quello della bozza.
 - Una risposta entra nella conversazione se ha `threadId`, `References` e `In-Reply-To` corretti e lo stesso oggetto.
-- Nessuna pagina dice se Gmail conserva il `Message-ID` scritto dal programma. Qamille sa riconoscere il messaggio in
-  entrambi i casi.
+- Nel medesimo invio Gmail ha sostituito il `Message-ID` scritto da Qamille.
+  Il simulatore copre sia la conservazione sia la sostituzione con `ownIds`.
 
 ### Scheda della casella
 

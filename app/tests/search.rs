@@ -137,12 +137,10 @@ fn calendar_edges_and_regional_forms_resolve_consistently() {
             .range(),
         italian
     );
-    assert_eq!(
-        ParsedQuery::parse(&store, "on:2026/03/10", 0)
-            .unwrap()
-            .range(),
-        italian
-    );
+    // Month and day may have one digit: the form of the filters (`canonicalSearchDate`) reads the same days.
+    for query in ["on:2026/03/10", "on:2026-3-10"] {
+        assert_eq!(ParsedQuery::parse(&store, query, 0).unwrap().range(), italian, "{query}");
+    }
 }
 
 #[test]

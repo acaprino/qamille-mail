@@ -93,12 +93,12 @@ test('a date is written the same for every region, whatever its case and also wh
   for (const [typed, written] of [
     ['On:05/04/2026', 'on:2026-04-05'], ['fattura -on:05/04/2026', 'fattura -on:2026-04-05'], ['before:"05/04/2026"', 'before:2026-04-05'],
     ['(AFTER:05/04/2026 OR -(between:05/04/2026..06/04/2026 x))', '(after:2026-04-05 OR -(between:2026-04-05..2026-04-06 x))'],
-    ['Around:05/04/2026/3d', 'around:2026-04-05/3d'],
+    ['Around:05/04/2026/3d', 'around:2026-04-05/3d'], ['on:2026-4-5', 'on:2026-04-05'], ['between:2026/4/5..2026/4/16', 'between:2026-04-05..2026-04-16'],
   ]) assert.equal(canonicalSearchQuery(typed, 'it-IT'), written);
   assert.equal(canonicalSearchQuery('On:05/04/2026', 'en-US'), 'on:2026-05-04');
   // Where the region puts the month first and the engine reads the day first, the engine is right: it runs the search.
   for (const region of ['ja-JP', 'sv-SE', 'en-CA']) assert.equal(canonicalSearchQuery('on:05/04/2026', region), 'on:2026-04-05', region);
-  for (const kept of ['subject:"on:05/04/2026"', '-"on:05/04/2026"', 'a - b --', 'On:99/99/2026', '-(a OR "b  c")']) {
+  for (const kept of ['subject:"on:05/04/2026"', '-"on:05/04/2026"', 'a - b --', 'On:99/99/2026', 'on:2026-13-1', 'on:2026-2-31', 'on:2026-04/05', '-(a OR "b  c")']) {
     assert.equal(canonicalSearchQuery(kept, 'it-IT'), kept);
   }
 });

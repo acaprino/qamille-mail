@@ -291,18 +291,18 @@ export function calendarLabel(day: string, locale: string): string {
 
 export function canonicalSearchDate(value: string, locale = 'en-US'): string | null {
   let year: string, month: string, day: string;
-  const canonical = /^(\d{4})[-/](\d{2})[-/](\d{2})$/.exec(value);
-  if (canonical) [, year, month, day] = canonical;
+  const canonical = /^(\d{4})([-/])(\d{1,2})\2(\d{1,2})$/.exec(value);
+  if (canonical) [, year, , month, day] = canonical;
   else {
     const regional = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value);
     if (!regional) return null;
     year = regional[3];
     // The rule of the engine (`date` in app/src/domain/search.rs): the same words must name the same day.
     const monthFirst = locale.toLowerCase().startsWith('en-us');
-    month = regional[monthFirst ? 1 : 2].padStart(2, '0');
-    day = regional[monthFirst ? 2 : 1].padStart(2, '0');
+    month = regional[monthFirst ? 1 : 2];
+    day = regional[monthFirst ? 2 : 1];
   }
-  const iso = `${year}-${month}-${day}`;
+  const iso = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
   const date = new Date(`${iso}T12:00:00Z`);
   return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === iso ? iso : null;
 }

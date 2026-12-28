@@ -2093,8 +2093,8 @@ fn write_store(
         undo_actions, accounts, emails: _, drafts, events, meetings, settings, next_id, signatures,
         saved_searches, rules, rule_decisions, rules_unavailable: _,
     } = new;
-    if old.rules_unavailable && (!rules.is_empty() || !rule_decisions.is_empty()) {
-        return Err(AppError::storage(crate::domain::message_rule::UNAVAILABLE));
+    if old.rules_unavailable {
+        rule_store::protect(connection, old, new)?;
     }
 
     // The per-table write sets double as the cross-process change feed's

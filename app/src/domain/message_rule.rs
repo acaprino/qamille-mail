@@ -38,7 +38,7 @@ const STOPPED: u64 = 0;
 const TAKEN_BACK: u64 = u64::MAX;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Condition {
     /// The exact address.
     From { value: String },
@@ -79,7 +79,7 @@ fn mailbox(address: &str) -> String {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RuleAction {
     Label { label: String },
     Seen,
@@ -131,6 +131,7 @@ impl RuleAction {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+#[serde(deny_unknown_fields)]
 pub struct Rule {
     #[serde(default)]
     pub id: u64,

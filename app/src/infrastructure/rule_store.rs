@@ -1,7 +1,10 @@
 //! The decisions of the person's rules in SQLite (`domain::message_rule`). The rules themselves are
 //! one row of `meta`, as the kept searches are.
 use super::sqlite_store::db;
-use crate::{application::AppResult, domain::message_rule::RuleDecision};
+use crate::{
+    application::{AppError, AppResult},
+    domain::{message_rule::{RuleDecision, UNAVAILABLE}, model::Store, undo::UndoOperation},
+};
 use rusqlite::{Connection, params};
 use std::collections::HashMap;
 
@@ -48,6 +51,32 @@ pub(super) fn read(connection: &Connection) -> AppResult<Option<Vec<RuleDecision
         });
     }
     Ok(Some(decisions))
+}
+
+/// A pending decision we cannot read cannot give way to a manual change. On upgrade it could undo that change.
+pub(super) fn protect(connection: &Connection, old: &Store, new: &Store) -> AppResult<()> {
+    if !new.rules.is_empty() || !new.rule_decisions.is_empty() {
+        return Err(AppError::storage(UNAVAILABLE));
+    }
+    if old.undo_actions != new.undo_actions {
+        let mut pending = connection.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM rule_decisions WHERE email_id=?1 AND
+             (undo_id IS NOT NULL OR state NOT IN ('done','already','failed','cancelled','undone')))"
+        ).map_err(db)?;
+        for action in &new.undo_actions {
+            let UndoOperation::Mail { email_id, .. } = action.operation else { continue };
+            if !old.undo_actions.iter().any(|old| old.id == action.id)
+                && pending.query_row([email_id as i64], |row| row.get::<_, bool>(0)).map_err(db)? {
+                return Err(AppError::storage(UNAVAILABLE));
+            }
+        }
+    }
+    // detach_mailbox removes the visible decisions and queue entries. Do the same for hidden ones.
+    for account in old.accounts.iter().filter(|account| new.account(account.id).is_none()) {
+        connection.execute("DELETE FROM undo_actions WHERE id IN (SELECT undo_id FROM rule_decisions WHERE account_id=?1)", [account.id]).map_err(db)?;
+        connection.execute("DELETE FROM rule_decisions WHERE account_id=?1", [account.id]).map_err(db)?;
+    }
+    Ok(())
 }
 
 /// Writes what changed. The rows are compared as values, so a write that touches no rule costs one comparison.

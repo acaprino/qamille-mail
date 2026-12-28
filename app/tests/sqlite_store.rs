@@ -700,6 +700,7 @@ fn a_future_search_is_kept_intact_when_another_is_changed() {
 fn a_future_rule_or_decision_suspends_rules_but_leaves_the_mail_usable() {
     for sql in [
         "UPDATE meta SET value=json_set(value, '$[0].conditions[0].kind', 'future') WHERE name='rules'",
+        "UPDATE meta SET value=json_set(value, '$[0].conditions[0].negated', 1) WHERE name='rules'",
         "UPDATE rule_decisions SET state='future'",
         "UPDATE rule_decisions SET action='{\"kind\":\"future\"}'",
     ] {
@@ -722,11 +723,24 @@ fn a_future_rule_or_decision_suspends_rules_but_leaves_the_mail_usable() {
             s.rules.push(store.rules[0].clone());
             Ok(())
         }).is_err());
+        // The unknown decision could run again on upgrade. A new action must not silently compete with it.
+        assert!(repo.transaction(&mut |s| {
+            let mut action = store.undo_actions[0].clone();
+            action.id = 9002;
+            action.operation = UndoOperation::Mail { email_id: 101, action: "moveToInbox".into(), value: None };
+            s.undo_actions.push(action);
+            Ok(())
+        }).is_err());
         assert_eq!(SqliteStoreRepository::open(scratch.db()).unwrap().read().unwrap().email(101).unwrap().subject, "Still here");
         for (table, expected) in [("rule_decisions", store.rule_decisions.len()), ("undo_actions", store.undo_actions.len())] {
             let count: i64 = raw.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0)).unwrap();
             assert_eq!(count, expected as i64);
         }
+        repo.transaction(&mut |s| { s.detach_mailbox(1, 0); Ok(()) }).unwrap();
+        let hidden: i64 = raw.query_row("SELECT count(*) FROM undo_actions WHERE id=401", [], |row| row.get(0)).unwrap();
+        assert_eq!(hidden, 0);
+        let left: i64 = raw.query_row("SELECT count(*) FROM rule_decisions WHERE account_id=1", [], |row| row.get(0)).unwrap();
+        assert_eq!(left, 0);
     }
 }
 

@@ -294,6 +294,9 @@ impl RuleService {
     fn change<T>(&self, operation: impl FnOnce(&mut Store, i64) -> AppResult<(T, Announced)>) -> AppResult<T> {
         let now_ms = self.context.clock.now_ms();
         let value = self.context.update_with_events(|store| {
+            if store.rules_unavailable {
+                return Err(AppError::storage(message_rule::UNAVAILABLE));
+            }
             let (value, announced) = operation(store, now_ms)?;
             let mut events = announce(announced);
             events.push(AppEvent::RulesChanged);

@@ -497,7 +497,47 @@ export default [
     await choose('Zefiro di oggi', 'up');
     await until('it went up', async () => (await stored())[0].name === 'Zefiro di oggi');
     await choose('Zefiro nuovi', 'edit');
-    await box('Modifica ricerca salvata').getByLabel(/^Nome/).fill('Zefiro da leggere');
+    const edit = box('Modifica ricerca salvata');
+    const name = edit.getByLabel(/^Nome/);
+    await name.fill('Nome superato');
+    const original = (await stored()).find((one) => one.name === 'Zefiro nuovi');
+    await app.invoke('save_search', { search: { ...original, name: 'Zefiro da fuori' } });
+    await app.button('Salva', edit).click();
+    const reload = app.button('Ricarica', edit);
+    await reload.waitFor();
+    // Let a refresh supersede Reload while the sidebar still has the old snapshot.
+    await app.page.evaluate(() => {
+      const real = window.fetch;
+      const held = [];
+      window.holdSearch = {
+        held,
+        refresh() {
+          for (const key of Object.getOwnPropertyNames(window)) {
+            const listeners = Object.getOwnPropertyDescriptor(window, key)?.value?.['app-event'];
+            if (!listeners) continue;
+            for (const [id, listener] of Object.entries(listeners)) {
+              window.__TAURI_INTERNALS__.runCallback(listener.handlerId, { event: 'app-event', id: Number(id), payload: { kind: 'accounts-changed' } });
+            }
+            return;
+          }
+          throw new Error('No app-event listener');
+        },
+        end() { window.fetch = real; for (const resume of held) resume(); delete window.holdSearch; },
+      };
+      window.fetch = async (url, options) => {
+        if (String(url).endsWith('/workspace_snapshot')) await new Promise((resume) => held.push(resume));
+        return real(url, options);
+      };
+    });
+    try {
+      await reload.click();
+      await until('Reload asks for its own snapshot', () => app.page.evaluate(() => window.holdSearch.held.length > 0));
+      await app.page.evaluate(() => window.holdSearch.refresh());
+      await until('the sidebar asks too', () => app.page.evaluate(() => window.holdSearch.held.length > 1));
+      await app.page.evaluate(() => window.holdSearch.held.shift()());
+      await until('Reload uses the new revision', async () => (await name.inputValue()) === 'Zefiro da fuori');
+    } finally { await app.page.evaluate(() => window.holdSearch.end()); }
+    await name.fill('Zefiro da leggere');
     await app.button('Salva', box('Modifica ricerca salvata')).click();
     await kept('Zefiro da leggere').waitFor();
     for (const name of ['Zefiro da leggere', 'Zefiro di oggi']) {

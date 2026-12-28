@@ -177,6 +177,7 @@ fn pu05_the_expressions_of_version_three_promise_a_file() {
         "You will find the invoice attached", "The invoice is attached.", "Here's the file report.pdf",
         "Can you review the attached contract?", "I need you to check the attached invoice",
         "Can we review the attached budget tomorrow?", "I want Marco to check the attached figures.",
+        "We need to review the attached budget together",
         "As we agreed see the attached timeline",
         // Spaces and line breaks of the text
         "Buongiorno,\u{a0}in \u{2003} allegato la bozza", "Come promesso, trovi in\nallegato la bozza",
@@ -190,6 +191,7 @@ fn pu05_the_expressions_of_version_three_promise_a_file() {
         "Ciao Marco, fammi sapere se la bozza in allegato va bene.", "Controlla se l'elenco in allegato è completo",
         "Mi confermi se i dati in allegato sono corretti?", "Non so se la versione in allegato è l'ultima",
         "Dimmi se la fattura che ti mando in allegato è giusta", "Fammi sapere se la bozza che è in allegato va bene",
+        "Fammi sapere se le foto inviate in allegato vanno bene.",
         "Senza impegno le allego il nostro preventivo", "Non avendo ricevuto risposta allego nuovamente la fattura",
         "Per non perdere tempo ti giro il contratto allegato", "Nessun problema trovi allegata la fattura",
         "Thanks please find attached the invoice", "No problem please find attached the form",
@@ -212,7 +214,7 @@ fn pu05_the_expressions_of_version_three_promise_a_file() {
         // Whether there is one
         "Dimmi se il contratto è allegato", "Fammi sapere se trovi allegato il contratto", "Let me know if the invoice is attached",
         "Dimmi se il contratto è in allegato oppure no.", "Fammi sapere se lo preferisci in allegato.",
-        "Dimmi se la mando in allegato o la carico sul portale",
+        "Dimmi se la mando in allegato o la carico sul portale", "Se le mandate in allegato le stampiamo noi",
         // The file of somebody else
         "Grazie per il file in allegato.", "Ho ricevuto i documenti in allegato alla tua mail.", "Manca il file in allegato.",
         "Non vedo nulla in allegato, puoi rimandarmelo?", "Non c'era niente in allegato.", "Hai dimenticato il contratto in allegato?",
@@ -222,6 +224,9 @@ fn pu05_the_expressions_of_version_three_promise_a_file() {
         "Grazie per l'invio della fattura allegata", "Thanks, I have read the attached file and it is fine.",
         "I'll review the attached and let you know.", "We will check the attached invoice.",
         "I have just read the attached.", "I'm going to review the attached tonight",
+        "We have carefully read the attached contract and have no objections.", "Tomorrow I will read the attached document.",
+        "I tried to open the attached file but I get an error.", "When I open the attached file I get an error message.",
+        "How do I open the attached file?", "I need to review the attached contract with my lawyer first.",
         // A file that is only named
         "Il file si chiama offerta.pdf", "Ecco come aprire listino.pdf", "Ho aperto offerta.pdf e va bene",
         // Addresses

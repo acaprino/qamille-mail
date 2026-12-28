@@ -39,14 +39,18 @@ const LIKELY_PROMISES: [&str; 11] = [
 const ABOUT_THE_FILE: &str = "se IL .. in allegato";
 /// In that expression they ask whether there is one, or whether to send it so: «se lo vuoi in allegato».
 const WHETHER: &str = "è sono era erano hai ha avete vuoi vuole volete preferisci preferisce preferite metto mettiamo metti \
-    mette mettete mettere spedisco spedisci spedisce spedite mando mandiamo mandate mandare invio inviamo inviate inviare \
-    arriva arrivano";
+    mette mettete mettere spedisco spedisci spedisce mando mandiamo mandare invio inviamo inviare arriva arrivano";
+/// So do these, but only right after «se le»: in «se le foto inviate in allegato vanno bene» they speak of the files.
+const WHETHER_YOU: &str = "spedite mandate inviate";
 /// Asks to look at the file, unless it is the author alone who does: «I have read the attached file», not «can we review
 /// the attached budget».
 const LOOK_AT_IT: &str = "see|review|check|open|read the attached|enclosed";
 const AUTHOR: &str = "i we";
 /// Words between the author and that verb.
-const AUXILIARIES: &str = "have ve had will ll just already also now still am m going to";
+const AUXILIARIES: &str = "have ve had will ll shall did am m are re was were going to try tried trying managed able just \
+    already also now still only finally carefully quickly briefly certainly gladly";
+/// And after «I» alone: «we need to review the attached budget» can be about the reader too.
+const OF_ONE: &str = "can could do must should would d like need want hope";
 /// They say there is none when they stand in a promise or in the four words before it.
 const DENIALS: &str = "non né nessun nessuno nessuna senza no not t cannot never nothing without";
 /// They say that it is not there yet, or not for sure, in the same places.
@@ -206,10 +210,15 @@ fn promises_file(text: &str) -> bool {
         says(sentence, &DEEDS, |near, at| denied(&near[..at]) || has(&near[at..], &[DENIALS]) || has(near, &[CONDITIONS]))
             || says(sentence, &PROMISES, |near, _| has(near, &[DENIALS, CONDITIONS]))
             || says(sentence, &LIKELY_PROMISES, |near, _| has(near, &[DENIALS, CONDITIONS, OF_OTHERS]))
-            || says(sentence, &[ABOUT_THE_FILE], |near, at| has(&near[at..], &[DENIALS, OF_OTHERS, WHETHER]))
+            || says(sentence, &[ABOUT_THE_FILE], |near, at| {
+                has(&near[at..], &[DENIALS, OF_OTHERS, WHETHER]) || in_list(WHETHER_YOU, &near[at + 2])
+            })
             || says(sentence, &[LOOK_AT_IT], |near, at| {
-                let mut who = near[..at].iter().filter(|word| !in_list(AUXILIARIES, word));
-                let author = who.next().is_some_and(|word| in_list(AUTHOR, word)) && who.next().is_none();
+                let before = &near[..at];
+                let author = before.iter().rposition(|word| in_list(AUTHOR, word)).is_some_and(|who| {
+                    let one = before[who] == "i";
+                    (one || who == 0) && before[who + 1..].iter().all(|word| in_list(AUXILIARIES, word) || (one && in_list(OF_ONE, word)))
+                });
                 author || has(near, &[DENIALS, CONDITIONS, OF_OTHERS])
             })
     })

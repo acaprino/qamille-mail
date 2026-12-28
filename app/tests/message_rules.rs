@@ -887,6 +887,24 @@ fn pu15_a_rule_that_could_not_decide_gives_way_too() {
     assert!(!h.stored(119).read, "the person wanted it unread");
 }
 
+/// Opening a message is just what the first rule may ask for: the ones after it still have their turn.
+#[test]
+fn pu15_opening_a_message_that_waits_leaves_it_to_the_next_rule() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![Condition::AttachmentName { value: "fattura".into() }], RuleAction::Seen)).unwrap();
+    h.rules.save(rule(a, vec![from_supplier()], label())).unwrap();
+    let listed = |attachments: Vec<Attachment>| Email { remote_only: true, attachments_unknown: attachments.is_empty(), attachments, ..message(a, 121, "Inbox", "Documenti") };
+    h.sync(vec![listed(Vec::new())]);
+    assert_eq!(h.state_of(121), Some(DecisionState::Waiting));
+    h.undo.queue_mail(h.stored(121).id, "markAsSeen".into(), None).unwrap();
+    h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    h.work();
+    h.sync(vec![listed(vec![Attachment { name: "Foto.jpg".into(), ..Default::default() }])]);
+    h.work();
+    assert_eq!(h.stored(121).labels, [LABEL]);
+}
+
 /// The history and the search index write messages too, and not every sync lists what they wrote.
 #[test]
 fn pu15_an_arrival_is_decided_whoever_wrote_it_first() {

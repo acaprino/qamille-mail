@@ -521,6 +521,8 @@ pub fn give_way(store: &mut Store, email_id: u64, action: &str, value: Option<&s
     let mut any = false;
     for decision in store.rule_decisions.iter_mut().filter(|decision| decision.email_id == email_id && decision.action.meets(action, value)) {
         match decision.state {
+            // Just what that rule may ask for: the next look finds it done, or asks the rule after it.
+            DecisionState::Waiting if decision.action.command().0 == action => continue,
             DecisionState::Waiting | DecisionState::Planned | DecisionState::Uncertain => {}
             DecisionState::Queued => {
                 let waits = |id: &u64| store.undo_actions.iter().any(|action| action.id == *id && action.status == UndoStatus::Pending);

@@ -796,6 +796,42 @@ fn pu14_undoing_reaches_a_lost_answer_that_no_sync_tells() {
     }
 }
 
+/// What the person does to a message whose change waits to go back stays, also when the provider was at it and the
+/// connection failed.
+#[test]
+fn pu14_undoing_gives_way_to_what_the_person_does() {
+    for (action, gesture, going) in [(RuleAction::Archive, "archive", false), (RuleAction::Archive, "archive", true), (RuleAction::Seen, "markAsDone", false)] {
+        let back = format!("{:?}", if action == RuleAction::Seen { RemoteAction::Seen(false) } else { RemoteAction::Move("INBOX".into()) });
+        let h = harness(Some(NOW - 600));
+        let a = h.account_id;
+        h.seed((498..500).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+        let kept = h.rules.save(rule(a, vec![from_supplier()], action.clone())).unwrap();
+        (498..500).for_each(|number| h.refuse(number, LOST));
+        let preview = h.rules.preview(kept.clone()).unwrap();
+        h.rules.apply(preview.token).unwrap();
+        h.work();
+        h.recover();
+        assert_eq!(h.rules.take_back(kept.id, h.entry(kept.id).run.unwrap().run).unwrap(), 2);
+        h.sync(vec![]);
+        let (undo, id) = (h.undo.clone(), h.stored(498).id);
+        let by_hand = move || drop(undo.queue_mail(id, gesture.into(), None).unwrap());
+        if going {
+            h.refuse(498, UNREACHABLE);
+            h.meanwhile(move |_| by_hand());
+        } else {
+            by_hand();
+        }
+        h.work();
+        h.recover();
+        h.work();
+        let sent = h.applied();
+        assert!(sent.contains(&(499, back.clone())) && !sent.contains(&(498, back)), "{action:?}, going {going}: {sent:?}");
+        let left = h.stored(498);
+        assert_eq!((left.folder.as_str(), left.read), ("Archive", gesture == "markAsDone"));
+        assert_eq!(h.entry(kept.id).run.unwrap().pending, 0);
+    }
+}
+
 /// A mailbox has few places in the queue: those of an application that is stopped go to the next one.
 #[test]
 fn pu14_stopping_an_application_leaves_its_places_to_the_next() {
@@ -1029,6 +1065,25 @@ fn pu15_a_rule_switched_off_leaves_alone_what_waits_behind_the_provider() {
     assert_eq!(told, (240..243).filter(|number| !numbers.contains(number)).collect::<Vec<u64>>(), "they stay in sight");
     let [off, on] = [kept.id, other.id].map(|id| h.entry(id).arrivals);
     assert_eq!((off.done, off.cancelled, on.done), (numbers.len() - 2, 5 - numbers.len(), 2));
+}
+
+/// Nor is there anything to announce of an arrival that the person deleted while it waited behind the provider.
+#[test]
+fn pu15_what_the_person_dealt_with_is_not_announced() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.sync((246..248).map(|number| message(a, number, "Inbox", "Novita")).collect());
+    let workers = h.workers();
+    let busy = h.gateway.busy.lock().unwrap();
+    h.undo.commit_due(&workers).unwrap();
+    h.undo.queue_mail(h.stored(247).id, "moveToTrash".into(), None).unwrap();
+    h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    drop(busy);
+    h.finish(&workers);
+    assert_eq!([246, 247].map(|number| h.stored(number).folder), ["Archive", "Trash"]);
+    assert!(h.announced().is_empty());
 }
 
 /// What the person does to a message is never undone by a rule that comes late, nor taken for an arrival.

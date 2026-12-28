@@ -540,28 +540,35 @@ fn feed(store: &mut Store, now_ms: i64) -> bool {
     fed
 }
 
-/// The person acts on a message: what a rule had still to do to the same part of it is dropped, whatever the
-/// action leaves behind. Answers whether anything was.
+/// The person acts on a message: what a rule had still to do to the same part of it, or to take back there, is dropped,
+/// whatever the action leaves behind. Answers whether anything was.
 pub fn give_way(store: &mut Store, email_id: u64, action: &str, value: Option<&str>, now_ms: i64) -> bool {
+    let meets = |decision: &RuleDecision| {
+        // «Done» reads the message too: it is not to become unread again.
+        let read = decision.taking_back() && decision.action == RuleAction::Seen && action == "markAsDone";
+        decision.email_id == email_id && (read || decision.action.meets(action, value))
+    };
     let mut dropped = Vec::new();
     let mut any = false;
-    for decision in store.rule_decisions.iter_mut().filter(|decision| decision.email_id == email_id && decision.action.meets(action, value)) {
+    for decision in store.rule_decisions.iter_mut().filter(|decision| meets(decision)) {
         match decision.state {
             // Just what that rule may ask for: the next look finds it done, or asks the rule after it.
             DecisionState::Waiting if decision.action.command().0 == action => continue,
-            DecisionState::Waiting | DecisionState::Planned | DecisionState::Uncertain => {}
+            DecisionState::Waiting | DecisionState::Planned | DecisionState::Uncertain | DecisionState::UndoPlanned => {}
             DecisionState::Cancelled if decision.unseen() => {}
-            DecisionState::Queued => {
+            DecisionState::Queued | DecisionState::Undoing => {
                 let waits = |id: &u64| store.undo_actions.iter().any(|action| action.id == *id && action.status == UndoStatus::Pending);
                 let Some(undo_id) = decision.undo_id.filter(waits) else {
                     decision.revision = STOPPED;
+                    // Whoever acts on it knows of it.
+                    decision.held = false;
                     continue;
                 };
                 dropped.push(undo_id);
             }
             _ => continue,
         }
-        decision.close(DecisionState::Cancelled, now_ms);
+        decision.close(if decision.state.undoing() { DecisionState::Undone } else { DecisionState::Cancelled }, now_ms);
         any = true;
     }
     store.undo_actions.retain(|action| !dropped.contains(&action.id));

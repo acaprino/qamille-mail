@@ -754,16 +754,47 @@ fn an_unattempted_confirmation_cannot_be_dismissed() {
     );
 }
 
+/// The later of two actions has failed fewer times, so its retry comes first: alone, it would leave before the earlier
+/// one, which would then take the message away again.
 #[test]
-fn an_expired_sibling_does_not_drag_a_retrying_action_into_an_early_attempt() {
+fn a_message_put_back_from_the_bin_without_a_connection_does_not_return_to_it() {
     let fixture = setup();
-    let retrying = expired_archive(&fixture);
+    let folder = || MailService::new(fixture.context.clone()).read(fixture.email_id).unwrap().folder;
+    let pass = |milliseconds: u64| {
+        fixture.clock.advance(milliseconds);
+        fixture.undo.commit_due(&fixture.workers).unwrap();
+        settled(&fixture.context);
+    };
+    fixture.undo.queue_mail(fixture.email_id, "moveToTrash".into(), None).unwrap();
+    fixture.gateway.fail_next(OFFLINE);
+    pass(5000);
+    fixture.undo.queue_mail(fixture.email_id, "moveToInbox".into(), None).unwrap();
+    fixture.gateway.fail_next(OFFLINE);
+    pass(5000);
+    let waits: Vec<_> = fixture.context.read().unwrap().undo_actions.iter()
+        .map(|action| action.retry_at_ms.unwrap() - fixture.clock.now_ms())
+        .collect();
+    assert_eq!(waits, [15_000, 5_000]);
+
+    // The connection is back.
+    pass(5000);
+    assert_eq!(folder(), "Inbox");
+    pass(10_000);
+    assert_eq!(folder(), "Inbox");
+    assert!(fixture.context.read().unwrap().undo_actions.is_empty());
+    let applied = fixture.gateway.applied();
+    assert!(matches!(&applied[..], [(_, 10, RemoteAction::Move(to))] if to == "INBOX"), "{applied:?}");
+}
+
+#[test]
+fn an_action_takes_along_the_earlier_one_that_waits_for_its_retry() {
+    let fixture = setup();
+    expired_archive(&fixture);
     fixture.gateway.fail_next(OFFLINE);
     assert!(fixture.undo.commit_due(&fixture.workers).unwrap());
     settled(&fixture.context);
     fixture.context.update(|store| {
-        let action = store.undo_actions.iter_mut().find(|a| a.id == retrying.id).unwrap();
-        action.retry_at_ms = Some(fixture.clock.now_ms() + 300_000);
+        store.undo_actions[0].retry_at_ms = Some(fixture.clock.now_ms() + 300_000);
         Ok(())
     }).unwrap();
     // A second action on the same message expires while the first one is backing off.
@@ -771,23 +802,12 @@ fn an_expired_sibling_does_not_drag_a_retrying_action_into_an_early_attempt() {
     fixture.clock.advance(5000);
     assert!(fixture.undo.commit_due(&fixture.workers).unwrap());
     settled(&fixture.context);
-    let calls = fixture.gateway.applied();
-    assert_eq!(calls.len(), 1, "Only the due action is committed");
-    assert!(matches!(calls[0].2, RemoteAction::Flag(true)));
+    let applied = fixture.gateway.applied();
+    assert!(matches!(&applied[..], [(_, 10, RemoteAction::Flag(true)), (_, 10, RemoteAction::Archive)]), "{applied:?}");
     let store = fixture.context.read().unwrap();
-    assert_eq!(store.undo_actions.len(), 1);
-    assert_eq!(store.undo_actions[0].id, retrying.id);
-    assert_eq!(store.undo_actions[0].status, UndoStatus::Pending);
-    // Its own deadline is still honoured: the failed attempt is the only one so far.
-    assert_eq!(
-        fixture.gateway.calls(),
-        2,
-        "The retrying action was not attempted before its deadline"
-    );
-    fixture.clock.advance(300_000);
-    assert!(fixture.undo.commit_due(&fixture.workers).unwrap());
-    settled(&fixture.context);
-    assert!(fixture.context.read().unwrap().undo_actions.is_empty());
+    assert!(store.undo_actions.is_empty(), "{:?}", store.undo_actions);
+    let email = store.email(fixture.email_id).unwrap();
+    assert_eq!((email.folder.as_str(), email.pinned), ("Archive", true));
 }
 
 #[test]

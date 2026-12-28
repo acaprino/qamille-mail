@@ -940,11 +940,11 @@ impl UndoService {
         let snapshot = self.context.read()?;
         prepare(&snapshot)?;
         let mut changed = false;
-        // Rows a claim of this pass already took (a claim drags every due
+        // Rows a claim of this pass already took (a claim drags every
         // same-target sibling along): their snapshot copies are still `Pending`.
         let mut taken: Vec<u64> = Vec::new();
         // One row for each message to change, of the mailboxes that change many together.
-        let mut together: BTreeMap<(Priority, u32), (bool, Vec<&UndoAction>)> = BTreeMap::new();
+        let mut together: BTreeMap<(Priority, u32), Vec<&UndoAction>> = BTreeMap::new();
         let mut messages: HashSet<u64> = HashSet::new();
         let rules = message_rule::rows(&snapshot);
         let mut due: Vec<&UndoAction> = snapshot
@@ -959,7 +959,7 @@ impl UndoService {
             }
             let priority = if rules.contains(&pending.id) { Priority::RuleAction } else { Priority::UserAction };
             // A retrying action waits for its own backoff, unless its account was
-            // woken by a connection that succeeded (EX-009).
+            // woken by a connection that succeeded (EX-009) or a sibling is due.
             let woken =
                 account_of(&snapshot, &pending.operation).is_some_and(|id| wakes.contains(&id));
             if !woken && pending.retry_at_ms.is_some_and(|at| at > self.context.clock.now_ms()) {
@@ -974,14 +974,14 @@ impl UndoService {
                 continue;
             }
             if let (UndoOperation::Mail { email_id, .. }, Some(account_id)) = (&pending.operation, by_identity(&snapshot, &pending.operation)) {
-                let (_, seeds) = together.entry((priority, account_id)).or_insert((woken, Vec::new()));
+                let seeds = together.entry((priority, account_id)).or_default();
                 // Those beyond stay due: the next pass takes them.
                 if seeds.len() < TOGETHER && messages.insert(*email_id) {
                     seeds.push(pending);
                 }
                 continue;
             }
-            let Some(claimed) = self.claim(&[pending], woken)?.pop() else {
+            let Some(claimed) = self.claim(&[pending])?.pop() else {
                 // The store moved between the snapshot and the claim (a sibling
                 // queued, or the row settled): `reschedule` reads it afresh.
                 continue;
@@ -990,8 +990,8 @@ impl UndoService {
             taken.extend(claimed.iter().map(|a| a.id));
             on_claim(&snapshot, priority, Claimed::One(claimed))?;
         }
-        for ((priority, account_id), (woken, seeds)) in together {
-            let claimed = self.claim(&seeds, woken)?;
+        for ((priority, account_id), seeds) in together {
+            let claimed = self.claim(&seeds)?;
             if !claimed.is_empty() {
                 changed = true;
                 on_claim(&snapshot, priority, Claimed::Together(account_id, claimed))?;
@@ -1001,12 +1001,13 @@ impl UndoService {
             // A failed closing read leaves the flags set (see `reschedule`).
             .and(Ok(changed))
     }
-    /// The claim: one store update turns every due `Pending` row of each seed's
-    /// target into `Committing`, never dragging a backing-off sibling into an
-    /// early attempt nor a rule's row in with the person's, and announces the
-    /// transition (the UI turns the rows into
-    /// "confirming" without polling). Answers the rows of each target it took.
-    fn claim(&self, seeds: &[&UndoAction], woken: bool) -> AppResult<Vec<Vec<UndoAction>>> {
+    /// The claim: one store update turns every `Pending` row of each seed's
+    /// target into `Committing`, never a rule's row in with the person's, and
+    /// announces the transition (the UI turns the rows into "confirming"
+    /// without polling). What was asked of one message leaves together, in its
+    /// order: an action left behind to wait for its own retry would be carried
+    /// out after the later ones and undo them. Answers the rows of each target it took.
+    fn claim(&self, seeds: &[&UndoAction]) -> AppResult<Vec<Vec<UndoAction>>> {
         self.context.update_with_events(|store| {
             let now = self.context.clock.now_ms();
             let mut rules = message_rule::rows(store);
@@ -1040,9 +1041,6 @@ impl UndoService {
                     if action.status == UndoStatus::Pending
                         && action.operation.same_target(&seed.operation)
                         && rules.contains(&action.id) == by_rule
-                        // The same rule inside the claim: a due sibling must not
-                        // drag a backing-off action into an early attempt.
-                        && (woken || !action.retry_at_ms.is_some_and(|at| at > now))
                     {
                         action.status = UndoStatus::Committing;
                         own.push(action.clone());

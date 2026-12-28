@@ -25,6 +25,12 @@ Valori di riferimento dalla [tabella Google delle quote](https://developers.goog
 consultata il 27 dicembre 2026. Verificare in Cloud Console le quote effettive
 del progetto prima di ogni estensione del servizio. I valori sono configurabili.
 
+Il 28 dicembre 2026 la lettura del progetto del pilota con
+`gcloud quotas info list --service=gmail.googleapis.com` ha confermato per
+`total_query_cost` 6.000 unità al minuto per utente e 1.200.000 per progetto.
+La metrica distinta `default` indica 15.000 per utente e 1.200.000 per progetto.
+Il client mantiene il limite più basso. Gmail API risulta abilitata.
+
 | Risorsa o metodo | Unità di quota |
 | --- | ---: |
 | Per utente nello stesso progetto, al minuto | 6.000 |
@@ -79,9 +85,10 @@ Lo [spazio su disco](../posta-online-specifica.md#5-budget-di-spazio-e-memoria)
 
 ### Che cosa fa il client di Qamille
 
-Il client comune è in `app/src/infrastructure/providers/gmail/api/`. Oggi lo usano bozze, alias ed etichette di
-ogni account OAuth. Lettura, ricerca, indice, azioni e invio via API sono scritti e provati sul simulatore, ma la posta
-continua a passare da IMAP e SMTP: nessuna casella vera è sul nuovo trasporto.
+Il client comune è in `app/src/infrastructure/providers/gmail/api/`. Dal 28 dicembre 2026 il login Google
+verifica la Gmail API. Alla prima sincronizzazione `MailService::sync_connected` controlla ogni vecchia
+connessione OAuth, rispettando la sospensione e il [ritorno esplicito a IMAP](../playbook/gmail-api.md#pilota-autorizzato).
+Permessi e fonti sono nella tabella [Gmail API per gli account OAuth](#gmail-api-per-gli-account-oauth) e nelle righe dei singoli metodi qui sotto.
 
 | Regola | Valore e posto nel codice |
 | --- | --- |
@@ -128,6 +135,14 @@ Qamille guarda i permessi che Google elenca insieme al token (`scope`) prima di 
 passare alle API solo con `gmail.modify` o con l'accesso completo, e solo se `getProfile` risponde con l'indirizzo
 dell'account.
 
+Il 28 dicembre 2026 abbiamo ricontrollato [i permessi di `getProfile`](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/getProfile).
+Anche `gmail.metadata` permette di leggere il profilo. Qamille controlla quindi il permesso di gestire la posta
+anche sul token rinnovato dopo un 401. Se manca l'elenco dei permessi, Qamille non avvia il passaggio né IMAP IDLE.
+Se il progetto o il dominio rifiuta l'API e il token permette ancora IMAP, l'app mostra il motivo e continua
+la sincronizzazione esistente. Riprova il passaggio dopo un riavvio o un aggiornamento delle credenziali.
+Un rifiuto della sola IMAP con Gmail API funzionante comporta una nuova verifica del profilo e la lettura
+della posta in arrivo via API.
+
 ### Lotti HTTP
 
 Il [documento di discovery](https://gmail.googleapis.com/$discovery/rest?version=v1) (revisione 20261214) indica
@@ -148,11 +163,12 @@ Fonti lette il 27 dicembre 2026: [documento di discovery](https://gmail.googleap
   `/upload/gmail/v1/users/me/messages/send` e `/drafts/send`.
 - Con `uploadType=multipart` il corpo è `multipart/related` in due parti: il JSON e poi il messaggio (`message/rfc822`).
   Qamille usa questa forma, così un allegato grande non cresce di un terzo come nel campo `raw`.
-- `drafts.send` con ID e messaggio aggiorna la bozza e la invia insieme. Che valga anche per un messaggio caricato lo
-  dice solo il documento di discovery: va verificato sul pilota.
+- `drafts.send` con ID e messaggio aggiorna la bozza e la invia insieme. Nel
+  [pilota del 28 dicembre 2026](../playbook/gmail-api.md#esito-del-28-dicembre-2026) il messaggio in Inviati
+  aveva l'oggetto del MIME caricato, diverso da quello della bozza.
 - Una risposta entra nella conversazione se ha `threadId`, `References` e `In-Reply-To` corretti e lo stesso oggetto.
-- Nessuna pagina dice se Gmail conserva il `Message-ID` scritto dal programma. Qamille sa riconoscere il messaggio in
-  entrambi i casi.
+- Nel medesimo invio Gmail ha sostituito il `Message-ID` scritto da Qamille.
+  Il simulatore copre sia la conservazione sia la sostituzione con `ownIds`.
 
 ### Scheda della casella
 
@@ -184,6 +200,13 @@ documenta la forma esatta del tempo di attesa. Qamille legge sia l'intestazione 
 nel messaggio, e con nessuno dei due usa le proprie attese. Una pausa è scritta su disco prima di qualunque altra
 richiesta e vale anche dopo un riavvio.
 
+Il 28 dicembre 2026 abbiamo ricontrollato [le risposte dei lotti](https://developers.google.com/workspace/gmail/api/guides/batch),
+[gli errori di Gmail](https://developers.google.com/workspace/gmail/api/guides/handle-errors) e
+[`Retry-After` in RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
+In un lotto Qamille conserva le risposte valide e registra separatamente le pause della casella e del progetto.
+Una parte riuscita non autorizza un altro rinnovo per la parte rifiutata. Un 503 con `Retry-After` lascia
+in pausa la casella anche dopo un riavvio. Se riguarda una scrittura, l'esito resta incerto.
+
 Il simulatore riproduce queste risposte, le unità per metodo e i limiti per casella e progetto. Le prove sono in
 [G01–G24](../playbook/gmail-api.md#prove-automatiche).
 
@@ -199,6 +222,13 @@ Posta in arrivo, Cestino e Spam. Il [simulatore](../../desktop/tests/support/fak
 deve poter rispondere OK senza rimuovere un'etichetta. Rileggere lo stato dopo la sincronizzazione.
 Se uno spostamento viene rifiutato, provare che il client lasci il messaggio sul server.
 Copia, cancellazione e svuotamento possono eliminare anche la copia che si intendeva conservare.
+
+Con la sincronizzazione delle etichette attiva, una regola usa solo etichette già presenti nella casella.
+Se l’etichetta manca, l’azione fallisce e il messaggio resta com’è. La persona può ricrearla a mano.
+Le [prove con Gmail simulato](../../app/tests/gmail_mailbox/actions.rs) del 28 dicembre 2026
+controllano entrambi i percorsi. In IMAP la regola chiede `UID COPY` senza `CREATE`, anche se il
+server risponde `NO [TRYCREATE]`. Con le API la regola non chiede `labels.create`, anche quando
+la copia locale dell’elenco delle etichette contiene ancora il vecchio identificativo.
 
 ## Scaricamento e ricerca
 

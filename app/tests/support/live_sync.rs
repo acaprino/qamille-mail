@@ -534,6 +534,29 @@ fn a_lasting_outage_raises_one_notice() {
     assert_eq!(seen.len(), 1, "{seen:?}");
 }
 
+#[test]
+fn a_new_google_grant_for_the_same_address_refreshes_the_listener() {
+    let gateway = Arc::new(Mail::default());
+    let context = setup(gateway.clone());
+    let (id, key) = context.update(|store| {
+        store.accounts.truncate(1);
+        let account = &mut store.accounts[0];
+        account.oauth_client_id = "client".into();
+        account.remote.transport = Transport::Identities;
+        Ok((account.id, account.credential_key()))
+    }).unwrap();
+    let _first = gateway.stream(id);
+    let _second = gateway.stream(id);
+    let mut sync = coordinator(context.clone());
+    until(&mut sync, || gateway.active.load(Ordering::SeqCst) == 1);
+    context.secrets.set(&key, "second-token").unwrap();
+    context.update(|store| {
+        store.settings.settings_credential_receipt = Some("new-consent".into());
+        Ok(())
+    }).unwrap();
+    until(&mut sync, || gateway.watched.lock().unwrap().iter().any(|(_, token)| token == "second-token"));
+}
+
 /// G12: a mailbox read by the identity of its messages has no folder to compare. Without notifications it is asked what
 /// changed at every look; with them, and its inventory over, only when the provider says so.
 #[test]

@@ -2,6 +2,7 @@ mod by_identity;
 mod changes;
 mod sent_proof;
 mod transfer;
+pub(super) use transfer::check_transfer;
 pub use changes::Act;
 pub(super) use changes::{Ends, UNCONFIRMED};
 
@@ -396,6 +397,8 @@ pub struct MailService {
     synced: Arc<Mutex<std::collections::HashMap<u32, LastMerge>>>,
     /// The accounts whose expired sign-in `AppEvent::SignInExpired` announced, until a sync works again.
     sign_in_expired: Arc<Mutex<std::collections::HashSet<u32>>>,
+    /// Permanent API refusals wait for a fresh login or a restart, even when IDLE is busy.
+    deferred_migrations: Arc<Mutex<std::collections::HashMap<u32, Option<String>>>>,
     /// Wakes the queue that carries out what the rules decide, in the process that has it (`UndoService::run_rules`).
     rule_queue: Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>,
     /// The labels of the messages of a mailbox, while its inventory needs them (`by_identity`).
@@ -416,6 +419,43 @@ struct LastMerge {
     last_id: u64,
     /// The rows written while the sync was downloading that were not in its list.
     unlisted: Vec<u64>,
+    inbox: Option<InboxMark>,
+}
+
+/// The highest UID and latest receipt seen in this generation of INBOX, even if a later list is empty.
+#[derive(Clone, Copy)]
+struct InboxMark {
+    validity: u32,
+    uid: u32,
+    received: i64,
+    started: i64,
+}
+impl InboxMark {
+    fn of(email: &Email, started: i64) -> Option<Self> {
+        if email.folder != "Inbox" || !email.remote_folder.as_deref()?.eq_ignore_ascii_case("INBOX") {
+            return None;
+        }
+        Some(Self {
+            validity: email.remote_uid_validity.filter(|id| *id != 0)?,
+            uid: email.uid.filter(|id| *id != 0)?,
+            received: email.received_at?,
+            started,
+        })
+    }
+
+    fn including(mut self, previous: Option<Self>) -> Self {
+        if let Some(old) = previous.filter(|old| old.validity == self.validity) {
+            self.uid = self.uid.max(old.uid);
+            self.received = self.received.max(old.received);
+        }
+        self
+    }
+
+    /// An older message moved into the Inbox gets a new UID too. Its INTERNALDATE does not advance.
+    fn new_since(self, previous: Option<Self>) -> Option<i64> {
+        let old = previous?;
+        (self.validity == old.validity && self.uid > old.uid && self.received > old.received).then_some(old.started)
+    }
 }
 /// What `MailService` remembers of its accounts; a poisoned lock still holds a usable value.
 fn lock_set<T>(set: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -545,6 +585,7 @@ impl MailService {
             announced: Arc::default(),
             synced: Arc::default(),
             sign_in_expired: Arc::default(),
+            deferred_migrations: Arc::default(),
             rule_queue: Arc::default(),
             census: Arc::default(),
             compared: Arc::default(),
@@ -1968,7 +2009,13 @@ impl MailService {
                             }
                         }
                         "attachLabel" if store.settings.push_labels => {
-                            remote.push(RemoteAction::Label(value.unwrap_or_default().into()))
+                            let rules = message_rule::rows(&store);
+                            let label = value.unwrap_or_default().into();
+                            remote.push(if pending_ids.iter().any(|id| rules.contains(id)) {
+                                RemoteAction::ExistingLabel(label)
+                            } else {
+                                RemoteAction::Label(label)
+                            });
                         }
                         "detachLabel" if store.settings.push_labels => {
                             remote.push(RemoteAction::RemoveLabel(value.unwrap_or_default().into()))
@@ -2283,6 +2330,7 @@ impl MailService {
                 };
                 let account = &snapshot.account;
                 // (b) The download: no lock held, however long the provider takes.
+                let started = self.context.clock.now();
                 let result = snapshot.authenticated.and_then(|a| {
                     self.context.mail.sync_with_policy(
                         &a,
@@ -2373,6 +2421,8 @@ impl MailService {
                             let mut arrived: Vec<u64> = Vec::new();
                             // The messages of the Inbox in the list, for the rules of the person.
                             let mut inbox: Vec<message_rule::Listed> = Vec::new();
+                            let previous = last_merge.as_ref().and_then(|merge| merge.inbox);
+                            let mut mark = previous;
                             let mut incoming = batch.emails.into_iter().zip(rows);
                             loop {
                                 let some: Vec<(Email, Option<u64>)> = incoming.by_ref().take(sync_merge::BATCH).collect();
@@ -2385,6 +2435,11 @@ impl MailService {
                                 let now: std::collections::HashMap<u64, SharedEmail> = by_id(current.emails.pick(&ids, Parts::Heads)?);
                                 let seen: std::collections::HashMap<u64, SharedEmail> = by_id(known.pick(&ids, Parts::Heads)?);
                                 for (mut email, row) in some {
+                                    // Compare the entire batch with the same earlier list, in either delivery order.
+                                    let new_since = InboxMark::of(&email, started).and_then(|place| {
+                                        mark = Some(place.including(mark));
+                                        place.new_since(previous)
+                                    });
                                     // The moment of receipt decides, not the Date header; a provider
                                     // without one has only the date. The store never keeps it.
                                     let received = email.received_at.take().unwrap_or(email.date);
@@ -2417,7 +2472,7 @@ impl MailService {
                                             old = row.clone();
                                         }
                                         if old.folder == "Inbox" {
-                                            inbox.push(message_rule::Listed { id, received, files_unknown: email.attachments_unknown });
+                                            inbox.push(message_rule::Listed { id, received, new_since, files_unknown: email.attachments_unknown });
                                         }
                                         // Unless the person was faster.
                                         if unannounced && old.folder == "Inbox" && !old.read && !old.done && !arrived.contains(&id) {
@@ -2432,7 +2487,7 @@ impl MailService {
                                         arrived.push(id);
                                     }
                                     if in_inbox {
-                                        inbox.push(message_rule::Listed { id, received, files_unknown });
+                                        inbox.push(message_rule::Listed { id, received, new_since, files_unknown });
                                     }
                                     if let Some(row) = current.emails.by_id(id) {
                                         written.add(row);
@@ -2495,7 +2550,7 @@ impl MailService {
                                     }
                                 })?;
                             }
-                            Ok(((added, LastMerge { last_id: current.next_id, unlisted }, rules_due), events))
+                            Ok(((added, LastMerge { last_id: current.next_id, unlisted, inbox: mark }, rules_due), events))
                         });
                         match result {
                             Ok((added, merge, rules_due)) => {

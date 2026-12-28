@@ -1115,6 +1115,9 @@ struct LegacyGoogleIdentity {
     cancels: Mutex<u32>,
 }
 impl GoogleIdentity for LegacyGoogleIdentity {
+    fn reconnect_imap(&self, client_id: &str, client_secret: &str, email: &str) -> AppResult<GoogleGrant> {
+        self.sign_in(client_id, client_secret, &format!("imap:{email}"))
+    }
     fn sign_in(&self, client_id: &str, client_secret: &str, login_hint: &str) -> AppResult<GoogleGrant> {
         self.calls.lock().unwrap().push((client_id.into(), client_secret.into()));
         self.hints.lock().unwrap().push(login_hint.into());
@@ -1157,6 +1160,7 @@ fn google_connect_uses_app_client_without_user_configuration_and_keeps_tokens_pr
     let reply = serde_json::to_string(&connected).unwrap();
     assert!(!reply.contains("google-refresh-token") && !reply.contains("qamille-app-secret"));
     assert_eq!(account.oauth_client_id, "qamille-app-client");
+    assert!(account.by_identity(), "a new Google login opens the Gmail API immediately");
     assert!(account.password.is_empty());
     assert!(saved.settings.google_client_id.is_empty());
     for key in [account_key(&account.email), format!("calendar:{}", account.id), format!("contacts:{}", account.id)] {
@@ -1190,6 +1194,56 @@ fn google_connect_tells_the_browser_which_account_to_use() {
     let identity = Arc::new(LegacyGoogleIdentity { calls: Mutex::new(Vec::new()), hints: Mutex::new(Vec::new()), cancels: Mutex::new(0) });
     AccountService::new(ctx, identity.clone()).connect_google("work@example.com").unwrap();
     assert_eq!(*identity.hints.lock().unwrap(), vec!["work@example.com".to_string()]);
+}
+
+#[test]
+fn a_deliberate_return_to_imap_requests_full_access_even_after_an_app_password() {
+    use qamille::application::accounts::AccountService;
+    let mut store = fixture();
+    store.settings.google_client_id = "legacy-client".into();
+    let ctx = context(store, Arc::new(TestMail::default()));
+    let identity = Arc::new(LegacyGoogleIdentity { calls: Mutex::new(Vec::new()), hints: Mutex::new(Vec::new()), cancels: Mutex::new(0) });
+    let service = AccountService::new(ctx.clone(), identity.clone());
+    let email = "new-user@example.com";
+    let id = service.connect_google("").unwrap().account_id;
+    ctx.update(|store| {
+        let old = store.accounts.iter_mut().find(|a| a.id == id).unwrap();
+        old.remote.transport = Default::default();
+        old.remote.keep_folders = true;
+        Ok(())
+    }).unwrap();
+    service.connect_password("Lavoro", email, &"a".repeat(16)).unwrap();
+    assert_eq!(service.connect_google(email).unwrap().account_id, id);
+    assert_eq!(*identity.hints.lock().unwrap(), ["", "imap:new-user@example.com"]);
+    let saved = ctx.read().unwrap();
+    let account = saved.account(id).unwrap();
+    assert!(account.has_google_login() && account.remote.keep_folders && !account.by_identity());
+}
+
+#[test]
+fn an_uncertain_send_keeps_the_working_credential_until_the_switch_can_commit() {
+    use qamille::application::accounts::AccountService;
+    let mut store = fixture();
+    store.settings.google_client_id = "legacy-client".into();
+    let ctx = context(store, Arc::new(TestMail::default()));
+    let identity = Arc::new(LegacyGoogleIdentity { calls: Mutex::new(Vec::new()), hints: Mutex::new(Vec::new()), cancels: Mutex::new(0) });
+    let service = AccountService::new(ctx.clone(), identity);
+    let email = "new-user@example.com";
+    let original = "b".repeat(16);
+    let id = service.connect_password("Lavoro", email, &original).unwrap().account_id;
+    let drafts = DraftService::new(ctx.clone());
+    let mut draft = drafts.create(Some(id), None, false).unwrap();
+    draft.to = "recipient@example.invalid".into();
+    draft.body = "Test".into();
+    let draft = drafts.save(draft).unwrap();
+    qamille::application::mcp_outbox::enqueue(ctx.clone(), draft.id, None, None, None, false, None).unwrap();
+    ctx.update(|store| {
+        store.outbox.last_mut().unwrap().status = qamille::domain::outbox::DeliveryStatus::Unknown;
+        Ok(())
+    }).unwrap();
+    assert_eq!(service.connect_google(email).unwrap_err().code, "mailbox_busy");
+    assert_eq!(ctx.secrets.get(&account_key(email)).unwrap(), original);
+    assert!(!ctx.read().unwrap().account(id).unwrap().has_google_login());
 }
 
 #[test]

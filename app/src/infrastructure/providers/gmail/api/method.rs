@@ -93,11 +93,11 @@ impl Method {
 
 /// Reading, changing and sending: what a mailbox needs to live on the Gmail API alone. IMAP and SMTP are not in it.
 pub fn covers_mail(granted: &str) -> bool {
-    granted.trim().is_empty() || any(granted, &[MODIFY])
+    any(granted, &[MODIFY])
 }
 
 pub fn covers_imap(granted: &str) -> bool {
-    granted.trim().is_empty() || any(granted, &[])
+    any(granted, &[])
 }
 
 fn any(granted: &str, names: &[&str]) -> bool {

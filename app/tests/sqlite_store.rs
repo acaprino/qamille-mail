@@ -294,6 +294,7 @@ fn full_store(data: &Path) -> Store {
                 },
                 remote: RemoteSync {
                     transport: Transport::Identities,
+                    keep_folders: false,
                     generation: 3,
                     cursor: "1000042".into(),
                     inventory: Inventory { page: "page-2".into(), apart: vec![u64::MAX - 4], done: 500, walked: true, checked: true, complete: true, unverified: 2, since: Some(1_699_990_000) },
@@ -532,6 +533,7 @@ fn full_store(data: &Path) -> Store {
             after_id: 100,
             seen_id: 101,
         }],
+        rules_unavailable: false,
         rule_decisions: vec![
             RuleDecision {
                 id: 8_201,
@@ -641,6 +643,106 @@ fn roundtrip_store() {
     // A second handle (another process) sees the identical aggregate.
     let other = SqliteStoreRepository::open(scratch.db()).unwrap();
     assert_eq!(json(&other.read().unwrap()), json(&read));
+}
+
+#[test]
+fn pu13_the_preview_remembers_which_messages_still_lack_a_file_list() {
+    use qamille::domain::{message_rule::{candidates, Effect}, sync_merge};
+    let scratch = Scratch::new();
+    let mut store = full_store(&scratch.data());
+    let mut rule = store.rules[0].clone();
+    rule.conditions = vec![Condition::Attachment];
+    let mail = |id, unknown| Email {
+        id, account_id: 1, folder: "Inbox".into(), remote_only: true, attachments_unknown: unknown, ..Default::default()
+    };
+    store.emails.push(mail(8401, true));
+    store.emails.push(mail(8402, false));
+    save(&SqliteStoreRepository::open(scratch.db()).unwrap(), &store);
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let before = repo.read_shared().unwrap();
+    let found = candidates(&before, &rule, Some(&[8401, 8402])).unwrap();
+    assert_eq!(found.iter().map(|one| (one.id, one.effect)).collect::<Vec<_>>(), [(8401, Effect::Unknown)]);
+    assert!(before.email(8401).unwrap().attachments_unknown);
+    repo.transaction(&mut |store| {
+        assert!(sync_merge::merge(store.email_mut(8401).unwrap(), &mail(8401, false), None));
+        Ok(())
+    }).unwrap();
+    let after = SqliteStoreRepository::open(scratch.db()).unwrap().read().unwrap();
+    assert!(candidates(&after, &rule, Some(&[8401, 8402])).unwrap().is_empty());
+}
+
+#[test]
+fn a_future_search_is_kept_intact_when_another_is_changed() {
+    let scratch = Scratch::new();
+    let store = full_store(&scratch.data());
+    save(&SqliteStoreRepository::open(scratch.db()).unwrap(), &store);
+    let raw = Connection::open(scratch.db()).unwrap();
+    let future = serde_json::json!({"id": 8100, "name": "Later", "revision": 7, "grammar": 42,
+        "period": {"from": "winter"}, "new_field": ["keep"]});
+    let list = serde_json::json!([future, store.saved_searches[0]]);
+    raw.execute("UPDATE meta SET value=?1 WHERE name='saved_searches'", [list.to_string()]).unwrap();
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let before = repo.read_shared().unwrap();
+    assert!(before.email(101).is_some());
+    assert_eq!(before.saved_searches[0].name, "Later");
+    assert!(before.saved_searches[0].grammar > qamille::domain::saved_search::GRAMMAR);
+    repo.transaction(&mut |store| {
+        store.saved_searches[1].name = "Edited".into();
+        store.saved_searches.reverse();
+        Ok(())
+    }).unwrap();
+    let saved: String = raw.query_row("SELECT value FROM meta WHERE name='saved_searches'", [], |row| row.get(0)).unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved[0]["name"], "Edited");
+    assert_eq!(saved[1], future);
+}
+
+#[test]
+fn a_future_rule_or_decision_suspends_rules_but_leaves_the_mail_usable() {
+    for sql in [
+        "UPDATE meta SET value=json_set(value, '$[0].conditions[0].kind', 'future') WHERE name='rules'",
+        "UPDATE meta SET value=json_set(value, '$[0].conditions[0].negated', 1) WHERE name='rules'",
+        "UPDATE rule_decisions SET state='future'",
+        "UPDATE rule_decisions SET action='{\"kind\":\"future\"}'",
+    ] {
+        let scratch = Scratch::new();
+        let mut store = full_store(&scratch.data());
+        store.rule_decisions[0].undo_id = Some(401);
+        save(&SqliteStoreRepository::open(scratch.db()).unwrap(), &store);
+        let raw = Connection::open(scratch.db()).unwrap();
+        raw.execute(sql, []).unwrap();
+        let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+        let before = repo.read_shared().unwrap();
+        assert!(before.rules_unavailable && before.rules.is_empty() && before.rule_decisions.is_empty());
+        assert!(!before.undo_actions.iter().any(|row| row.id == 401), "no orphan action");
+        assert!(before.undo_actions.iter().any(|row| row.id == 402));
+        repo.transaction(&mut |s| {
+            s.email_mut(101).unwrap().subject = "Still here".into();
+            Ok(())
+        }).unwrap();
+        assert!(repo.transaction(&mut |s| {
+            s.rules.push(store.rules[0].clone());
+            Ok(())
+        }).is_err());
+        // The unknown decision could run again on upgrade. A new action must not silently compete with it.
+        assert!(repo.transaction(&mut |s| {
+            let mut action = store.undo_actions[0].clone();
+            action.id = 9002;
+            action.operation = UndoOperation::Mail { email_id: 101, action: "moveToInbox".into(), value: None };
+            s.undo_actions.push(action);
+            Ok(())
+        }).is_err());
+        assert_eq!(SqliteStoreRepository::open(scratch.db()).unwrap().read().unwrap().email(101).unwrap().subject, "Still here");
+        for (table, expected) in [("rule_decisions", store.rule_decisions.len()), ("undo_actions", store.undo_actions.len())] {
+            let count: i64 = raw.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0)).unwrap();
+            assert_eq!(count, expected as i64);
+        }
+        repo.transaction(&mut |s| { s.detach_mailbox(1, 0); Ok(()) }).unwrap();
+        let hidden: i64 = raw.query_row("SELECT count(*) FROM undo_actions WHERE id=401", [], |row| row.get(0)).unwrap();
+        assert_eq!(hidden, 0);
+        let left: i64 = raw.query_row("SELECT count(*) FROM rule_decisions WHERE account_id=1", [], |row| row.get(0)).unwrap();
+        assert_eq!(left, 0);
+    }
 }
 
 #[test]
@@ -1438,7 +1540,8 @@ fn killing_the_process_mid_write_leaves_the_last_committed_state() {
         let kill_at = Instant::now() + Duration::from_millis(delay_ms);
         loop {
             if let Some(reader) = &reader {
-                generation_of(&reader.read().unwrap()); // whole generations only, while it writes
+                // Ordinary reads load mail lazily and can see a later commit than the settings.
+                generation_of(&reader.read_pinned().unwrap());
             }
             if Instant::now() >= kill_at {
                 break;

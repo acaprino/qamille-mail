@@ -7,7 +7,7 @@ use super::richtext;
 
 /// The version of the lists below. It goes up with every change to them, together with their examples in
 /// `app/tests/send_review.rs` and in `docs/posta-uso-quotidiano.md`.
-pub const EXPRESSIONS_VERSION: u32 = 3;
+pub const EXPRESSIONS_VERSION: u32 = 4;
 
 /// What the author does with a file, or says that the reader finds. In an expression `a|b` is either word, a word in
 /// capitals one of its `group`, `..` up to four words, `*` up to four `FILLERS`, `^` the start of a sentence or what
@@ -205,10 +205,17 @@ fn without_quotations(html: &str) -> String {
 fn promises_file(text: &str) -> bool {
     let has = |words: &[String], lists: &[&str]| words.iter().any(|word| lists.iter().any(|list| in_list(list, word)));
     // Right before the verb: the «non» of «non potendo venire ti allego la delega» belongs to another one.
-    let denied = |before: &[String]| before.iter().rev().find(|word| !in_list(PRONOUNS, word)).is_some_and(|word| in_list(DENIALS, word));
+    let denied = |before: &[String]| {
+        let mut words = before.iter().rev().skip_while(|word| in_list(PRONOUNS, word));
+        let Some(last) = words.next() else { return false };
+        // «Domani ti allego», but the meeting in «per la riunione di domani ti allego» is tomorrow.
+        in_list(DENIALS, last) || (last == "domani" && words.next().is_none_or(|word| !matches!(word.as_str(), "di" | "per")))
+    };
     sentences(text).iter().any(|sentence| {
         says(sentence, &DEEDS, |near, at| denied(&near[..at]) || has(&near[at..], &[DENIALS]) || has(near, &[CONDITIONS]))
-            || says(sentence, &PROMISES, |near, _| has(near, &[DENIALS, CONDITIONS]))
+            || says(sentence, &PROMISES, |near, at| {
+                has(near, &[DENIALS, CONDITIONS]) || near[..at].last().is_some_and(|word| word == "ricevuto")
+            })
             || says(sentence, &LIKELY_PROMISES, |near, _| has(near, &[DENIALS, CONDITIONS, OF_OTHERS]))
             || says(sentence, &[ABOUT_THE_FILE], |near, at| {
                 has(&near[at..], &[DENIALS, OF_OTHERS, WHETHER]) || in_list(WHETHER_YOU, &near[at + 2])

@@ -160,7 +160,7 @@ pub struct Email {
     pub assigned_to: Option<String>,
     pub attachments: Vec<Attachment>,
     /// The provider listed the message without its structure: an empty list of files is not an answer.
-    /// Set by a download only and never stored, like `received_at`.
+    /// SQLite remembers these ids separately until a listing or a download settles the question.
     #[serde(skip)]
     pub attachments_unknown: bool,
     #[serde(default)]
@@ -464,8 +464,11 @@ impl Account {
     pub fn is_real(&self) -> bool {
         self.resolved_provider_id() != "sample"
     }
+    pub fn is_gmail(&self) -> bool {
+        self.resolved_provider_id() == "gmail"
+    }
     pub fn has_google_login(&self) -> bool {
-        self.resolved_provider_id() == "gmail" && !self.oauth_client_id.is_empty()
+        self.is_gmail() && !self.oauth_client_id.is_empty()
     }
     /// Who reads and changes this mailbox now. An app password opens folders only, whatever was chosen before it.
     pub fn transport(&self) -> super::remote_sync::Transport {
@@ -803,6 +806,9 @@ pub struct Store {
     /// The first active one that matches a message decides it.
     #[serde(default)]
     pub rules: Vec<super::message_rule::Rule>,
+    /// An older reader cannot safely skip one rule and let a lower priority one act instead.
+    #[serde(skip)]
+    pub rules_unavailable: bool,
     /// In the order of their ids.
     #[serde(default)]
     pub rule_decisions: Vec<super::message_rule::RuleDecision>,

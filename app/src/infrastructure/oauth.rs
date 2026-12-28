@@ -21,7 +21,8 @@ pub const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 pub const USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v3/userinfo";
 /// The scopes each service needs. Google's page asks for all of them at once (`every_scope`), whichever service
 /// the sign-in starts from; a service checks only its own.
-pub const SCOPE: &str = "https://mail.google.com https://www.googleapis.com/auth/userinfo.email";
+pub const SCOPE: &str = "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.email";
+pub(super) const IMAP_SCOPE: &str = "https://mail.google.com/ https://www.googleapis.com/auth/userinfo.email";
 pub const CALENDAR_SCOPE: &str = "https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy";
 pub const CONTACTS_SCOPE: &str = "https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/contacts.other.readonly";
 pub const CONSOLE_URL: &str = "https://console.cloud.google.com/apis/credentials";
@@ -81,21 +82,23 @@ fn check_granted(requested: &str, granted: &str) -> Result<(), String> {
     let missing: Vec<&str> = requested
         .split_whitespace()
         .filter(|s| !s.ends_with("userinfo.email"))
+        .filter(|s| !s.ends_with("/gmail.modify") || !super::providers::gmail::api::covers_mail(granted))
         .filter(|s| !have.contains(&norm(s)))
         .collect();
     if missing.is_empty() {
         return Ok(());
     }
-    Err(if missing.iter().any(|s| s.starts_with("https://mail.google.com")) {
+    Err(if missing.iter().any(|s| s.ends_with("/gmail.modify") || s.starts_with("https://mail.google.com")) {
         "You didn't give Qamille access to Gmail. Try again and tick the Gmail box on Google's permissions page.".to_string()
     } else {
         "Google didn't grant every permission Qamille asked for. Try again and tick all the boxes on Google's permissions page.".to_string()
     })
 }
 
-fn every_scope() -> String {
+fn every_scope(needed: &str) -> String {
+    let mail = if needed == IMAP_SCOPE { IMAP_SCOPE } else { SCOPE };
     let mut scopes: Vec<&str> = Vec::new();
-    for scope in [SCOPE, CALENDAR_SCOPE, CONTACTS_SCOPE].into_iter().flat_map(str::split_whitespace) {
+    for scope in [mail, CALENDAR_SCOPE, CONTACTS_SCOPE].into_iter().flat_map(str::split_whitespace) {
         if !scopes.contains(&scope) {
             scopes.push(scope);
         }
@@ -177,6 +180,10 @@ fn decode(s: &str) -> String {
 /// `login_hint` makes Google's page start on that account instead of the browser's current one. Without it the person
 /// chooses: asked only for the consent, Google goes on with the account that is already open.
 pub fn auth_url(client_id: &str, redirect: &str, state: &str, challenge: &str, login_hint: &str) -> String {
+    auth_url_for(client_id, redirect, state, challenge, login_hint, SCOPE)
+}
+
+fn auth_url_for(client_id: &str, redirect: &str, state: &str, challenge: &str, login_hint: &str, needed: &str) -> String {
     let prompt = match login_hint.trim() {
         "" => "select_account%20consent".to_string(),
         hint => format!("consent&login_hint={}", encode(hint)),
@@ -185,7 +192,7 @@ pub fn auth_url(client_id: &str, redirect: &str, state: &str, challenge: &str, l
         "{AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt={prompt}",
         encode(client_id),
         encode(redirect),
-        encode(&every_scope()),
+        encode(&every_scope(needed)),
         encode(state),
         encode(challenge)
     )
@@ -300,7 +307,12 @@ pub fn sign_in(client_id: &str, client_secret: &str, needed: &str, login_hint: &
 /// one under `key`, or the mail's, which a sign-in for everything or another computer may have left. Otherwise Google
 /// asks in the browser. The caller keeps the grant (`GoogleGrant::keep`).
 pub fn permission(secrets: &dyn SecretStore, account: &Account, key: &str, needed: &str) -> AppResult<GoogleGrant> {
-    permission_from(TOKEN_URL, secrets, account, key, needed, &|client_id, client_secret| sign_in(client_id, client_secret, needed, &account.email))
+    let mut grant = permission_from(TOKEN_URL, secrets, account, key, needed, &|client_id, client_secret| sign_in(client_id, client_secret, needed, &account.email))?;
+    // A calendar or contacts login with gmail.modify would replace the token that still opens IMAP.
+    if account.remote.keep_folders {
+        grant.mail = false;
+    }
+    Ok(grant)
 }
 
 /// [`permission`] with Google's address and the browser injected (tests).
@@ -402,7 +414,7 @@ fn sign_in_flow(client_id: &str, client_secret: &str, stopped: &dyn Fn() -> bool
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let redirect = format!("http://127.0.0.1:{}", listener.local_addr().map_err(|e| e.to_string())?.port());
     let (state, verifier) = (random_text()?, random_text()?);
-    let page = auth_url(client_id, &redirect, &state, &pkce_challenge(&verifier), login_hint);
+    let page = auth_url_for(client_id, &redirect, &state, &pkce_challenge(&verifier), login_hint, needed);
     set_sign_in_page(Some(page.clone()));
     // Detached: a launcher that never returns must not hold the sign-in before its wait, where
     // the timeout and "Cancel" work.
@@ -426,6 +438,7 @@ pub struct Access {
     token: String,
     scope: String,
     authorization: u64,
+    credential: [u8; 32],
 }
 impl Access {
     pub(super) fn token(&self) -> &str {
@@ -458,7 +471,7 @@ struct Accesses {
     /// How many authorizations have ended, by lower-case address.
     ended: HashMap<String, u64>,
     /// By refresh token, held while one renews: whoever comes meanwhile waits and has the same answer.
-    renewing: HashMap<String, Arc<Mutex<Failed>>>,
+    renewing: HashMap<[u8; 32], Arc<Mutex<Failed>>>,
 }
 static ACCESS_CACHE: LazyLock<Mutex<Accesses>> = LazyLock::new(Default::default);
 
@@ -510,10 +523,12 @@ pub fn access_token(a: &Account) -> Result<String, String> {
 /// when several requests were refused together.
 pub(super) fn access(a: &Account, rejected: Option<&Access>) -> Result<Access, String> {
     let key = address(&a.email);
+    // A login probe can run beside the worker, before its new credential is committed to the vault.
+    let credential: [u8; 32] = Sha256::new().chain_update(&a.oauth_client_id).chain_update([0]).chain_update(&a.password).finalize().into();
     let good = || {
         let accesses = accesses();
         accesses.kept.get(&key)
-            .filter(|(access, until)| Instant::now() < *until && rejected.is_none_or(|refused| refused.token != access.token))
+            .filter(|(access, until)| access.credential == credential && Instant::now() < *until && rejected.is_none_or(|refused| refused.token != access.token))
             .map(|(access, _)| access.clone())
     };
     if let Some(access) = good() {
@@ -523,7 +538,7 @@ pub(super) fn access(a: &Account, rejected: Option<&Access>) -> Result<Access, S
         return Err("Please sign in with Google again.".into());
     }
     let asked = Instant::now();
-    let turn = accesses().renewing.entry(a.password.clone()).or_default().clone();
+    let turn = accesses().renewing.entry(credential).or_default().clone();
     let mut failed = turn.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(access) = good() {
         return Ok(access);
@@ -541,7 +556,7 @@ pub(super) fn access(a: &Account, rejected: Option<&Access>) -> Result<Access, S
         }
     })?;
     let until = Instant::now() + Duration::from_secs(tokens.expires_in.saturating_sub(REFRESH_MARGIN_SECS));
-    let access = Access { token: tokens.access, scope: tokens.scope, authorization };
+    let access = Access { token: tokens.access, scope: tokens.scope, authorization, credential };
     // A sign-in that ended during the renewal has already emptied this place: nothing of it goes back there.
     if access.is_current(&key) {
         accesses().kept.insert(key, (access.clone(), until));
@@ -571,7 +586,7 @@ mod tests {
         assert!(u.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
         assert!(u.contains("client_id=id.apps"));
         assert!(u.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A5000"));
-        let asked = every_scope();
+        let asked = every_scope(SCOPE);
         for scope in [SCOPE, CALENDAR_SCOPE, CONTACTS_SCOPE].into_iter().flat_map(str::split_whitespace) {
             assert_eq!(asked.split(' ').filter(|one| *one == scope).count(), 1, "{scope}");
         }
@@ -606,6 +621,20 @@ mod tests {
     fn a_sign_in_without_the_gmail_box_is_refused_with_the_reason() {
         let e = check_granted(SCOPE, "https://www.googleapis.com/auth/userinfo.email").unwrap_err();
         assert!(e.contains("Gmail") && e.contains("tick"), "{e}");
+    }
+
+    #[test]
+    fn new_logins_request_only_modify_for_mail_and_still_accept_the_old_grant() {
+        let modify = "https://www.googleapis.com/auth/gmail.modify";
+        assert!(every_scope(SCOPE).split_whitespace().any(|scope| scope == modify));
+        assert!(!every_scope(SCOPE).contains("mail.google.com"));
+        assert!(!every_scope(CALENDAR_SCOPE).contains("mail.google.com"));
+        assert!(every_scope(IMAP_SCOPE).contains("https://mail.google.com/"));
+        assert!(!every_scope(IMAP_SCOPE).contains(modify));
+        assert!(covers(modify, SCOPE));
+        assert!(covers("https://mail.google.com/", SCOPE));
+        assert!(!covers(modify, "https://mail.google.com/"));
+        assert!(!covers("https://www.googleapis.com/auth/gmail.readonly", SCOPE));
     }
 
     #[test]
@@ -782,9 +811,10 @@ mod tests {
     #[test]
     fn a_cached_access_token_can_be_forgotten() {
         let email = "Cache.Test@Example.com";
-        let access = Access { token: "AT".into(), scope: String::new(), authorization: 0 };
+        let access = Access { token: "AT".into(), scope: String::new(), authorization: 0, credential: Sha256::digest([0]).into() };
         accesses().kept.insert(email.to_lowercase(), (access.clone(), Instant::now() + Duration::from_secs(600)));
         let account = Account { email: email.into(), ..Default::default() };
+        assert!(access_token(&Account { oauth_client_id: "another-client".into(), ..account.clone() }).is_err());
         assert_eq!(access_token(&account).unwrap(), "AT");
         forget_access_token(" cache.test@example.com ");
         // Nothing cached and no refresh token to renew it with.

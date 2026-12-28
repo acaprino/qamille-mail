@@ -65,7 +65,7 @@ export async function startLive(seed) {
 
 /** Google's page with the boxes of one service only ticked, for a step that starts without the permission of the others. */
 const only = (...parts) => ({ grant: (scopes) => scopes.filter((scope) => [...parts, 'userinfo.email'].some((part) => scope.includes(part))) });
-export const MAIL = only('mail.google.com');
+export const MAIL = only('gmail.modify');
 export const CALENDAR = only('auth/calendar');
 export const CONTACTS = only('auth/contacts');
 

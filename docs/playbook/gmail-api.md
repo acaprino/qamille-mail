@@ -9,6 +9,71 @@ varianti indipendenti. Registrare versione, configurazione, azione, risultato
 osservato, scostamenti, numero di richieste per metodo, byte, tempi e chiamate
 di scrittura. In assenza della funzione o del simulatore segnare la prova bloccata.
 
+## Passaggio automatico
+
+1. Collegare un utente sintetico con il solo `gmail.modify` e le porte IMAP e SMTP chiuse.
+   Verificare che il primo elenco arrivi via API e che l'invio sia registrato una sola volta.
+2. Riaprire un archivio IMAP con un consenso Google completo valido. Verificare il passaggio senza browser,
+   con gli stessi ID locali, e la permanenza su IMAP se il progetto ha disabilitato la Gmail API.
+3. Eseguire `imap --confirm` anche su una casella rimasta su IMAP. Riavviare e verificare che la scelta
+   resti valida. Con `api --confirm` si passa di nuovo alla Gmail API. Verificare separatamente la sospensione.
+
+Le prove di regressione sono in `app/tests/gmail_mailbox/transfer.rs`, `app/tests/services.rs` e
+`desktop/tests/live/`. Il comando qui sotto serve per diagnosi e interventi espliciti.
+
+## Pilota autorizzato
+
+Usare la build Windows verificata, con il consenso del proprietario. Chiudere Qamille
+con **Esci** e fermare i processi MCP che usano lo stesso archivio. Per una prova
+temporanea usare una copia privata e coerente del profilo SQLite e impostare
+`QAMILLE_DATA` sulla copia. L'accesso a Gmail resta reale anche su una copia.
+Su un archivio vecchio un cambio confermato può aggiornare lo schema SQLite.
+Usare un profilo già aggiornato con questa versione per `status` e `probe`.
+Se la build non include il client OAuth che ha autorizzato la casella, fornire al solo processo
+la coppia del [client desktop originale](../oauth-google.md). Con un client assente o diverso
+il rinnovo può fallire già prima della prima richiesta Gmail.
+
+Eseguire `Qamille.exe --gmail-transport <id> <operazione>` con l'ID numerico della
+sola casella scelta. In PowerShell aggiungere `| Out-String` per attendere il
+programma Windows e leggerne l'uscita. Controllare `$LASTEXITCODE` a ogni passaggio.
+
+| Operazione | Controllo |
+| --- | --- |
+| `status` | Stato locale `imap`, `api` o `suspended`. Nessun accesso alla rete. |
+| `probe` | In modalità IMAP verifica anche IMAP e SMTP. Con entrambe le modalità verifica account, permesso effettivo, etichette e al massimo un'intestazione in Inbox via API, senza scritture remote. |
+| `api --confirm` | Verifica Google e passa ad API. Ripetere `status` e `probe`. |
+| `probe --send-to-self` | **Solo con autorizzazione separata e API attiva.** Crea e controlla una bozza sintetica, la invia alla stessa casella con un oggetto diverso e verifica ID Gmail, oggetto finale ed etichetta `SENT`. Atteso `sent` se Gmail conserva il `Message-ID`, `sent_id_changed` se è diverso o manca. Ogni esecuzione crea un nuovo messaggio. |
+| `imap --confirm` | Verifica IMAP e SMTP prima del ritorno. Ripetere `status` e `probe`. Se IMAP è indisponibile, usare `suspend --confirm` per tenere consultabile l'archivio senza rete. |
+
+Il codice di uscita è 0 per il successo, 2 per sintassi errata, 1 per un errore
+operativo. Dopo un errore di invio (in particolare `send_unconfirmed`) fermarsi e verificare Bozze e Inviati in Gmail
+prima di qualsiasi altra prova. Non ripetere l'invio. Con `mailbox_busy` verificare
+prima gli invii pendenti. Il controllo puntuale non sostituisce il confronto G03
+o l'inventario completo. Registrare solo conteggi ed esiti privi di dati personali.
+
+### Esito del 28 dicembre 2026
+
+[`dev-1bd93b6`](https://github.com/acaprino/qamille-mail/releases/tag/dev-1bd93b6) ha superato
+[Verify](https://github.com/acaprino/qamille-mail/actions/runs/52294711926) e le
+[299 prove sull'app Windows](https://github.com/acaprino/qamille-mail/actions/runs/52296230672).
+Il test G06 del primo backoff misura ora 1.000–1.999 ms con l'orologio manuale del simulatore.
+Prima il tempo speso su disco riduceva l'attesa misurata sul runner Windows.
+
+Il pilota autorizzato ha usato una copia privata del profilo e il client desktop originale
+fornito a runtime. Senza quel client le due caselle erano rimaste su IMAP con errore `external`.
+
+| Prova | Risultato osservato |
+| --- | --- |
+| Due caselle OAuth, una alla volta | Accesso IMAP e SMTP, profilo, etichette e lettura API riusciti. Passaggio ad API in 54,7 e 4,9 s. Ritorno a IMAP in 3,6 e 3,4 s. Generazione 0 → 1 → 2 per ciascuna. |
+| Bozza e invio solo a se stessi sulla prima casella | Una creazione, un invio e una sola copia locale con l'oggetto finale. Etichetta `SENT` presente. Esito `sent_id_changed`. Nessun reinvio. |
+| Archivio prima e dopo | Tutti gli ID locali iniziali hanno conservato lo stesso ID Gmail. Zero duplicati per casella. Coda e bozze locali vuote. Profilo installato invariato e copia temporanea rimossa. |
+| Contatori del pilota | 50 richieste riuscite, 483 unità. 72.616 byte API e 248.140 byte IMAP nei rispettivi contatori. |
+
+Il registro API riporta 13 `getProfile`, 11 `labels.list`, 9 `messages.list`, 11 `messages.get(metadata)`,
+2 `history.list` e una richiesta per ciascuno di `drafts.create`, `drafts.get(raw)`,
+`drafts.get(minimal)` e `drafts.send`. Nessuna prova reale di cestino, inventario completo
+o accesso limitato al solo `gmail.modify`. Nessun confronto con la banda misurata da Google.
+
 ## 0. Riferimento iniziale
 
 | ID | Preparazione e azione | Risultato atteso |
@@ -24,6 +89,20 @@ di scrittura. In assenza della funzione o del simulatore segnare la prova blocca
 | G04 | Negare IMAP e SMTP. Provare `gmail.modify`, solo `gmail.metadata`, API disabilitata e profilo diverso da quello collegato. | La modalità API funziona con il primo consenso. Le altre varianti espongono il problema specifico senza ampliare i permessi o associare dati all'account errato. |
 | G05 | Simulare 401 risolto dal rinnovo, 401 ripetuto e 403 per policy. Provare una revoca mentre è in corso una lettura. | Un rinnovo ammesso per la lettura. Alla revoca o al rifiuto persistente si sospende la casella interessata e si scartano risposte tardive. Nessun segreto nei log. |
 | G06 | Inviare un batch da 25 letture `metadata`, produrre un 403 di quota e un 429 con `Retry-After`. Simulare due processi, riavvio e limite di progetto. | Il lotto vale 500 unità secondo la tabella di riferimento. Le attese persistono, si riduce il lotto, il limite utente lascia proseguire le altre caselle compatibili e quello di progetto raggiunge tutte le caselle interessate. |
+
+### Casi di ripresa di G04–G06
+
+Queste varianti di [gmail_api.rs](../../app/tests/gmail_api.rs) usano il registro delle richieste del simulatore e il suo orologio.
+
+| Caso | Condizione | Esito atteso |
+| --- | --- | --- |
+| G04 | Il comando `expire` conserva solo `gmail.metadata` al rinnovo. | Un rinnovo. Qamille rifiuta l'accesso alla casella prima di ripetere `getProfile`. |
+| G04 | Il token non elenca permessi. | Nessun tentativo di passaggio alle API o di apertura di IMAP IDLE. |
+| G05 | Due 401 consecutivi sulle etichette di una casella OAuth ancora su IMAP. | Bozze e alias rispettano la stessa sospensione, senza altri rinnovi. |
+| G05 | Tre intestazioni rispondono con 401, 401 e 200. Al secondo tentativo arrivano 401 e 200. | Si conservano i due risultati riusciti. Il primo ID si ferma dopo un solo rinnovo. |
+| G06 | Un lotto contiene un 429 per due ore sulla casella e un 403 giornaliero sul progetto. | Dopo un'ora ripartono le altre caselle del progetto. La prima aspetta la seconda ora, anche riaprendo il client. |
+| G06 | Un 503 indica `Retry-After: 120`. | Un client riaperto dopo un minuto resta fermo. Dopo due minuti la lettura riesce. |
+| G06 | Prenotare le unità di 200 caselle senza inviare messaggi. | Si può spendere l'ultima unità delle 6.000 della casella e delle 1.200.000 del progetto. La successiva aspetta. Gli altri progetti proseguono. |
 
 ## Prove automatiche
 

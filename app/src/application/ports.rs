@@ -385,6 +385,8 @@ pub trait AttachmentGateway: Send + Sync {
     }
 }
 
+pub(crate) const MISSING_RULE_LABEL: &str = "The label of this rule is missing from this mailbox. Choose another label for the rule.";
+
 #[derive(Clone, Debug)]
 pub enum RemoteAction {
     Seen(bool),
@@ -393,6 +395,8 @@ pub enum RemoteAction {
     /// Takes the message out of the inbox; it stays in the mailbox.
     Archive,
     Label(String),
+    /// A rule may apply a label, but only a person can create it.
+    ExistingLabel(String),
     RemoveLabel(String),
     Spam,
 }
@@ -790,6 +794,10 @@ pub trait GoogleIdentity: Send + Sync {
     }
     /// Asks for every permission Qamille uses; without the mail's it is an error.
     fn sign_in(&self, client_id: &str, client_secret: &str, login_hint: &str) -> AppResult<GoogleGrant>;
+    /// Only a mailbox explicitly kept on IMAP needs the full mail permission again.
+    fn reconnect_imap(&self, client_id: &str, client_secret: &str, email: &str) -> AppResult<GoogleGrant> {
+        self.sign_in(client_id, client_secret, email)
+    }
     /// Ends a sign-in that is waiting for the browser; does nothing when none is.
     fn cancel_sign_in(&self);
     /// The address of the Google page a sign-in waits on, for a browser window that never appeared.

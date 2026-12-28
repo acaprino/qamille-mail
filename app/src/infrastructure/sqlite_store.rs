@@ -44,6 +44,7 @@ use crate::{
         contact_view::Correspondents,
         emails::{Changes, Emails, MessageSource, Parts},
         outbox::Delivery,
+        saved_search::{GRAMMAR, SavedSearch},
         undo::UndoAction,
     },
     model::{
@@ -54,7 +55,7 @@ use rusqlite::{
     Connection, OptionalExtension, Row, TransactionBehavior, params_from_iter,
     types::{FromSql, Type, Value},
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -91,9 +92,7 @@ const SCHEMA_VERSION: u32 = 13;
 /// version 10, but one that is already running would go on writing mail without its conversations.
 const SHARED_VERSION: u32 = 9;
 /// The row of `meta` with the searches the person keeps, a short list read and written whole. A Qamille
-/// that does not know them leaves the row as it is, so it needs no new version. A new kind of condition,
-/// action or state does, here, in `RULES` and in the decisions: one that knows the row and not the kind
-/// could no longer read the store.
+/// that does not know them leaves the row as it is. Keep future entries intact when editing other searches.
 const SAVED_SEARCHES: &str = "saved_searches";
 /// The row of `meta` with the rules of the person, in their order. Their decisions are a table (`rule_store`).
 const RULES: &str = "rules";
@@ -951,7 +950,7 @@ fn without_emails(store: &Store) -> Store {
     let Store {
         outbox, cache_removals, storage_maintenance_pending, storage_index_rebuild_required,
         undo_actions, accounts, emails: _, drafts, events, meetings, settings, next_id, signatures,
-        saved_searches, rules, rule_decisions,
+        saved_searches, rules, rule_decisions, rules_unavailable,
     } = store;
     Store {
         outbox: outbox.clone(),
@@ -969,6 +968,7 @@ fn without_emails(store: &Store) -> Store {
         signatures: signatures.clone(),
         saved_searches: saved_searches.clone(),
         rules: rules.clone(),
+        rules_unavailable: *rules_unavailable,
         rule_decisions: rule_decisions.clone(),
     }
 }
@@ -1459,7 +1459,6 @@ pub(super) fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
         due: c.get()?,
         assigned_to: c.get()?,
         attachments: Vec::new(),
-        attachments_unknown: false,
         classified: c.get()?,
         returned_at: c.get()?,
         bulk: c.get()?,
@@ -1473,6 +1472,7 @@ pub(super) fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
         remote_thread: c.get()?,
         remote_labels: c.json()?,
         remote_generation: c.get()?,
+        attachments_unknown: c.get()?,
     })
 }
 
@@ -1718,6 +1718,43 @@ fn select<T>(
     rows.collect::<Result<Vec<_>, _>>().map_err(db)
 }
 
+/// Keep the name and identity of a future search, but never run a partial interpretation of it.
+fn read_searches(document: &str) -> AppResult<Vec<SavedSearch>> {
+    let rows: Vec<serde_json::Value> = serde_json::from_str(document)?;
+    rows.into_iter().map(|row| {
+        if let Ok(search) = SavedSearch::deserialize(&row) {
+            return Ok(search);
+        }
+        let id = row["id"].as_u64().ok_or_else(|| AppError::storage("Saved search has no identity"))?;
+        Ok(SavedSearch {
+            id,
+            revision: row["revision"].as_u64().unwrap_or_default(),
+            name: row["name"].as_str().unwrap_or_default().into(),
+            grammar: u32::MAX,
+            ..Default::default()
+        })
+    }).collect()
+}
+
+fn write_searches(connection: &Connection, before: &[SavedSearch], searches: &[SavedSearch]) -> AppResult<()> {
+    let mut rows = searches.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?;
+    if before.iter().any(|search| search.grammar > GRAMMAR) {
+        let document = meta(connection, SAVED_SEARCHES)?.ok_or_else(|| AppError::storage("Saved searches are missing"))?;
+        let originals: Vec<serde_json::Value> = serde_json::from_str(&document)?;
+        let mut future: HashMap<_, _> = before.iter().zip(originals)
+            .filter(|(old, _)| old.grammar > GRAMMAR).map(|(old, row)| (old.id, (old, row))).collect();
+        for (search, row) in searches.iter().zip(&mut rows) {
+            if let Some((old, original)) = future.remove(&search.id) {
+                if search != old {
+                    return Err(AppError::validation(crate::domain::saved_search::NEWER));
+                }
+                *row = original;
+            }
+        }
+    }
+    put_meta(connection, SAVED_SEARCHES, &serde_json::to_string(&rows)?)
+}
+
 /// Everything but the messages, as it is on disk.
 fn read_rest(connection: &Connection) -> AppResult<Store> {
     let meta: HashMap<String, String> = {
@@ -1745,13 +1782,23 @@ fn read_rest(connection: &Connection) -> AppResult<Store> {
         None => Settings::default(),
     };
     let saved_searches = match meta.get(SAVED_SEARCHES) {
-        Some(document) => serde_json::from_str(document)
-            .map_err(|e| AppError::storage(format!("Saved searches cannot be read: {e}")))?,
+        Some(document) => read_searches(document)?,
         None => Vec::new(),
     };
-    let rules = match meta.get(RULES) {
-        Some(document) => serde_json::from_str(document).map_err(|e| AppError::storage(format!("Rules cannot be read: {e}")))?,
-        None => Vec::new(),
+    let rules = serde_json::from_str(meta.get(RULES).map_or("[]", String::as_str));
+    let (rules, rule_decisions, rules_unavailable) = match (rules, rule_store::read(connection)?) {
+        (Ok(rules), Some(decisions)) => (rules, decisions, false),
+        _ => (Vec::new(), Vec::new(), true),
+    };
+    // An orphaned queue entry would otherwise be carried out as a manual action. Leave it on disk.
+    let undo_actions = if rules_unavailable {
+        let sql = format!("SELECT {} FROM undo_actions WHERE id NOT IN
+            (SELECT undo_id FROM rule_decisions WHERE undo_id IS NOT NULL) ORDER BY seq", UNDO_ACTIONS.cols.join(", "));
+        let mut statement = connection.prepare_cached(&sql).map_err(db)?;
+        statement.query_map([], |row| undo_from(&mut Cur::new(row))).map_err(db)?
+            .collect::<Result<Vec<_>, _>>().map_err(db)?
+    } else {
+        select(connection, &UNDO_ACTIONS, undo_from)?
     };
 
     let cache_removals = {
@@ -1770,7 +1817,7 @@ fn read_rest(connection: &Connection) -> AppResult<Store> {
         cache_removals,
         storage_maintenance_pending: flag("storage_maintenance_pending"),
         storage_index_rebuild_required: flag("storage_index_rebuild_required"),
-        undo_actions: select(connection, &UNDO_ACTIONS, undo_from)?,
+        undo_actions,
         accounts: select(connection, &ACCOUNTS, account_from)?,
         emails: Emails::new(),
         drafts: select(connection, &DRAFTS, draft_from)?,
@@ -1781,7 +1828,8 @@ fn read_rest(connection: &Connection) -> AppResult<Store> {
         signatures: select(connection, &SIGNATURES, signature_from)?,
         saved_searches,
         rules,
-        rule_decisions: rule_store::read(connection)?,
+        rule_decisions,
+        rules_unavailable,
     })
 }
 
@@ -1920,6 +1968,15 @@ fn write_children(
 ) -> AppResult<bool> {
     let existing = previous.is_some();
     let mut written = false;
+    if previous.is_some_and(|old| old.attachments_unknown) != email.attachments_unknown {
+        let sql = if email.attachments_unknown {
+            "INSERT INTO missing_file_lists (email_id) VALUES (?1)"
+        } else {
+            "DELETE FROM missing_file_lists WHERE email_id = ?1"
+        };
+        connection.prepare_cached(sql).and_then(|mut s| s.execute([id])).map_err(db)?;
+        written = true;
+    }
     if previous.is_none_or(|old| old.labels != email.labels) {
         written = true;
         if existing {
@@ -2034,8 +2091,11 @@ fn write_store(
     let Store {
         outbox, cache_removals, storage_maintenance_pending, storage_index_rebuild_required,
         undo_actions, accounts, emails: _, drafts, events, meetings, settings, next_id, signatures,
-        saved_searches, rules, rule_decisions,
+        saved_searches, rules, rule_decisions, rules_unavailable: _,
     } = new;
+    if old.rules_unavailable {
+        rule_store::protect(connection, old, new)?;
+    }
 
     // The per-table write sets double as the cross-process change feed's
     // payload (Task 4.3): what this transaction touched is what the other
@@ -2079,7 +2139,7 @@ fn write_store(
             .map_err(db)?;
     }
     if *saved_searches != old.saved_searches {
-        put_meta(connection, SAVED_SEARCHES, &serde_json::to_string(saved_searches)?)?;
+        write_searches(connection, &old.saved_searches, saved_searches)?;
     }
     if *rules != old.rules {
         put_meta(connection, RULES, &serde_json::to_string(rules)?)?;

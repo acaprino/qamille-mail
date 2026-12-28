@@ -17,6 +17,8 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
 };
 
+pub const UNAVAILABLE: &str = "This version cannot read all rules. Rules are paused. Update Qamille to use them.";
+
 /// How much earlier than a rule was switched on a message may have been received and still be new: the
 /// clocks of the provider and of this computer differ. What was already here is left out by `after_id`.
 const SLACK_SECS: i64 = 15 * 60;
@@ -36,7 +38,7 @@ const STOPPED: u64 = 0;
 const TAKEN_BACK: u64 = u64::MAX;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Condition {
     /// The exact address.
     From { value: String },
@@ -77,7 +79,7 @@ fn mailbox(address: &str) -> String {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RuleAction {
     Label { label: String },
     Seen,
@@ -129,6 +131,7 @@ impl RuleAction {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+#[serde(deny_unknown_fields)]
 pub struct Rule {
     #[serde(default)]
     pub id: u64,
@@ -821,6 +824,8 @@ pub struct Listed {
     pub id: u64,
     /// When the provider received it.
     pub received: i64,
+    /// A sync on this computer after which the provider says it arrived.
+    pub new_since: Option<i64>,
     /// Without its structure (`Email::attachments_unknown`).
     pub files_unknown: bool,
 }
@@ -860,15 +865,17 @@ pub fn receive(store: &mut Store, account_id: u32, listed: &[Listed], arrived: &
             if email.account_id != account_id || email.folder != "Inbox" {
                 continue;
             }
-            let at = match (waiting.get(&email.id), listed.get(&email.id)) {
-                (Some(index), _) => store.rule_decisions[*index].at,
-                (None, Some(row)) => row.received,
+            let (at, new_since) = match (waiting.get(&email.id), listed.get(&email.id)) {
+                (Some(index), _) => (store.rule_decisions[*index].at, None),
+                (None, Some(row)) => (row.received, row.new_since),
                 // A message that the history or the search index wrote has no moment of receipt.
-                (None, None) => email.date,
+                (None, None) => (email.date, None),
             };
             if at < now - NEW_SECS {
                 continue;
             }
+            // Only the provider's clock gets the slack. Keep that same cutoff if the decision waits for files.
+            let at = new_since.map_or(at, |since| at.max(since.saturating_sub(SLACK_SECS)));
             let known = files_known(&email, listed.get(&email.id).is_none_or(|row| row.files_unknown));
             let fit: Vec<&Rule> = rules.iter().filter(|rule| rule.after_id < email.id && at >= rule.activated_at - SLACK_SECS).collect();
             let first = (0..fit.len()).find_map(|index| outlook(&fit, index, &email, known).map(|(effect, _)| (fit[index].clone(), effect)));

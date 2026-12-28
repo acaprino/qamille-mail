@@ -38,9 +38,13 @@ export default [
     await app.button('Collega un account Google').click();
     // Only the mail: the areas of the calendar and of the contacts, that may run after this step alone, start without theirs.
     const page = await app.approve(ME, MAIL);
+    assert.ok(page.searchParams.get('scope').split(' ').includes('https://www.googleapis.com/auth/gmail.modify'));
+    assert.ok(!page.searchParams.get('scope').includes('mail.google.com'));
     assert.equal(page.searchParams.get('access_type'), 'offline');
     assert.equal(page.searchParams.get('prompt'), 'select_account consent');
     await app.row('Benvenuta in studio').first().waitFor({ timeout: 60000 });
+    assert.ok(app.google.gmail.log.some((entry) => entry.method === 'messages.list' && entry.email === ME));
+    assert.equal(app.google.imapLog.length, 0, 'gmail.modify needs no IMAP');
     assert.deepEqual(await accounts(app), [ME]);
   }],
   ['Un nuovo accesso con tutte le caselle apre calendario e rubrica, senza un’altra pagina di Google', async (app) => {
@@ -187,7 +191,8 @@ export default [
     await again.waitFor({ timeout: 60000 });
     arrives(app, 'Dopo il nuovo accesso');
     await again.click();
-    const page = await app.approve(ME, MAIL);
+    // A previous full grant is still valid. The inbox tests also exercise IDLE as a signal for the History API.
+    const page = await app.approve(ME, { grant: (scopes) => [...MAIL.grant(scopes), 'https://mail.google.com/'] });
     assert.equal(page.searchParams.get('login_hint'), ME);
     assert.equal(page.searchParams.get('prompt'), 'consent');
     await again.waitFor({ state: 'hidden', timeout: 60000 });

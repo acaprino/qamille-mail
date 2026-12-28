@@ -14,12 +14,14 @@ mod sending;
 pub use gateway::ApiGateway;
 pub use ledger::Urgency;
 pub use method::Method;
+pub(crate) use method::covers_mail;
 pub(super) use refusal::asks_to_wait;
 pub(super) use sending::can_go_later;
 
 use super::gmail_downloads::{Budget, Meter, PAUSED, UNAVAILABLE};
 use crate::application::{AppError, AppResult};
 use crate::infrastructure::oauth::{self, Access};
+use crate::infrastructure::refused_sign_in;
 use crate::model::{Account, Store};
 use ledger::{Ledger, Payer, Turn};
 use refusal::Refusal;
@@ -207,9 +209,6 @@ impl GmailApi {
         self.profile(call).map(drop)
     }
     fn profile(&self, call: &Call) -> AppResult<Value> {
-        if !method::covers_mail(self.access(call, Method::Profile, None)?.scope()) {
-            return Err(Refusal::Permission.error(0));
-        }
         let profile = self.read(call, Method::Profile, "/profile")?;
         if !profile["emailAddress"].as_str().is_some_and(|address| same_mailbox(address, &call.account.email)) {
             return Err(AppError::new("gmail_account_mismatch", "Google opened a different mailbox from this account. Sign in again with the address of this account."));
@@ -242,6 +241,10 @@ impl GmailApi {
         let mut progress = Progress::default();
         loop {
             let access = self.access(call, method, progress.rejected.as_ref())?;
+            // Even metadata alone opens getProfile. Check the actual grant again after a 401.
+            if method == Method::Profile && !method::covers_mail(access.scope()) {
+                return Err(Refusal::Permission.error(0));
+            }
             self.pay(call, &[method])?;
             match self.ask(call, &access, &request) {
                 Ok(answer) => return Ok(answer),
@@ -320,8 +323,9 @@ impl GmailApi {
             let mut batch = flight();
             let refusal = match self.ask(call, &access, &request) {
                 Ok(answer) => {
-                    let (found, refusal) = self.parts(&answer, size)?;
-                    if !found.is_empty() {
+                    let (found, refusal) = self.parts(call, &answer, size)?;
+                    // A successful neighbour does not give a refused part another renewal or retry.
+                    if refusal.is_none() {
                         progress = Progress::default();
                     }
                     let came: Vec<usize> = found.iter().map(|(at, _)| waiting[*at]).collect();
@@ -329,7 +333,7 @@ impl GmailApi {
                         each(waiting[at], message);
                     }
                     waiting.retain(|index| !came.contains(index));
-                    refusal.map(|refusal| self.held(call, refusal))
+                    refusal
                 }
                 Err(refusal) => Some(refusal),
             };
@@ -344,7 +348,7 @@ impl GmailApi {
 
     /// What came of the `asked` parts of a batch, by their place in it. What is left to do is said by the heaviest
     /// refusal; a part that did not come back is asked again too.
-    fn parts(&self, answer: &Answer, asked: usize) -> AppResult<(Vec<(usize, Option<Value>)>, Option<Refusal>)> {
+    fn parts(&self, call: &Call, answer: &Answer, asked: usize) -> AppResult<(Vec<(usize, Option<Value>)>, Option<Refusal>)> {
         let parts = batch::decode(&answer.kind, &answer.body).ok_or_else(|| AppError::external("Gmail sent an answer that cannot be read"))?;
         let mut found: Vec<(usize, Option<Value>)> = Vec::new();
         let mut refusal: Option<Refusal> = None;
@@ -359,7 +363,13 @@ impl GmailApi {
             }
             match refusal::read(part.status, |name| part.header(name), &part.body, self.clock.now()) {
                 Refusal::Missing => found.push((part.index, None)),
-                one => if refusal.as_ref().is_none_or(|heaviest| heaviest.weight() < one.weight()) { refusal = Some(one) },
+                one => {
+                    // A project pause can end before a mailbox pause in the same batch.
+                    let one = self.held(call, one);
+                    if refusal.as_ref().is_none_or(|heaviest| heaviest.weight() < one.weight()) {
+                        refusal = Some(one);
+                    }
+                }
             }
         }
         let left_out = (found.len() < asked).then(|| Refusal::Passing { until: None, reason: "Gmail left out part of its answer".into() });
@@ -372,7 +382,17 @@ impl GmailApi {
         if call.account.oauth_client_id.is_empty() {
             return Err(AppError::new("sign_in_required", "Reconnect using Google OAuth to synchronize cloud drafts"));
         }
-        let access = oauth::access(call.account, rejected).map_err(oauth::provider_error)?;
+        // Before the move, drafts, labels and aliases share the OAuth refusal, but IMAP alone can be disabled.
+        let legacy = !call.account.by_identity() && method != Method::Profile;
+        if legacy && refused_sign_in::held(call.account).as_deref() == Some(oauth::SIGN_IN_EXPIRED) {
+            return Err(Refusal::Token.error(0));
+        }
+        let access = oauth::access(call.account, rejected).map_err(|message| {
+            if legacy && message == oauth::SIGN_IN_EXPIRED {
+                refused_sign_in::record(call.account, message.clone());
+            }
+            oauth::provider_error(message)
+        })?;
         if method.allowed_by(access.scope()) { Ok(access) } else { Err(Refusal::Permission.error(0)) }
     }
 
@@ -391,12 +411,20 @@ impl GmailApi {
         })
     }
 
-    /// Writes down the pause of a limit, and gives it the time when it ends.
-    fn held(&self, call: &Call, refusal: Refusal) -> Refusal {
-        let Refusal::Limit { of, daily, until } = refusal else { return refusal };
+    /// Keep a 503 with Retry-After distinct from a quota refusal: a write may already have succeeded.
+    fn held(&self, call: &Call, mut refusal: Refusal) -> Refusal {
+        let (of, daily, until) = match &mut refusal {
+            Refusal::Limit { of, daily, until } => (*of, *daily, until),
+            Refusal::Passing { until, .. } if until.is_some() => (refusal::Limited::Mailbox, false, until),
+            _ => return refusal,
+        };
         let now = self.clock.now();
-        let until = self.ledger().pause(&Payer::of(call.account), of, daily, until, now).unwrap_or_else(|_| until.unwrap_or(now + ledger::backoff(1)));
-        Refusal::Limit { of, daily, until: Some(until) }
+        let end = self.ledger().pause(&Payer::of(call.account), of, daily, *until, now).unwrap_or_else(|_| {
+            eprintln!("Gmail API: a pause could not be saved");
+            until.unwrap_or(now + ledger::backoff(1))
+        });
+        *until = Some(end);
+        refusal
     }
 
     fn send(&self, call: &Call, access: &Access, request: &Request) -> Result<Answer, Refusal> {
@@ -464,6 +492,9 @@ impl GmailApi {
             // Google refuses a token it has just given: this sign-in is over, for whoever is still waiting too.
             Refusal::Token => {
                 oauth::forget_access(&call.account.email);
+                if !call.account.by_identity() {
+                    refused_sign_in::record(call.account, oauth::SIGN_IN_EXPIRED.into());
+                }
                 return Err(over());
             }
             Refusal::Limit { .. } | Refusal::Passing { .. } if progress.repeats < call.repeats() => progress.repeats += 1,

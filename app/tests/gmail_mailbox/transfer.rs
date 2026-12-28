@@ -46,6 +46,151 @@ fn kept(app: &App, account: &Account) -> (Value, Vec<Email>) {
 // G22
 
 #[test]
+fn automatic_transfer_keeps_the_archive_and_honours_the_explicit_way_after_restart() {
+    alone("transfer::automatic_transfer_keeps_the_archive_and_honours_the_explicit_way_after_restart", || {
+        let bench = Bench::new();
+        let [alba, bice] = ["alba", "bice"].map(|name| bench.person(name, &["mail"]));
+        let password = bench.with_password("dora", false);
+        let pec = bench.with_password("studio", true);
+        let accounts = [&alba, &bice, &password, &pec];
+        let app = App::new(&bench, &accounts);
+        arrive(&alba, "Prima", json!({}));
+        app.sync(&alba);
+        let id = app.row(&alba, "Prima").id;
+        app.mail.sync_connected(alba.id).unwrap();
+        assert!(app.account(&alba).by_identity());
+        app.mail.sync_connected(alba.id).unwrap();
+        assert_eq!(app.account(&alba).remote.generation, 1);
+        assert_eq!(app.row(&alba, "Prima").id, id);
+        assert_eq!(app.rows(&alba).len(), 1);
+        assert!(!app.account(&bice).by_identity());
+        for account in [&alba, &bice] {
+            qamille::infrastructure::providers::gmail::command::Command::parse(&[
+                account.id.to_string(), "imap".into(), "--confirm".into(),
+            ]).unwrap().run(app.context.clone()).unwrap();
+        }
+        drop(app);
+        let app = App::new(&bench, &accounts);
+        bench.state();
+        for account in accounts {
+            app.mail.sync_connected(account.id).unwrap();
+            assert_eq!(app.account(account).transport(), Transport::Folders);
+        }
+        assert!(bench.requests().is_empty());
+        app.mail.move_to(bice.id, Transport::Identities).unwrap();
+        assert!(app.account(&bice).by_identity());
+    });
+}
+
+#[test]
+fn a_disabled_api_keeps_working_folders_and_a_different_profile_is_never_imported() {
+    alone("transfer::a_disabled_api_keeps_working_folders_and_a_different_profile_is_never_imported", || {
+        let bench = Bench::new();
+        let alba = bench.person_in(900, "alba", &["mail"]);
+        let bice = bench.person("bice", &["modify"]);
+        let app = App::new(&bench, &[&alba, &bice]);
+        arrive(&alba, "Ancora IMAP", json!({}));
+        google().order(json!({"do": "disable", "project": "900"}));
+        assert!(app.mail.sync_connected(alba.id).unwrap().errors.is_empty());
+        assert!(app.row(&alba, "Ancora IMAP").uid.is_some());
+        bench.state();
+        assert!(app.mail.sync_connected(alba.id).unwrap().errors.is_empty());
+        assert!(bench.requests().is_empty(), "a permanent refusal is not retried on each IMAP signal");
+        google().order(json!({"do": "profile", "email": bice.email, "shown": "altra@example.invalid"}));
+        assert_eq!(app.mail.sync_connected(bice.id).err().unwrap().code, "gmail_account_mismatch");
+        for account in [&alba, &bice] {
+            assert_eq!(app.account(account).remote.generation, 0);
+            assert_eq!(app.account(account).transport(), Transport::Folders);
+        }
+    });
+}
+
+#[test]
+fn a_revoked_grant_during_automatic_transfer_offers_reconnect_without_changing_transport() {
+    alone("transfer::a_revoked_grant_during_automatic_transfer_offers_reconnect_without_changing_transport", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["mail"]);
+        let app = App::new(&bench, &[&alba]);
+        google().order(json!({"do": "revoke", "email": alba.email}));
+        assert_eq!(app.mail.sync_connected(alba.id).err().unwrap().code, "sign_in_expired");
+        assert_eq!(app.account(&alba).transport(), Transport::Folders);
+        assert!(app.mail.sync_status().accounts.iter().any(|a| a.account_id == alba.id && a.needs_reconnect));
+    });
+}
+
+#[test]
+fn the_renewed_grant_decides_if_the_last_imap_sync_is_allowed() {
+    alone("transfer::the_renewed_grant_decides_if_the_last_imap_sync_is_allowed", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["mail", "modify"]);
+        let bice = bench.person("bice", &["mail", "metadata"]);
+        let app = App::new(&bench, &[&alba, &bice]);
+        for (account, scope) in [(&alba, "modify"), (&bice, "metadata")] {
+            app.context.mail.check_login(&over_api(account.clone())).unwrap();
+            google().order(json!({"do": "expire", "email": account.email, "scopes": [format!("https://www.googleapis.com/auth/gmail.{scope}")]}));
+            let before = bench.state()["connections"].clone();
+            let synced = app.mail.sync_connected(account.id);
+            if scope == "modify" {
+                assert!(synced.unwrap().errors.is_empty());
+                assert!(app.account(account).by_identity());
+            } else {
+                assert_eq!(synced.err().unwrap().code, "gmail_permission_missing");
+                assert!(!app.account(account).by_identity());
+            }
+            assert_eq!(bench.state()["connections"], before);
+        }
+    });
+}
+
+#[test]
+fn a_full_grant_with_imap_closed_reads_the_first_inbox_page_over_the_api() {
+    alone("transfer::a_full_grant_with_imap_closed_reads_the_first_inbox_page_over_the_api", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["mail"]);
+        let app = App::new(&bench, &[&alba]);
+        arrive(&alba, "Prima pagina", json!({}));
+        google().order(json!({"do": "mail", "open": false}));
+        assert!(app.mail.sync_connected(alba.id).unwrap().errors.is_empty());
+        assert!(app.account(&alba).by_identity());
+        assert_eq!(app.row(&alba, "Prima pagina").subject, "Prima pagina");
+    });
+}
+
+#[test]
+fn a_concurrent_credential_replacement_discards_the_old_cursor() {
+    alone("transfer::a_concurrent_credential_replacement_discards_the_old_cursor", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["mail"]);
+        let app = App::new(&bench, &[&alba]);
+        hold("AUTHENTICATE");
+        std::thread::scope(|scope| {
+            let moving = scope.spawn(|| app.mail.sync_connected(alba.id));
+            until("the previous token is in flight", || bench.state()["held"] == 1);
+            app.context.secrets.set(&alba.credential_key(), "another-test-token").unwrap();
+            release();
+            assert_eq!(moving.join().unwrap().err().unwrap().code, "mailbox_moved");
+        });
+        assert_eq!(app.account(&alba).remote.generation, 0);
+    });
+}
+
+#[test]
+fn automatic_transfer_with_modify_never_opens_folders_or_submission() {
+    alone("transfer::automatic_transfer_with_modify_never_opens_folders_or_submission", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["modify"]);
+        let app = App::new(&bench, &[&alba]);
+        arrive(&alba, "In arrivo", json!({}));
+        google().order(json!({"do": "mail", "open": false}));
+        let before = bench.state()["connections"].clone();
+        assert!(app.mail.sync_connected(alba.id).unwrap().errors.is_empty());
+        assert!(app.account(&alba).by_identity());
+        assert_eq!(app.row(&alba, "In arrivo").subject, "In arrivo");
+        assert_eq!(bench.state()["connections"], before);
+    });
+}
+
+#[test]
 fn one_mailbox_moves_with_what_waits_and_the_others_stay_as_they_are() {
     alone("transfer::one_mailbox_moves_with_what_waits_and_the_others_stay_as_they_are", || {
         let bench = Bench::new();
@@ -69,6 +214,8 @@ fn one_mailbox_moves_with_what_waits_and_the_others_stay_as_they_are() {
         // What is at the provider belongs to the way it took.
         app.undo.queue_mail(second.id, "archive".into(), None).unwrap();
         app.change(|store| store.undo_actions[0].status = UndoStatus::Committing);
+        app.mail.sync_connected(alba.id).unwrap();
+        assert!(!app.account(&alba).by_identity());
         assert_eq!(app.mail.move_to(alba.id, Transport::Identities).unwrap_err().code, "mailbox_busy");
         app.change(|store| store.undo_actions[0].status = UndoStatus::Pending);
 
@@ -196,6 +343,10 @@ fn back_over_imap_every_message_is_found_again_and_an_uncertain_send_is_not_repe
         app.change(|store| store.outbox[0].status = DeliveryStatus::Sending);
         assert_eq!(app.mail.move_to(alba.id, Transport::Folders).unwrap_err().code, "mailbox_busy");
         app.change(|store| store.outbox[0].status = DeliveryStatus::Unknown);
+        let command = qamille::infrastructure::providers::gmail::command::Command::parse(&[
+            alba.id.to_string(), "imap".into(), "--confirm".into(),
+        ]).unwrap();
+        assert_eq!(command.run(app.context.clone()).unwrap_err().code, "mailbox_busy");
         app.mail.move_to(alba.id, Transport::Folders).unwrap();
         let own = app.account(&alba);
         assert_eq!((own.transport(), own.remote.generation, own.remote.cursor.as_str(), own.history.complete), (Transport::Folders, 2, "", false));
@@ -254,6 +405,7 @@ fn a_mailbox_that_imap_does_not_open_can_only_be_suspended_and_stays_readable() 
         drop(app);
         let app = App::new(&bench, &[&alba]);
         assert!(app.mail.sync_account(alba.id).is_err());
+        assert!(app.mail.sync_connected(alba.id).is_err());
         assert!(!app.mail.backfill(alba.id).unwrap() && !app.indexer.step().unwrap());
         assert_eq!(app.mail.list(MailQuery { folder: "Inbox".into(), limit: 10, ..Default::default() }).unwrap().items.len(), 2);
         assert_eq!(app.mail.read(app.row(&alba, "Letta").id).unwrap().body.trim(), "Il testo di prima");
@@ -363,4 +515,88 @@ fn a_passage_cut_while_the_contents_come_goes_on_and_loses_nothing() {
 }
 fn only_reads(requests: &[Value]) {
     assert!(writes(requests).is_empty(), "{:?}", writes(requests));
+}
+
+#[test]
+fn the_local_command_changes_one_google_login_and_sends_only_when_asked() {
+    use qamille::infrastructure::providers::gmail::command::Command;
+    alone("transfer::the_local_command_changes_one_google_login_and_sends_only_when_asked", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["mail"]);
+        let bice = bench.person("bice", &["mail"]);
+        let password = bench.with_password("dora", false);
+        let pec = bench.with_password("studio", true);
+        let status = || Command::parse(&[alba.id.to_string(), "status".into()]).unwrap().in_workspace();
+        assert_eq!(status().unwrap_err().code, "not_found");
+        assert!(!bench.root.join("ui.lock").exists() && !bench.root.join("workspace-engine.lock").exists());
+        let app = App::new(&bench, &[&alba, &bice, &password, &pec]);
+        assert_eq!(status().unwrap_err().code, "workspace_busy");
+        let run = |account: &Account, action: &str| {
+            let mut args = vec![account.id.to_string()];
+            args.extend(action.split_whitespace().map(str::to_owned));
+            Command::parse(&args)?.run(app.context.clone())
+        };
+        for bad in ["", "all api --confirm", "0 api --confirm", "1 api", "1 imap", "1 api --confirm extra",
+            "1 probe --send-to-self extra", "1 test-to-self", "1 --mcp", "1 api --send-to-self", "+1 status", "4294967296 status"] {
+            assert!(Command::parse(&bad.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).is_err(), "{bad}");
+        }
+        assert_eq!(run(&alba, "status").unwrap(), "imap");
+        assert_eq!(run(&Account { id: u32::MAX, ..alba.clone() }, "api --confirm").unwrap_err().code, "not_found");
+        for account in [&password, &pec] {
+            assert_eq!(run(account, "api --confirm").unwrap_err().code, "unsupported_capability");
+        }
+        assert!(run(&alba, "probe --send-to-self").is_err());
+        assert!(bench.requests().is_empty());
+        assert_eq!(run(&alba, "probe").unwrap(), "imap");
+        assert_eq!(run(&alba, "api --confirm").unwrap(), "api");
+        assert_eq!(run(&alba, "probe").unwrap(), "api");
+        assert_eq!(run(&alba, "api --confirm").unwrap(), "api");
+        assert_eq!(app.account(&alba).remote.generation, 1);
+        let before = bench.state();
+        assert!(before["outbox"].as_array().unwrap().is_empty());
+        only_reads(requests(&before));
+        assert_eq!(run(&alba, "probe --send-to-self").unwrap(), "sent");
+        let state = bench.state();
+        let sent = state["outbox"].as_array().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["to"], json!([alba.email]));
+        assert_eq!(sent[0]["via"], "api");
+        assert_eq!(writes(requests(&state)), ["drafts.create", "drafts.send"]);
+        assert_eq!(run(&alba, "imap --confirm").unwrap(), "imap");
+        assert_eq!(run(&alba, "status").unwrap(), "imap");
+        assert_eq!(run(&alba, "probe").unwrap(), "imap");
+        assert_eq!(app.account(&alba).remote.generation, 2);
+        for account in [&bice, &password, &pec] {
+            assert_eq!(app.account(account).remote.generation, 0);
+        }
+        drop(app);
+        assert_eq!(status().unwrap(), "imap");
+    });
+}
+
+#[test]
+fn the_local_command_refuses_partial_access_and_does_not_repeat_a_lost_send() {
+    use qamille::infrastructure::providers::gmail::command::Command;
+    alone("transfer::the_local_command_refuses_partial_access_and_does_not_repeat_a_lost_send", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["readonly"]);
+        let bice = over_api(bench.person("bice", &["modify"]));
+        let app = App::new(&bench, &[&alba, &bice]);
+        let run = |account: &Account, op: &str, flag: &str| {
+            Command::parse(&[account.id.to_string(), op.into(), flag.into()])?.run(app.context.clone())
+        };
+        assert_eq!(run(&alba, "api", "--confirm").unwrap_err().code, "gmail_permission_missing");
+        assert_eq!(app.account(&alba).remote.generation, 0);
+        bench.fail(&bice, "drafts.send", json!({"lost": true}));
+        assert_eq!(run(&bice, "probe", "--send-to-self").unwrap_err().code, "send_unconfirmed");
+        let state = bench.state();
+        assert_eq!(writes(requests(&state)), ["drafts.create", "drafts.send"]);
+        assert_eq!(state["outbox"].as_array().unwrap().len(), 1);
+        google().order(json!({"do": "limits", "ownIds": true}));
+        assert_eq!(run(&bice, "probe", "--send-to-self").unwrap(), "sent_id_changed");
+        assert_eq!(run(&bice, "suspend", "--confirm").unwrap(), "suspended");
+        bench.state();
+        assert!(run(&bice, "probe", "--send-to-self").is_err());
+        assert!(bench.requests().is_empty());
+    });
 }

@@ -10,7 +10,7 @@ Specifica funzionale e tecnica · 27 dicembre 2026
 | --- | --- | --- | --- |
 | Google OAuth con `gmail.modify` | Gmail API | `messages.send` oppure `drafts.send` | History API su timer, avvio, ritorno della rete e richiesta manuale |
 | Google OAuth già autorizzato per `https://mail.google.com/` e migrato | Gmail API | Stessa coda API | Come sopra, con segnale IMAP IDLE facoltativo quando disponibile |
-| Google OAuth ancora sul percorso precedente | IMAP e servizi API già attivi per bozze, alias ed etichette | SMTP o invio della bozza remota | Sincronizzazione precedente fino al passaggio esplicito |
+| Google OAuth ancora sul percorso precedente | IMAP e servizi API già attivi per bozze, alias ed etichette | SMTP o invio della bozza remota | Sincronizzazione precedente finché il passaggio è rinviato o IMAP è scelto esplicitamente |
 | Gmail con password per app | IMAP con estensioni Gmail | SMTP | IMAP IDLE e recupero periodico secondo capacità |
 | PEC | Adapter PEC del gestore | SMTP secondo il gestore | Percorso PEC invariato |
 
@@ -256,8 +256,10 @@ richiede una verifica separata di consenso e condizioni Google applicabili.
 ## 9. Che cosa è attuato
 
 I passi da 0 a 7 del [piano](../superpowers/plans/2026-12-27-gmail-api.md) sono nel codice e provati sul simulatore.
-**Nella versione distribuita nessuna casella è sul nuovo trasporto e nessuna impostazione lo attiva.** Il client comune
-serve già bozze, alias ed etichette di tutti gli account OAuth. Le scelte che la specifica lasciava aperte sono queste.
+**Passaggio automatico dopo l'accesso Google.** Un account nuovo usa subito le API. Il processo di
+sincronizzazione della singola casella verifica gli account esistenti all'avvio e dopo la riconnessione.
+Il [comando locale](../playbook/gmail-api.md#pilota-autorizzato) mantiene la precedenza per sospensione e ritorno
+a IMAP. La scelta è salvata nello stato della casella. Le caselle con password per app e le PEC restano invariate.
 
 ### Client, quote e pause
 
@@ -326,13 +328,13 @@ serve già bozze, alias ed etichette di tutti gli account OAuth. Le scelte che l
 
 ### Passaggio, ritorno e sospensione
 
-`MailService::move_to` sposta una casella fra cartelle IMAP, API e sospensione. Oggi lo chiamano solo i test. Lettura,
+`MailService::sync_connected` e il comando locale `MailService::move_to` condividono la transazione di passaggio. Lettura,
 azioni e invio passano insieme, invece che uno alla volta come prevede la sezione 8: due strade per la stessa casella
 avrebbero chiesto di tenere allineate le posizioni nelle cartelle e le identità.
 
 1. Verifica l'accesso sulla strada nuova. Se non si apre, la casella resta dov'è.
-2. Legge il punto iniziale della cronologia, poi sincronizza un'ultima volta sulla strada di prima. Così nessun
-   messaggio manca e nessuno è annunciato due volte.
+2. Se il consenso comprende IMAP, legge il punto iniziale della cronologia e sincronizza un'ultima volta
+   via IMAP. Con il solo `gmail.modify` la prima sincronizzazione API legge subito la posta in arrivo.
 3. In una sola transazione cambia trasporto e generazione. Una risposta della generazione precedente è scartata.
    Un'azione ancora in coda parte sulla strada nuova.
 
@@ -354,9 +356,11 @@ sei sono nella [guida del gestore](../provider/gmail.md#errori-e-che-cosa-fa-qam
 
 ### Da verificare su una casella vera
 
-- Se Gmail conserva il `Message-ID` scritto da Qamille.
+Nel [pilota del 28 dicembre 2026](../playbook/gmail-api.md#esito-del-28-dicembre-2026) Gmail ha
+sostituito il `Message-ID` e `drafts.send` ha usato il MIME caricato con il nuovo oggetto.
+Restano aperte le prove seguenti.
+
 - Se `batchModify` accetta `TRASH`. Il simulatore lo accetta e la guida non lo esclude.
 - Se `messages.untrash` su un messaggio che non è nel Cestino risponde senza cambiare nulla. Qamille lo chiede quando non
   conosce ancora le etichette di quel messaggio.
-- Se `drafts.send` con un MIME caricato sostituisce il contenuto della bozza. Lo dice solo il documento di discovery.
 - La differenza fra i byte contati qui e la banda contata da Google.

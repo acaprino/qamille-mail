@@ -20,10 +20,12 @@ Il client API evita di richiedere l'accesso completo per questa sola funzione.
 Per conoscere lo stato del codice di partenza e la sequenza di attivazione
 vedi il [piano Gmail](superpowers/plans/2026-12-27-gmail-api.md#punto-di-partenza).
 
-**Stato al 27 dicembre 2026.** La finestra di accesso chiede ancora `https://mail.google.com/`, perché la posta
-passa da IMAP e SMTP. Il client delle API e il trasporto con solo `gmail.modify` esistono e sono provati nel
-simulatore. Nessuna casella reale li usa per leggere o inviare. Bozze, alias ed etichette passano già dal client
-comune e si fermano con un messaggio preciso quando manca qualcosa.
+**Da Qamille 0.0.14** l'accesso chiede `gmail.modify` per la posta. Un consenso completo già valido basta.
+Qamille controlla i permessi del token e confronta l'indirizzo restituito da `getProfile` con quello della casella.
+La prima sincronizzazione dopo l'aggiornamento riusa le credenziali locali per ogni casella idonea.
+La sospensione e la scelta esplicita di IMAP impediscono il passaggio automatico.
+Solo **Ricollega** su una casella mantenuta esplicitamente su IMAP richiede di nuovo
+`https://mail.google.com/`. Un consenso del calendario o della rubrica non sostituisce quel token.
 
 | Messaggio in Qamille | Causa | Rimedio |
 | --- | --- | --- |

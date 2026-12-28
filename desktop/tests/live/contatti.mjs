@@ -317,6 +317,7 @@ export default [
     await contactMenu(app, 'Nascondi');
     await contact(app, 'Silvio Schivo').waitFor({ state: 'hidden' });
     app.box.add(compose({ from: 'Silvio Schivo <silvio@example.invalid>', to: ME, subject: 'Primo messaggio di Silvio', body: 'Buongiorno.' }));
+    await app.invoke('sync_mail');
     const card = await until('the card is seen in the mail too', async () => (await cards(app, 'Silvio Schivo')).find((c) => c.origins.some((o) => o.label === `Posta · ${ME}`)), { timeout: 60000 });
     assert.equal(card.hidden, true);
     await app.invoke('contacts_hide', { id: card.id, hidden: false });
@@ -579,6 +580,7 @@ export default [
   }],
   ['«Aggiungi ai contatti» dal messaggio', async (app) => {
     app.box.add(compose({ from: 'Bottega Nuova <bottega.nuova@example.invalid>', to: ME, subject: 'Catalogo nuovo', body: 'In allegato nulla.' }));
+    await app.invoke('sync_mail');
     await app.row('Catalogo nuovo').first().waitFor({ timeout: 60000 });
     await app.open('Catalogo nuovo');
     await app.command('Dettagli del messaggio');

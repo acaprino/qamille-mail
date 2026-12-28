@@ -285,10 +285,11 @@ export class GmailApi {
       case 'drafts.send': {
         const message = draft(body.id);
         const thread = this.#thread(box, body.message?.threadId);
+        // With a content of its own the draft is replaced and sent at once.
+        const sent = this.#send(email, body.media ?? (body.message?.raw ? Buffer.from(body.message.raw, 'base64url') : message.raw), thread);
         drafts.delete(body.id);
         box.remove(message);
-        // With a content of its own the draft is replaced and sent at once.
-        return this.#send(email, body.media ?? (body.message?.raw ? Buffer.from(body.message.raw, 'base64url') : message.raw), thread);
+        return sent;
       }
       case 'labels.list': return { labels: [...SYSTEM_LABELS.map((name) => ({ id: name, name, type: 'system' })), ...[...box.userLabels].map(label)] };
       case 'labels.create':
@@ -324,6 +325,7 @@ export class GmailApi {
     const mime = parseMime(bytes);
     const to = ['to', 'cc', 'bcc'].flatMap((header) => addresses(mime.get(header))).map((a) => a.email);
     if (!to.length) throw refusal(400, 'Recipient address required', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
+    if (to.some((address) => google.refusedRecipients.has(address))) throw refusal(400, 'Invalid recipient', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
     let head = bytes.toString('latin1');
     const header = (name, line) => { head = head.replace(new RegExp(`^${name}:.*\\r\\n(?:[ \\t].*\\r\\n)*`, 'im'), line); };
     header('Bcc', '');

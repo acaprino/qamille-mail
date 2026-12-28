@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { compose } from '../support/fake-google/index.mjs';
-import { words } from '../support/fake-google/mime.mjs';
+import { leaves, words } from '../support/fake-google/mime.mjs';
 import { assert, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
 import { ALBA, BRUNO, date } from './dati.mjs';
 
@@ -857,6 +857,40 @@ const steps = [
       await discard(app);
     } finally { app.page.off('request', spy); }
   }],
+  ['Le schede alte e il testo in fondo si leggono per intero, la barra fissa lascia libero il titolo', async (app) => {
+    const card = (position) => `<div style="position:${position};top:50%;left:50%;transform:translate(-50%,-50%);width:70%;height:330px">${position}</div>`;
+    const cases = [
+      ['Scheda fissa', `${card('fixed')}<div style="position:fixed;top:300%;height:900px">Fuori pagina</div>`, 'fixed'],
+      ['Scheda laterale', '<html><head><style>aside{position:fixed;right:4px;top:12px;width:25%;height:330px}</style></head><body><aside>Laterale</aside></body></html>', 'Laterale'],
+      ['Scheda sulla pagina', `<body style="position:relative;height:100vh">${card('absolute')}</body>`, 'absolute'],
+      ['Testo in fondo', '<body style="padding:0"><div style="height:60px"><div style="height:330px">Codice</div></div></body>', 'Codice'],
+    ];
+    for (const [subject, html] of cases) arrives(app, subject, { html });
+    await fresh(app, ['Ricevuta con barra'], { html: '<div style="position:relative;margin-top:70px"><div style="position:fixed;top:0;height:60px">Negozio</div><h1>Ricevuta</h1></div>' });
+    await app.open('Ricevuta con barra');
+    const body = app.page.frameLocator('iframe[title="Contenuto del messaggio"]');
+    const bar = await body.getByText('Negozio').evaluate((node) => node.getBoundingClientRect().toJSON());
+    assert.equal(bar.top, 0);
+    assert.equal(bar.height, 60);
+    assert.ok(bar.bottom <= await body.getByRole('heading', { name: 'Ricevuta' }).evaluate((node) => node.getBoundingClientRect().top));
+    for (const [subject, , text] of cases) {
+      await app.row(subject).first().waitFor({ timeout: 60000 });
+      await app.open(subject);
+      const content = body.getByText(text, { exact: true });
+      await content.waitFor();
+      await until(subject, async () => {
+        const [top, bottom, height, whole] = await content.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          const doc = node.ownerDocument;
+          // A nested scrollbar can hide the last line even if the frame itself is tall enough.
+          return [box.top, box.bottom, doc.documentElement.clientHeight, doc.elementFromPoint(box.left + 5, box.bottom - 2) === node];
+        });
+        // The 330px card plus at most the message's two 16px paddings and rounding.
+        assert.ok(Math.round(bottom - top) === 330 && top >= -1 && bottom <= height + 1 && height <= 365 && whole, JSON.stringify({ top, bottom, height, whole }));
+        return true;
+      });
+    }
+  }],
   ['Un’immagine contenuta nel messaggio si vede al suo posto, e si scarica solo lei', async (app) => {
     const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
     await fresh(app, ['Con il logo'], { html: '<p>Saluti</p><img src="cid:logo%40studio" alt="Logo">', pictures: [{ id: 'logo@studio', name: 'logo.gif', type: 'image/gif', bytes: gif }], files: [{ name: 'grande.bin', bytes: Buffer.alloc(300_000, 7) }] });
@@ -864,7 +898,10 @@ const steps = [
     const logo = app.page.frameLocator('iframe[title="Contenuto del messaggio"]').getByRole('img', { name: 'Logo' });
     await until('the logo is drawn', () => logo.evaluate((image) => image.naturalWidth === 1));
     // The search index takes the whole message on its own: what counts is that the picture was asked alone.
-    assert.ok(app.google.transferred.some((part) => part.subject === 'Con il logo' && part.section === '1.2.2'));
+    const message = app.box.one('Con il logo');
+    const part = leaves(message.mime).findIndex((leaf) => leaf.type === 'image/gif');
+    const prefix = `/gmail/v1/users/me/messages/${message.id.toString(16)}/attachments/`;
+    assert.ok(app.google.requests.some((request) => request.path === `${prefix}ANGjdJ_${part}` && request.status === 200));
   }],
   ['Stampa di un messaggio e di tutta la conversazione', async (app) => {
     const preview = app.page.getByRole('dialog', { name: 'Anteprima di stampa dell’email' });

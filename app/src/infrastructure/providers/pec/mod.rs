@@ -677,7 +677,7 @@ impl MailGateway for PecGateway {
     fn apply_message(&self, account: &Account, email: &Email, action: RemoteAction) -> AppResult<()> {
         let action = match action {
             // Archive and labels are only here: the provider has no equivalent.
-            RemoteAction::Archive | RemoteAction::Label(_) | RemoteAction::RemoveLabel(_) => return Ok(()),
+            RemoteAction::Archive | RemoteAction::Label(_) | RemoteAction::ExistingLabel(_) | RemoteAction::RemoveLabel(_) => return Ok(()),
             RemoteAction::Spam => return Err(AppError::validation("Certified mail cannot be marked as spam")),
             RemoteAction::Seen(value) => Remote::Seen(value),
             RemoteAction::Flag(value) => Remote::Flag(value),

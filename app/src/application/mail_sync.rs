@@ -60,6 +60,8 @@ struct Signals {
 /// registry worker, which owns the sync connection (INV-003).
 struct Watcher {
     account: Account,
+    /// A new Google token can add or remove IDLE permission without changing the address or client.
+    credential_receipt: Option<String>,
     stop: Arc<AtomicBool>,
     signals: Arc<Signals>,
     thread: std::thread::JoinHandle<()>,
@@ -220,7 +222,8 @@ impl MailSyncService {
             store
                 .accounts
                 .iter()
-                .any(|a| a.id == *id && same_connection(a, &watcher.account))
+                .any(|a| a.id == *id && same_connection(a, &watcher.account)
+                    && (!a.has_google_login() || watcher.credential_receipt == store.settings.settings_credential_receipt))
                 && !watcher.thread.is_finished()
         });
         for account in store
@@ -255,6 +258,7 @@ impl MailSyncService {
                 id,
                 Watcher {
                     account,
+                    credential_receipt: store.settings.settings_credential_receipt.clone(),
                     stop,
                     signals,
                     thread,

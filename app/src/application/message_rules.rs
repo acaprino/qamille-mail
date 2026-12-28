@@ -74,6 +74,9 @@ impl RuleService {
     }
     pub fn list(&self) -> AppResult<Vec<RuleEntry>> {
         let store = self.context.read_shared()?;
+        if store.rules_unavailable {
+            return Err(AppError::storage(message_rule::UNAVAILABLE));
+        }
         Ok(store
             .rules
             .iter()
@@ -94,6 +97,9 @@ impl RuleService {
         rule.problem(store, actions)
     }
     fn check(&self, store: &Store, rule: &Rule) -> AppResult<()> {
+        if store.rules_unavailable {
+            return Err(AppError::storage(message_rule::UNAVAILABLE));
+        }
         self.problem(store, rule).map_or(Ok(()), |problem| Err(AppError::validation(problem)))
     }
     /// Keeps a new rule (`id` 0), on, or a change of one. Either acts on the mail received from now on.
@@ -288,6 +294,9 @@ impl RuleService {
     fn change<T>(&self, operation: impl FnOnce(&mut Store, i64) -> AppResult<(T, Announced)>) -> AppResult<T> {
         let now_ms = self.context.clock.now_ms();
         let value = self.context.update_with_events(|store| {
+            if store.rules_unavailable {
+                return Err(AppError::storage(message_rule::UNAVAILABLE));
+            }
             let (value, announced) = operation(store, now_ms)?;
             let mut events = announce(announced);
             events.push(AppEvent::RulesChanged);

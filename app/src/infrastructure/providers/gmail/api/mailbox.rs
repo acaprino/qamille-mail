@@ -149,6 +149,10 @@ impl ApiGateway {
 }
 
 impl MailboxSource for ApiGateway {
+    fn opens_folders(&self, account: &Account) -> AppResult<bool> {
+        refused_sign_in::attempt(account, || self.api.opens_imap(&Call::interactive(account)))
+    }
+
     fn start(&self, account: &Account) -> AppResult<Start> {
         refused_sign_in::attempt(account, || {
             // The profile first: what changes while the rest is read comes after its place in the history.

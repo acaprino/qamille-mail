@@ -1,25 +1,28 @@
 //! The decisions of the person's rules in SQLite (`domain::message_rule`). The rules themselves are
 //! one row of `meta`, as the kept searches are.
 use super::sqlite_store::db;
-use crate::{application::AppResult, domain::message_rule::RuleDecision};
-use rusqlite::{Connection, OptionalExtension, params};
+use crate::{
+    application::{AppError, AppResult},
+    domain::{message_rule::{RuleDecision, UNAVAILABLE}, model::Store, undo::UndoOperation},
+};
+use rusqlite::{Connection, params};
 use std::collections::HashMap;
 
 const SCHEMA: &str = include_str!("sqlite_rules.sql");
 
-/// Creates the table when it is missing; otherwise it takes no write lock.
+/// Take no write lock once the tables are present.
 pub(super) fn install(connection: &Connection) -> AppResult<()> {
-    let installed: Option<i64> = connection
-        .query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rule_decisions'", [], |row| row.get(0))
-        .optional()
+    let installed: i64 = connection
+        .query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('rule_decisions', 'missing_file_lists')", [], |row| row.get(0))
         .map_err(db)?;
-    if installed.is_none() {
+    if installed != 2 {
         connection.execute_batch(SCHEMA).map_err(db)?;
     }
     Ok(())
 }
 
-pub(super) fn read(connection: &Connection) -> AppResult<Vec<RuleDecision>> {
+/// None means this version does not understand all the decisions. No part of the queue may run for them.
+pub(super) fn read(connection: &Connection) -> AppResult<Option<Vec<RuleDecision>>> {
     let mut statement = connection
         .prepare_cached(
             "SELECT id, account_id, email_id, run, rule_id, revision, action, state, undo_id, held, at, error \
@@ -30,6 +33,8 @@ pub(super) fn read(connection: &Connection) -> AppResult<Vec<RuleDecision>> {
     let mut decisions = Vec::new();
     while let Some(row) = rows.next().map_err(db)? {
         let big = |at: usize| row.get::<_, i64>(at).map(|value| value as u64).map_err(db);
+        let Ok(action) = serde_json::from_str(&row.get::<_, String>(6).map_err(db)?) else { return Ok(None) };
+        let Ok(state) = serde_json::from_value(serde_json::Value::String(row.get(7).map_err(db)?)) else { return Ok(None) };
         decisions.push(RuleDecision {
             id: big(0)?,
             account_id: row.get(1).map_err(db)?,
@@ -37,15 +42,41 @@ pub(super) fn read(connection: &Connection) -> AppResult<Vec<RuleDecision>> {
             run: big(3)?,
             rule_id: big(4)?,
             revision: big(5)?,
-            action: serde_json::from_str(&row.get::<_, String>(6).map_err(db)?)?,
-            state: serde_json::from_value(serde_json::Value::String(row.get(7).map_err(db)?))?,
+            action,
+            state,
             undo_id: row.get::<_, Option<i64>>(8).map_err(db)?.map(|value| value as u64),
             held: row.get(9).map_err(db)?,
             at: row.get(10).map_err(db)?,
             error: row.get(11).map_err(db)?,
         });
     }
-    Ok(decisions)
+    Ok(Some(decisions))
+}
+
+/// A pending decision we cannot read cannot give way to a manual change. On upgrade it could undo that change.
+pub(super) fn protect(connection: &Connection, old: &Store, new: &Store) -> AppResult<()> {
+    if !new.rules.is_empty() || !new.rule_decisions.is_empty() {
+        return Err(AppError::storage(UNAVAILABLE));
+    }
+    if old.undo_actions != new.undo_actions {
+        let mut pending = connection.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM rule_decisions WHERE email_id=?1 AND
+             (undo_id IS NOT NULL OR state NOT IN ('done','already','failed','cancelled','undone')))"
+        ).map_err(db)?;
+        for action in &new.undo_actions {
+            let UndoOperation::Mail { email_id, .. } = action.operation else { continue };
+            if !old.undo_actions.iter().any(|old| old.id == action.id)
+                && pending.query_row([email_id as i64], |row| row.get::<_, bool>(0)).map_err(db)? {
+                return Err(AppError::storage(UNAVAILABLE));
+            }
+        }
+    }
+    // detach_mailbox removes the visible decisions and queue entries. Do the same for hidden ones.
+    for account in old.accounts.iter().filter(|account| new.account(account.id).is_none()) {
+        connection.execute("DELETE FROM undo_actions WHERE id IN (SELECT undo_id FROM rule_decisions WHERE account_id=?1)", [account.id]).map_err(db)?;
+        connection.execute("DELETE FROM rule_decisions WHERE account_id=?1", [account.id]).map_err(db)?;
+    }
+    Ok(())
 }
 
 /// Writes what changed. The rows are compared as values, so a write that touches no rule costs one comparison.

@@ -1,4 +1,4 @@
-//! A mailbox that lives on the Gmail API alone, with IMAP and SMTP closed (transfer.rs opens them): Qamille's own services
+//! A mailbox over the Gmail API, with IMAP and SMTP closed except for transfers and the IMAP label test: Qamille's own services
 //! on a real archive, beside the Google of the tests. Every message is made up, and the clocks of the two sides move together. A second
 //! `App` on the same bench is Qamille started again.
 /// What the person and the rules change: G16–G18.
@@ -54,7 +54,7 @@ impl App {
             events: events.clone(),
             repository: opened.repository,
             mail: providers.clone(),
-            secrets: Arc::new(Secrets(accounts.iter().map(|account| (account.credential_key(), account.password.clone())).collect())),
+            secrets: Arc::new(Secrets(Mutex::new(accounts.iter().map(|account| (account.credential_key(), account.password.clone())).collect()))),
             clock: Arc::new(Seconds(bench.clock.clone())),
             attachments: Arc::new(Files),
         });
@@ -219,12 +219,13 @@ impl Clock for Seconds {
         api::Clock::now(&*self.0)
     }
 }
-struct Secrets(HashMap<String, String>);
+struct Secrets(Mutex<HashMap<String, String>>);
 impl SecretStore for Secrets {
     fn get(&self, key: &str) -> AppResult<String> {
-        Ok(self.0.get(key).cloned().unwrap_or_default())
+        Ok(self.0.lock().unwrap().get(key).cloned().unwrap_or_default())
     }
-    fn set(&self, _: &str, _: &str) -> AppResult<()> {
+    fn set(&self, key: &str, value: &str) -> AppResult<()> {
+        self.0.lock().unwrap().insert(key.into(), value.into());
         Ok(())
     }
 }

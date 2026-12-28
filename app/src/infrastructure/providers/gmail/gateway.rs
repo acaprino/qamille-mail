@@ -147,6 +147,7 @@ impl MailGateway for GmailGateway {
             RemoteAction::Move(v) => mail::Remote::Move(v),
             RemoteAction::Archive => mail::Remote::Archive,
             RemoteAction::Label(v) => mail::Remote::Label(v),
+            RemoteAction::ExistingLabel(v) => mail::Remote::ExistingLabel(v),
             RemoteAction::RemoveLabel(v)=>mail::Remote::RemoveLabel(v),
             RemoteAction::Spam=>mail::Remote::Spam,
         };
@@ -156,6 +157,10 @@ impl MailGateway for GmailGateway {
         mail::resolve_identity(account, email).map_err(mail::identity_error)
     }
     fn watch(&self, account: &Account) -> AppResult<Box<dyn MailWatch>> {
+        // The listener can start before the worker has moved a newly reconnected mailbox.
+        if account.has_google_login() && !account.remote.keep_folders {
+            return self.over_api.watch(account);
+        }
         crate::infrastructure::refused_sign_in::attempt(account, || watch(account))
     }
     fn originals(&self, account: &Account, emails: &[Email]) -> AppResult<Vec<Vec<u8>>> {
@@ -192,6 +197,7 @@ impl MailGateway for GmailGateway {
             RemoteAction::Move(v) => mail::Remote::Move(v),
             RemoteAction::Archive => mail::Remote::Archive,
             RemoteAction::Label(v) => mail::Remote::Label(v),
+            RemoteAction::ExistingLabel(v) => mail::Remote::ExistingLabel(v),
             RemoteAction::RemoveLabel(v)=>mail::Remote::RemoveLabel(v),
             RemoteAction::Spam=>mail::Remote::Spam,
         };

@@ -105,7 +105,8 @@ export default [
   ['Un messaggio nuovo con A, Cc e Ccn arriva a tutti e il Ccn non si vede', async (app) => {
     await app.write({ to: FRIEND, cc: CARLA, bcc: OTHER, subject: 'Prova d’invio però', body: 'Città, caffè e 15 €.' });
     await app.send();
-    const { from, to, message } = await app.sent('Prova d’invio però');
+    const { from, to, message, via } = await app.sent('Prova d’invio però');
+    assert.equal(via, 'api');
     assert.equal(from, ME);
     assert.deepEqual([...to].sort(), [FRIEND, CARLA, OTHER].sort());
     assert.equal(message.mime.get('bcc'), '');
@@ -674,7 +675,7 @@ export default [
     await noFailure(app);
     await app.write({ to: FRIEND, subject: 'Consegna incerta', body: 'Forse arrivato' });
     // The whole message is out and the answer never comes: here nothing was delivered.
-    google.deliver = (_, raw) => { for (const socket of google.sockets) socket.destroy(); return { mime: parseMime(raw) }; };
+    google.deliver = (_, raw) => { for (const socket of google.sockets) socket.destroy(); return { id: 1n, thread: 1n, mime: parseMime(raw) }; };
     try {
       await app.send();
       await app.notices.getByText('Invio da verificare').waitFor({ timeout: 40000 });

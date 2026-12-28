@@ -50,10 +50,11 @@ pub fn google() -> &'static Google {
 /// Waiting moves both clocks, and is remembered.
 pub struct Hands {
     pub waited: AtomicI64,
+    fixed: OnceLock<i64>,
 }
 impl Clock for Hands {
     fn now(&self) -> i64 {
-        chrono::Utc::now().timestamp_millis() + AHEAD.load(Ordering::SeqCst)
+        self.fixed.get().copied().unwrap_or_else(|| chrono::Utc::now().timestamp_millis()) + AHEAD.load(Ordering::SeqCst)
     }
     fn wait(&self, until: i64, cancelled: &dyn Fn() -> bool) {
         let wait = until - self.now();
@@ -81,7 +82,7 @@ impl Bench {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         unsafe { std::env::set_var("QAMILLE_DATA", &root) };
-        let bench = Self { root, clock: Arc::new(Hands { waited: AtomicI64::new(0) }), going: AtomicBool::new(false), _turn: turn };
+        let bench = Self { root, clock: Arc::new(Hands { waited: AtomicI64::new(0), fixed: OnceLock::new() }), going: AtomicBool::new(false), _turn: turn };
         google().order(json!({"do": "mail", "open": true}));
         google().order(json!({"do": "limits", "history": 500, "repeated": 0, "included": 0, "ownIds": false, "late": false}));
         bench.state();
@@ -147,6 +148,10 @@ impl Bench {
     }
     pub fn requests(&self) -> Vec<Value> {
         self.state()["requests"].as_array().unwrap().clone()
+    }
+    /// Only explicit advances count: work between recording a deadline and waiting must not shorten a measured delay.
+    pub fn manual_time(&self) {
+        self.clock.fixed.get_or_init(|| chrono::Utc::now().timestamp_millis());
     }
     pub fn waited(&self) -> i64 {
         self.clock.waited.swap(0, Ordering::SeqCst)

@@ -675,6 +675,12 @@ pub fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut protocol::Sessio
             let _ = s.create(&label);
             s.uid_copy(&set, &label)
         }
+        Remote::ExistingLabel(label) => match s.uid_copy(&set, &encode_modified_utf7(&label)) {
+            Err(protocol::Error::No(reason)) if reason.to_ascii_uppercase().starts_with("[TRYCREATE]") => {
+                return Err(crate::application::ports::MISSING_RULE_LABEL.into());
+            }
+            result => result,
+        },
         Remote::Archive | Remote::RemoveLabel(_) => return Err("Gmail label changes need the extension session".into()),
         Remote::Spam=>unreachable!("Spam was resolved to the provider folder before dispatch"),
     }

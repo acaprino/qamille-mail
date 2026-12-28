@@ -156,8 +156,8 @@ fn pu04_a_promised_file_is_asked_before_the_queue_and_only_a_new_send_leaves_wit
 }
 
 #[test]
-fn pu05_the_expressions_of_version_three_promise_a_file() {
-    assert_eq!(send_review::EXPRESSIONS_VERSION, 3, "a new version needs its own examples here and in the guide");
+fn pu05_the_expressions_of_version_four_promise_a_file() {
+    assert_eq!(send_review::EXPRESSIONS_VERSION, 4, "a new version needs its own examples here and in the guide");
     for text in [
         // Italian
         "In allegato il contratto", "Ti allego la fattura", "Vi allego i documenti.", "Allego: fattura e DDT",
@@ -196,8 +196,10 @@ fn pu05_the_expressions_of_version_three_promise_a_file() {
         "Per non perdere tempo ti giro il contratto allegato", "Nessun problema trovi allegata la fattura",
         "Thanks please find attached the invoice", "No problem please find attached the form",
         "In case you did not receive it please find the invoice attached",
-        // A day named before it does not tell a promise for that day from a file for that day
+        // The meeting is tomorrow, or a later promise follows one that is for now.
         "Per la riunione di domani ti allego l'ordine del giorno",
+        "Domani ti allego i dati. Oggi ti allego la fattura.",
+        "Ho ricevuto in allegato il contratto e ti allego la copia firmata.",
     ] {
         assert_eq!(send_review::warnings(&plain(text)), [MissingAttachment], "{text}");
     }
@@ -206,6 +208,8 @@ fn pu05_the_expressions_of_version_three_promise_a_file() {
         "Ti invierò il documento domani", "Un’allegoria del commercio", "Vedi la pagina 3 del pdf", "Vedi, offerta.pdf è già tua",
         "I will see you at the office", "The unattached file", "Oggi in ufficio, allegato o no",
         // No file, or not now
+        "Domani ti allego la fattura", "Domani le alleghiamo i documenti.",
+        "Ho ricevuto in allegato il contratto", "Abbiamo ricevuto in allegato la fattura.",
         "Non lo allego perché è troppo grande.", "Non te lo allego, lo trovi sul sito.", "Non le allego nulla.", "Se vuoi te lo allego.",
         "La fattura non è allegata", "Ti mando la mail senza allegati", "Nothing to see attached.", "I haven't attached anything",
         "Non gliela allego", "Non ti mando la fattura allegata", "Non trovi in allegato il contratto", "Non riesco a vedere l'allegato",

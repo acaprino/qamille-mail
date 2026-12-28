@@ -480,7 +480,7 @@ fn pu14_saving_leaves_earlier_mail_alone_and_a_change_asks_to_confirm_again() {
     h.work();
     let mut applied = h.applied();
     applied.sort();
-    let labelled = format!("{:?}", RemoteAction::Label(LABEL.into()));
+    let labelled = format!("{:?}", RemoteAction::ExistingLabel(LABEL.into()));
     assert_eq!(applied, [30, 32, 33].map(|number| (number, labelled.clone())));
     assert_eq!(h.stored(30).labels, [LABEL]);
     assert!(h.stored(31).labels.is_empty() && h.stored(34).labels.is_empty());
@@ -873,7 +873,7 @@ fn pu15_the_first_rule_that_matches_decides_an_arrival_once() {
     h.work();
     h.sync(twice(60));
     h.work();
-    assert_eq!(h.applied(), [(60, format!("{:?}", RemoteAction::Label(LABEL.into())))]);
+    assert_eq!(h.applied(), [(60, format!("{:?}", RemoteAction::ExistingLabel(LABEL.into())))]);
     assert_eq!((h.stored(60).folder.as_str(), h.stored(60).labels), ("Inbox", vec![LABEL.to_owned()]));
 
     h.rules.order(&[second.id, first.id]).unwrap();
@@ -984,6 +984,28 @@ fn pu15_a_first_import_the_history_and_a_receipt_are_no_arrival() {
     ]);
     h.work();
     assert_eq!(h.applied(), [(103, format!("{:?}", RemoteAction::Archive))]);
+}
+
+#[test]
+fn pu15_a_new_inbox_uid_after_activation_counts_even_when_the_pc_is_an_hour_fast() {
+    let h = harness(None);
+    let a = h.account_id;
+    let received = NOW - 3600;
+    let inbox = |number, at| Email { received_at: Some(at), ..message(a, number, "Inbox", "Preventivo") };
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![inbox(100, received)]);
+    h.sync(vec![]); // An empty list does not erase the last known UID.
+
+    h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    h.sync(vec![
+        inbox(99, received + 1), // A lower UID first listed here, even if its receipt is later.
+        inbox(100, received),
+        inbox(101, received + 60),
+        inbox(102, received - 86_400), // An old message with a new UID.
+    ]);
+    h.sync(vec![Email { remote_uid_validity: Some(8), ..inbox(103, received + 120) }]);
+    h.work();
+    assert_eq!(h.applied(), [(101, format!("{:?}", RemoteAction::Archive))]);
 }
 
 #[test]

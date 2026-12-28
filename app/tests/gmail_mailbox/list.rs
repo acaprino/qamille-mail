@@ -242,6 +242,28 @@ fn what_changes_during_the_inventory_has_the_last_word() {
 // G11
 
 #[test]
+fn a_gmail_arrival_after_the_first_look_with_a_rule_survives_a_fast_pc_clock() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    let received = api::Clock::now(&*bench.clock) - 3_600_000;
+    arrive(&account, "Ordine precedente", json!({"at": received}));
+    bench.pass(60_000);
+    let subject = Condition::Subject { value: "ordine".into() };
+    app.rules.save(Rule { id: 0, revision: 0, account_id: account.id, all: true, conditions: vec![subject], action: RuleAction::Archive, enabled: true, activated_at: 0, after_id: 0, seen_id: 0 }).unwrap();
+    app.sync(&account);
+    bench.pass(60_000);
+    arrive(&account, "Ordine storico", json!({"at": received - 61_i64 * 86_400_000}));
+    arrive(&account, "Ordine nuovo", json!({"at": received + 120_000}));
+    app.sync(&account);
+    app.carry_out();
+    assert_eq!(app.row(&account, "Ordine precedente").folder, "Inbox");
+    assert_eq!(app.row(&account, "Ordine storico").folder, "Inbox");
+    assert_eq!(app.row(&account, "Ordine nuovo").folder, "Archive");
+}
+
+#[test]
 fn an_interruption_starts_again_from_what_was_saved() {
     let bench = Bench::new();
     let account = over_api(bench.person("alba", &["modify"]));

@@ -3,6 +3,50 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.14
+
+**Before you update**
+
+Quit Qamille and close any connected MCP clients. Back up the entire **data** folder before you start the new
+version. Qamille upgrades the mail archive automatically. You will need the backup to return to 0.0.13 or earlier.
+
+**Organising mail**
+
+- Save a search in the sidebar with its filters and sort order. Unread counts use only data on this computer.
+- Create a rule from a message to apply a label, mark mail as read or archive it. Preview the changes before
+  applying a rule to older mail. You can stop a run or undo its changes.
+- Offline changes to the same message reach the server in order. If you move a message to the bin and back
+  to the inbox while offline, it stays in the inbox when you reconnect.
+
+**Reading and sending**
+
+- Qamille prepares nearby messages from local data without marking them as read or downloading attachments.
+- New profiles block remote images by default. Existing profiles keep their setting. The block also applies
+  when you open an HTML draft. **Load images** shows the pictures without changing your preference.
+- Open or copy web links without recognised advertising parameters. The original link remains available.
+- **Show original** lets you search headers and source and save the original `.eml` file. For certified mail
+  (PEC), you can inspect the provider's envelope and the enclosed message separately.
+- Qamille displays unusually complex HTML as plain text when the layout could freeze the window.
+- Before sending, review a missing subject, a possible missing attachment and any PEC warnings together.
+  The attachment reminder recognises more English and Italian phrases. Each prompt appears over its own draft.
+
+**Search and the assistant**
+
+- See how much of each mailbox you can search by word or by meaning in **Settings → Search**. If your search
+  service changes models, you can still search by word while you rebuild the index.
+- The assistant distinguishes matching messages from replies included for context and can cite specific
+  passages in meeting transcripts. Images quoted from mail stay as text.
+- Conversation summaries are off by default. You can enable them per account after checking which service
+  receives the text and how many requests it can make each day.
+
+**Gmail**
+
+- Sign in with Google to read, organise and send mail through the Gmail API. Qamille switches existing Google
+  connections automatically when it verifies the saved permissions and mailbox address. No new sign-in is
+  needed while the authorisation remains valid.
+- An explicit return to IMAP or a suspension stays in effect after a restart. Gmail app passwords and
+  certified mail (PEC) keep their existing connections.
+
 ## 0.0.13
 
 **Gmail and search**

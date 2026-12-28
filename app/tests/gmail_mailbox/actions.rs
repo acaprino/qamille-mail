@@ -316,6 +316,57 @@ fn spam_bin_and_back_with_a_rule_that_acts_once() {
     assert_eq!(bench.state()["problems"], json!([]), "nothing was asked for that Qamille never asks, such as deleting a message");
 }
 
+fn deleted_label(bench: &Bench, account: &Account, elapsed_ms: i64) {
+    arrive(account, "Primo", json!({}));
+    let app = App::new(bench, &[account]);
+    app.change(|store| store.settings.push_labels = true);
+    app.sync(account);
+    if account.transport() == Transport::Identities {
+        app.finish(bench, account);
+    }
+    app.act(bench, app.row(account, "Primo").id, "attachLabel", Some("Clienti"));
+    assert!(has(&there(account, "Primo"), "Clienti"), "a person can create a label");
+    label_when(&app, account, subject("ordine"), "Clienti");
+    google().order(json!({"do": "label", "email": account.email, "name": "Clienti", "gone": true}));
+    bench.pass(elapsed_ms);
+    arrive(account, "Ordine", json!({}));
+    app.sync(account);
+    bench.state();
+    app.carry_out();
+    let state = bench.state();
+    assert!(!has(&there(account, "Ordine"), "Clienti"), "a rule must not recreate a deleted label");
+    assert_eq!(count(state["requests"].as_array().unwrap(), "labels.create"), 0);
+    assert!(state["imap"].as_array().unwrap().iter().all(|line| !line.as_str().unwrap().contains(" CREATE ")));
+    assert_eq!(decisions(&app), [DecisionState::Failed]);
+    assert!(queue_is_empty(&app));
+    let row = app.row(account, "Ordine");
+    assert!(row.labels.is_empty(), "the rule must not claim success here either");
+    app.act(bench, row.id, "attachLabel", Some("Clienti"));
+    assert!(has(&there(account, "Ordine"), "Clienti"), "the person can still make it again");
+    arrive(account, "Altro ordine", json!({}));
+    app.sync(account);
+    app.carry_out();
+    assert!(has(&there(account, "Altro ordine"), "Clienti"), "the rule can use an existing label");
+}
+
+#[test]
+fn a_rule_never_recreates_a_deleted_label_over_the_api() {
+    // Both when the local catalogue still names the deleted label and when it has been refreshed.
+    for elapsed in [0, 16 * 60_000] {
+        let bench = Bench::new();
+        deleted_label(&bench, &over_api(bench.person("alba", &["modify"])), elapsed);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_rule_never_recreates_a_deleted_label_over_imap() {
+    gmail::process::alone("actions::a_rule_never_recreates_a_deleted_label_over_imap", || {
+        let bench = Bench::new();
+        deleted_label(&bench, &bench.with_password("alba", false), 0);
+    });
+}
+
 #[test]
 fn a_rule_about_files_decides_at_the_look_that_brings_the_message() {
     let bench = Bench::new();

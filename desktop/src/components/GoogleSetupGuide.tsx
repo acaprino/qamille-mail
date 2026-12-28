@@ -11,7 +11,7 @@ import { tr } from '../lib/i18n';
 
 /** What the sign-in asks for, all at once (`every_scope` in app/src/infrastructure/oauth.rs). */
 const SCOPES = [
-  'https://mail.google.com/',
+  'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/userinfo.email',
   'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
   'https://www.googleapis.com/auth/calendar.events',

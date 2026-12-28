@@ -101,7 +101,7 @@ async function pickDay(app, day) {
 const details = (app) => app.button(/^(Non la trovo|Risultati parziali)$/).click();
 // After a search that was stopped the same button goes on from there.
 const onServer = (app) => app.button(/^(Cerca sul server|Altri risultati dal server)$/);
-const asked = (app) => app.google.imapLog.filter((line) => line.includes('X-GM-RAW')).length;
+const asked = (app) => app.google.requests.filter((r) => r.path.endsWith('/messages') && r.query.has('q')).length;
 
 export default [
   ['Le parole trovano il messaggio dal testo e dall’oggetto, senza accenti e in qualsiasi ordine', searching(async (app) => {
@@ -358,31 +358,26 @@ export default [
     app.box.add(compose({ from: BRUNO, to: 'Carla Blu <c.b@example.invalid>', subject: 'Premio alla città', body: 'Hai vinto.' }), { labels: [], place: 'spam' });
     await search(app, 'in:spam vinto subject:citta to:"Carla Blu"');
     await until('nothing here', async () => !(await rows(app).count()));
-    const [imap] = app.google.servers[1];
-    const [serve] = imap.listeners('secureConnection');
-    const waiting = [];
     const before = asked(app);
-    imap.removeListener('secureConnection', serve);
-    const hold = (socket) => waiting.push(socket);
-    imap.on('secureConnection', hold);
+    app.google.gmail.fail({ method: 'messages.list', email: ME, hold: true });
     try {
       await details(app);
       await onServer(app).click();
+      await until('Gmail is holding the search response', () => app.google.held.length && asked(app) > before);
       await app.button('Annulla ricerca sul server').click();
       await app.page.waitForTimeout(500); // the stop reaches the app before Gmail answers
     } finally {
-      imap.removeListener('secureConnection', hold);
-      imap.on('secureConnection', serve);
-      for (const socket of waiting) serve(socket);
+      app.google.release();
     }
     await app.button('Annulla ricerca sul server').waitFor({ state: 'hidden', timeout: 60000 });
-    assert.equal(asked(app), before);
+    const cancelled = asked(app);
+    assert.equal(cancelled, before + 1);
     assert.equal(await app.row('Premio alla città').count(), 0);
     // What a person asked for is not an error.
     assert.equal(await app.page.getByText('Ricerca sul server annullata').count(), 0);
     await onServer(app).click();
     await app.row('Premio alla città').first().waitFor({ timeout: 60000 });
-    assert.ok(asked(app) > before);
+    assert.ok(asked(app) > cancelled);
     await app.page.keyboard.press('Escape');
 
     await search(app, 'Premio');
@@ -497,7 +492,55 @@ export default [
     await choose('Zefiro di oggi', 'up');
     await until('it went up', async () => (await stored())[0].name === 'Zefiro di oggi');
     await choose('Zefiro nuovi', 'edit');
-    await box('Modifica ricerca salvata').getByLabel(/^Nome/).fill('Zefiro da leggere');
+    const edit = box('Modifica ricerca salvata');
+    const name = edit.getByLabel(/^Nome/);
+    await name.fill('Nome superato');
+    const original = (await stored()).find((one) => one.name === 'Zefiro nuovi');
+    await app.invoke('save_search', { search: { ...original, name: 'Zefiro da fuori' } });
+    await app.button('Salva', edit).click();
+    const reload = app.button('Ricarica', edit);
+    await reload.waitFor();
+    // Let a refresh supersede Reload while the sidebar still has the old snapshot.
+    await reload.evaluate((button) => {
+      const real = window.fetch;
+      const held = [];
+      let armed = false;
+      const arm = () => { armed = true; };
+      button.addEventListener('click', arm, { capture: true, once: true });
+      window.holdSearch = {
+        held,
+        refresh() {
+          for (const key of Object.getOwnPropertyNames(window)) {
+            const listeners = Object.getOwnPropertyDescriptor(window, key)?.value?.['app-event'];
+            if (!listeners) continue;
+            for (const id of Object.getOwnPropertyNames(listeners)) {
+              window.__TAURI_INTERNALS__.runCallback(listeners[id].handlerId, { event: 'app-event', id: Number(id), payload: { kind: 'accounts-changed' } });
+            }
+            return;
+          }
+          throw new Error('No app-event listener');
+        },
+        end() {
+          button.removeEventListener('click', arm, true);
+          window.fetch = real;
+          for (const resume of held) resume();
+          delete window.holdSearch;
+        },
+      };
+      window.fetch = async (url, options) => {
+        if (armed && String(url).endsWith('/workspace_snapshot')) await new Promise((resume) => held.push(resume));
+        return real(url, options);
+      };
+    });
+    try {
+      await reload.click();
+      await until('Reload asks for its own snapshot', () => app.page.evaluate(() => window.holdSearch.held.length > 0));
+      await app.page.evaluate(() => window.holdSearch.refresh());
+      await until('the sidebar asks too', () => app.page.evaluate(() => window.holdSearch.held.length > 1));
+      await app.page.evaluate(() => window.holdSearch.held.shift()());
+      await until('Reload uses the new revision', async () => (await name.inputValue()) === 'Zefiro da fuori');
+    } finally { await app.page.evaluate(() => window.holdSearch.end()); }
+    await name.fill('Zefiro da leggere');
     await app.button('Salva', box('Modifica ricerca salvata')).click();
     await kept('Zefiro da leggere').waitFor();
     for (const name of ['Zefiro da leggere', 'Zefiro di oggi']) {

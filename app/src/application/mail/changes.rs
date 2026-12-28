@@ -8,7 +8,7 @@ use crate::application::{
     AppError, AppResult, connectivity,
     events::AppEvent,
     mailbox_ports::{CHANGED_AT_ONCE, CURSOR_EXPIRED, MailboxSource, PAGE, Pace},
-    message_rules, scheduler,
+    message_rules, ports::MISSING_RULE_LABEL, scheduler,
 };
 use crate::domain::{
     actions,
@@ -223,7 +223,7 @@ impl MailService {
         Ok(moment)
     }
 
-    /// Gives an id to every label these actions need: the catalogue is read again, and a label that is not in it is made.
+    /// Read the catalogue again before creating a label. Only a person may ask for a new one.
     fn name_labels(&self, source: &dyn MailboxSource, account_id: u32, steps: &mut [Step]) -> AppResult<()> {
         for _ in 0..3 {
             let (account, seen) = self.opened(account_id)?;
@@ -237,15 +237,19 @@ impl MailService {
                 return Ok(());
             }
             let mut labels = source.labels(&account)?;
+            let rules = message_rule::rows(&seen);
             for name in new {
                 if remote_sync::named(&labels, &name).is_some() {
                     continue;
                 }
-                match source.add_label(&account, &name) {
+                let wanted = (name, true);
+                let by_person = steps.iter().any(|step| step.end.is_none() && step.wanted.contains(&wanted) && !step.is_of(&rules));
+                let created = if by_person { source.add_label(&account, &wanted.0) } else { Err(AppError::validation(MISSING_RULE_LABEL)) };
+                match created {
                     Ok(label) => labels.push(label),
                     // Of this label alone: the other actions go on.
                     Err(error) if refused(&error) || error.code == "validation" => {
-                        for step in steps.iter_mut().filter(|step| step.end.is_none() && step.wanted.contains(&(name.clone(), true))) {
+                        for step in steps.iter_mut().filter(|step| step.end.is_none() && step.wanted.contains(&wanted)) {
                             step.end = Some(Err(error.clone()));
                         }
                     }
@@ -273,6 +277,10 @@ impl MailService {
             };
             if row.remote_deleted {
                 step.end = Some(if brings_back(&step.act.commands) { Err(message_gone()) } else { Ok(()) });
+                continue;
+            }
+            // A refusal can remove a stale id from the catalogue. Let name_labels decide before claiming success.
+            if step.wanted.iter().any(|(name, on)| *on && remote.label_id(name).is_none()) {
                 continue;
             }
             let known = row.remote_generation == remote.generation && !remote.cursor.is_empty();

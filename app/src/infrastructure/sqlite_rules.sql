@@ -1,8 +1,7 @@
 -- What the person's rules decided, one row for each message and occasion (`domain::message_rule`).
 -- `run` 0 is the arrival of the message, so its delivery is decided once however often it is listed;
 -- any other number is one application of a rule to earlier mail.
--- A Qamille that does not know the table leaves it alone, so it needs no new schema version. A new kind of
--- `action` or `state` does: see `SAVED_SEARCHES` in `sqlite_store.rs`.
+-- A Qamille that does not know these tables leaves them alone.
 CREATE TABLE IF NOT EXISTS rule_decisions (
     id         INTEGER PRIMARY KEY,
     account_id INTEGER NOT NULL,
@@ -17,4 +16,9 @@ CREATE TABLE IF NOT EXISTS rule_decisions (
     at         INTEGER NOT NULL,
     error      TEXT,
     UNIQUE (account_id, email_id, run)
+);
+
+-- A missing list is different from a list with no files. The marker follows its message, not a rule.
+CREATE TABLE IF NOT EXISTS missing_file_lists (
+    email_id INTEGER PRIMARY KEY REFERENCES emails (id) ON DELETE CASCADE
 );

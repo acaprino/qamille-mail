@@ -86,7 +86,7 @@ La misura si ripete a ogni Verify nella riga «open: cold» del registro.
 previsto. Aprire il selettore, chiuderlo o correggere la bozza produce zero invii.
 
 **Realizzato** in `4349704` e `231bd78`. Le frasi sono in
-[`send_review.rs`](../../../app/src/domain/send_review.rs), versione 3. Il controllo
+[`send_review.rs`](../../../app/src/domain/send_review.rs), versione 4. Il controllo
 prima della coda è `UndoService::queue_send`. I testi degli avvisi sono passati da
 `pec.ts` a `send-review.ts` e il dialogo è `SendReviewDialog.tsx`. Prove PU04–PU06 in
 [`send_review.rs`](../../../app/tests/send_review.rs).
@@ -219,12 +219,15 @@ Prove PU13–PU15 in [`message_rules.rs`](../../../app/tests/message_rules.rs) e
   sincronizzazione seguente guardando la copia del messaggio, anche se l'elenco del
   server non lo comprende.
 - Il processo degli assistenti non esegue regole. Annota i messaggi per l'app.
-- Limite. L'anteprima considera senza allegati un messaggio ancora sul server di cui
-  non si conosce l'elenco dei file, se era già qui prima della regola. Mostra come da
-  verificare solo i nuovi arrivi che aspettano quell'elenco.
-- Limite. Con l'orologio del computer avanti di più di 15 minuti la regola salta la
-  posta appena arrivata.
-- Limite. Un'etichetta eliminata in Gmail viene creata di nuovo dalla regola che la applica.
+- L'anteprima ricorda quali elenchi di allegati mancano anche dopo il riavvio.
+  Su un archivio precedente serve una nuova lettura dei metadati per ricostruirli.
+- Dopo un controllo con la regola attiva, un nuovo arrivo confermato dalla cronologia
+  di Gmail o dall'avanzamento di UID e INTERNALDATE in IMAP vale anche con il PC avanti.
+  Senza riscontro vale il margine di 15 minuti.
+- L'etichetta eliminata in Gmail richiede l'intervento della persona. La regola
+  segnala l'errore e si può riprovare.
+- Una regola o decisione illeggibile sospende le regole e la loro parte della coda.
+  Le ricerche più nuove restano intatte quando si modificano le altre viste.
 - Da provare a mano nell'app: il menu vero, Maiusc+F10, la notifica di Windows e una
   PEC reale con il consenso del proprietario.
 
@@ -404,11 +407,12 @@ sotto:
   domanda di un messaggio rimasto indietro arriva anche passando a una terza bozza, e prima
   di uscire.
 
-Restano due casi rari del lettore, già presenti nella 0.0.13. Una scheda fissata alla
-finestra (`position:fixed`), o messa al centro di una pagina con una posizione sua, è
-tagliata quando è più alta del resto. Un testo più lungo del suo riquadro, alla fine di un
-messaggio, scorre dentro il riquadro. La correzione provata copriva il titolo di altri
-messaggi o lasciava spazio vuoto sotto il testo, ed è stata ritirata.
+La prova Windows ora misura anche le schede fisse e il testo che supera l'ultimo
+riquadro. Verifica che il titolo resti libero, che l'ultima riga sia raggiungibile
+e che una scheda fuori pagina non aggiunga spazio. L'assistente lascia intatto
+`vec![1]` e continua a neutralizzare gli indirizzi delle immagini Markdown.
+La coda offline rispetta l'ordine degli spostamenti dello stesso messaggio
+([#102](https://github.com/acaprino/qamille-mail/pull/102)).
 
 ## Verifica e attivazione
 
@@ -417,7 +421,7 @@ messaggi o lasciava spazio vuoto sotto il testo, ed è stata ritirata.
   menu, focus, file e programma completo con gestore simulato, secondo
   [AGENTS.md](../../../AGENTS.md). Ripetere i percorsi da tastiera in entrambe
   le lingue e con profili nuovi e aggiornati.
-- [ ] Per ogni passo registrare nel [playbook](../../playbook/README.md)
+- [x] Per ogni passo registrare nel [playbook](../../playbook/README.md)
   versione, dati sintetici, esito ed eventuali limiti in un rapporto separato.
   Una prova senza simulatore disponibile resta bloccata. Correggere le discrepanze
   prima di estendere l'attivazione.
@@ -428,15 +432,12 @@ messaggi o lasciava spazio vuoto sotto il testo, ed è stata ritirata.
   Conservare la possibilità di copiare gli indirizzi originali e di esportare
   separatamente le copie ricostruite.
 
-**Stato al 28 dicembre 2026.** Gli otto passi, le correzioni della revisione e quelle
-delle riletture sono su `develop`, e le loro prove veloci girano in Verify. Le prove nel
-programma Windows con il gestore simulato, in `desktop/tests/live/`, sono passate tutte (298)
-con la pre-release
-[`dev-0cc56dc`](https://github.com/acaprino/qamille-mail/releases/tag/dev-0cc56dc), che
-contiene le correzioni della revisione e non ancora quelle delle riletture. Restano aperti:
-
-- le stesse prove con una pre-release che contiene anche queste;
-- ciò che il [playbook](../../playbook/posta-uso-quotidiano.md) elenca nella colonna
-  **Che cosa resta da fare a mano**, con i percorsi da tastiera nelle due lingue, le
-  notifiche di Windows e una PEC reale con il consenso del proprietario;
-- il rapporto di collaudo, da compilare con quelle prove.
+**Stato al 28 dicembre 2026.** La pre-release
+[`dev-6169e10`](https://github.com/acaprino/qamille-mail/releases/tag/dev-6169e10)
+comprende le riletture, la coda offline e le correzioni successive. Sullo stesso
+commit sono passati [Verify](https://github.com/acaprino/qamille-mail/actions/runs/52273564862)
+e i quattro gruppi Windows con il gestore simulato, **299 prove su 299**.
+Il [verbale PU01–PU24](../../playbook/2026-12-28-collaudo-posta-quotidiana.md)
+riporta le varianti automatiche, i tempi e i limiti. Restano le prove manuali
+del [playbook](../../playbook/posta-uso-quotidiano.md), inclusi i percorsi da
+tastiera nelle due lingue, le notifiche e una PEC reale con il consenso del proprietario.

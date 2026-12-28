@@ -1157,6 +1157,7 @@ fn google_connect_uses_app_client_without_user_configuration_and_keeps_tokens_pr
     let reply = serde_json::to_string(&connected).unwrap();
     assert!(!reply.contains("google-refresh-token") && !reply.contains("qamille-app-secret"));
     assert_eq!(account.oauth_client_id, "qamille-app-client");
+    assert!(account.by_identity(), "a new Google login opens the Gmail API immediately");
     assert!(account.password.is_empty());
     assert!(saved.settings.google_client_id.is_empty());
     for key in [account_key(&account.email), format!("calendar:{}", account.id), format!("contacts:{}", account.id)] {

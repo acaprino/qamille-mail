@@ -629,7 +629,7 @@ fn run_job(
             let _ = reply.send(result);
             Ok(())
         }
-        Job::Sync => mail.sync_account(account_id).and_then(|report| {
+        Job::Sync => mail.sync_connected(account_id).and_then(|report| {
             if report.errors.is_empty() {
                 Ok(())
             } else {

@@ -46,6 +46,59 @@ fn kept(app: &App, account: &Account) -> (Value, Vec<Email>) {
 // G22
 
 #[test]
+fn automatic_transfer_keeps_the_archive_and_honours_the_explicit_way_after_restart() {
+    alone("transfer::automatic_transfer_keeps_the_archive_and_honours_the_explicit_way_after_restart", || {
+        let bench = Bench::new();
+        let [alba, bice] = ["alba", "bice"].map(|name| bench.person(name, &["mail"]));
+        let password = bench.with_password("dora", false);
+        let pec = bench.with_password("studio", true);
+        let accounts = [&alba, &bice, &password, &pec];
+        let app = App::new(&bench, &accounts);
+        arrive(&alba, "Prima", json!({}));
+        app.sync(&alba);
+        let id = app.row(&alba, "Prima").id;
+        app.mail.sync_connected(alba.id).unwrap();
+        assert!(app.account(&alba).by_identity());
+        app.mail.sync_connected(alba.id).unwrap();
+        assert_eq!(app.account(&alba).remote.generation, 1);
+        assert_eq!(app.row(&alba, "Prima").id, id);
+        assert_eq!(app.rows(&alba).len(), 1);
+        assert!(!app.account(&bice).by_identity());
+        for account in [&alba, &bice] {
+            qamille::infrastructure::providers::gmail::command::Command::parse(&[
+                account.id.to_string(), "imap".into(), "--confirm".into(),
+            ]).unwrap().run(app.context.clone()).unwrap();
+        }
+        drop(app);
+        let app = App::new(&bench, &accounts);
+        bench.state();
+        for account in accounts {
+            app.mail.sync_connected(account.id).unwrap();
+            assert_eq!(app.account(account).transport(), Transport::Folders);
+        }
+        assert!(bench.requests().is_empty());
+        app.mail.move_to(bice.id, Transport::Identities).unwrap();
+        assert!(app.account(&bice).by_identity());
+    });
+}
+
+#[test]
+fn automatic_transfer_with_modify_never_opens_folders_or_submission() {
+    alone("transfer::automatic_transfer_with_modify_never_opens_folders_or_submission", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["modify"]);
+        let app = App::new(&bench, &[&alba]);
+        arrive(&alba, "In arrivo", json!({}));
+        google().order(json!({"do": "mail", "open": false}));
+        let before = bench.state()["connections"].clone();
+        assert!(app.mail.sync_connected(alba.id).unwrap().errors.is_empty());
+        assert!(app.account(&alba).by_identity());
+        assert_eq!(app.row(&alba, "In arrivo").subject, "In arrivo");
+        assert_eq!(bench.state()["connections"], before);
+    });
+}
+
+#[test]
 fn one_mailbox_moves_with_what_waits_and_the_others_stay_as_they_are() {
     alone("transfer::one_mailbox_moves_with_what_waits_and_the_others_stay_as_they_are", || {
         let bench = Bench::new();
@@ -69,6 +122,8 @@ fn one_mailbox_moves_with_what_waits_and_the_others_stay_as_they_are() {
         // What is at the provider belongs to the way it took.
         app.undo.queue_mail(second.id, "archive".into(), None).unwrap();
         app.change(|store| store.undo_actions[0].status = UndoStatus::Committing);
+        app.mail.sync_connected(alba.id).unwrap();
+        assert!(!app.account(&alba).by_identity());
         assert_eq!(app.mail.move_to(alba.id, Transport::Identities).unwrap_err().code, "mailbox_busy");
         app.change(|store| store.undo_actions[0].status = UndoStatus::Pending);
 
@@ -258,6 +313,7 @@ fn a_mailbox_that_imap_does_not_open_can_only_be_suspended_and_stays_readable() 
         drop(app);
         let app = App::new(&bench, &[&alba]);
         assert!(app.mail.sync_account(alba.id).is_err());
+        assert!(app.mail.sync_connected(alba.id).is_err());
         assert!(!app.mail.backfill(alba.id).unwrap() && !app.indexer.step().unwrap());
         assert_eq!(app.mail.list(MailQuery { folder: "Inbox".into(), limit: 10, ..Default::default() }).unwrap().items.len(), 2);
         assert_eq!(app.mail.read(app.row(&alba, "Letta").id).unwrap().body.trim(), "Il testo di prima");

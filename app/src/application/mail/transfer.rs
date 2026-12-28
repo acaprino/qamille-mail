@@ -28,6 +28,10 @@ fn under_way(store: &Store, account_id: u32) -> bool {
 }
 
 impl MailService {
+    pub fn sync_connected(&self, account_id: u32) -> AppResult<super::SyncReport> {
+        self.sync_account(account_id)
+    }
+
     /// The mailbox goes by `to` from now on. What the sign-in does not open is refused, and nothing changes: a mailbox that
     /// cannot go back to its folders can only be suspended.
     pub fn move_to(&self, account_id: u32, to: Transport) -> AppResult<()> {

@@ -609,6 +609,17 @@ mod tests {
     }
 
     #[test]
+    fn new_logins_request_only_modify_for_mail_and_still_accept_the_old_grant() {
+        let modify = "https://www.googleapis.com/auth/gmail.modify";
+        assert!(every_scope().split_whitespace().any(|scope| scope == modify));
+        assert!(!every_scope().contains("mail.google.com"));
+        assert!(covers(modify, SCOPE));
+        assert!(covers("https://mail.google.com/", SCOPE));
+        assert!(!covers(modify, "https://mail.google.com/"));
+        assert!(!covers("https://www.googleapis.com/auth/gmail.readonly", SCOPE));
+    }
+
+    #[test]
     fn a_full_sign_in_passes_however_google_spells_the_scopes() {
         assert!(check_granted(SCOPE, "https://mail.google.com/ https://www.googleapis.com/auth/userinfo.email").is_ok());
         assert!(check_granted(SCOPE, "email https://mail.google.com").is_ok(), "the short name for the address permission must not count as missing");

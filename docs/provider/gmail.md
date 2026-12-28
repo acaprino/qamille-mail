@@ -85,9 +85,10 @@ Lo [spazio su disco](../posta-online-specifica.md#5-budget-di-spazio-e-memoria)
 
 ### Che cosa fa il client di Qamille
 
-Il client comune è in `app/src/infrastructure/providers/gmail/api/`. Oggi lo usano bozze, alias ed etichette di
-ogni account OAuth. Lettura, ricerca, indice, azioni e invio via API richiedono il
-[passaggio esplicito della singola casella](../playbook/gmail-api.md#pilota-autorizzato).
+Il client comune è in `app/src/infrastructure/providers/gmail/api/`. Dal 28 dicembre 2026 il login Google
+verifica la Gmail API. Alla prima sincronizzazione `MailService::sync_connected` controlla ogni vecchia
+connessione OAuth, rispettando la sospensione e il [ritorno esplicito a IMAP](../playbook/gmail-api.md#pilota-autorizzato).
+Permessi e fonti sono nella tabella [Gmail API per gli account OAuth](#gmail-api-per-gli-account-oauth) e nelle righe dei singoli metodi qui sotto.
 
 | Regola | Valore e posto nel codice |
 | --- | --- |

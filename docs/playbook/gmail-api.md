@@ -9,6 +9,18 @@ varianti indipendenti. Registrare versione, configurazione, azione, risultato
 osservato, scostamenti, numero di richieste per metodo, byte, tempi e chiamate
 di scrittura. In assenza della funzione o del simulatore segnare la prova bloccata.
 
+## Passaggio automatico
+
+1. Collegare un utente sintetico con il solo `gmail.modify` e le porte IMAP e SMTP chiuse.
+   Verificare che il primo elenco arrivi via API e che l'invio sia registrato una sola volta.
+2. Riaprire un archivio IMAP con un consenso Google completo valido. Verificare il passaggio senza browser,
+   con gli stessi ID locali, e la permanenza su IMAP se il progetto ha disabilitato la Gmail API.
+3. Eseguire `imap --confirm` anche su una casella rimasta su IMAP. Riavviare e verificare che la scelta
+   resti valida. Con `api --confirm` si passa di nuovo alla Gmail API. Verificare separatamente la sospensione.
+
+Le prove di regressione sono in `app/tests/gmail_mailbox/transfer.rs`, `app/tests/services.rs` e
+`desktop/tests/live/`. Il comando qui sotto serve per diagnosi e interventi espliciti.
+
 ## Pilota autorizzato
 
 Usare la build Windows verificata, con il consenso del proprietario. Chiudere Qamille

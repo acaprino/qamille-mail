@@ -41,8 +41,11 @@ version. Qamille upgrades the mail archive automatically. You will need the back
 
 **Gmail**
 
-- The Gmail API pilot lets you switch individual Google accounts to the API for reading and sending mail.
-  Updating Qamille leaves existing connections unchanged.
+- Sign in with Google to read, organise and send mail through the Gmail API. Qamille switches existing Google
+  connections automatically when it verifies the saved permissions and mailbox address. No new sign-in is
+  needed while the authorisation remains valid.
+- An explicit return to IMAP or a suspension stays in effect after a restart. Gmail app passwords and
+  certified mail (PEC) keep their existing connections.
 
 ## 0.0.13
 

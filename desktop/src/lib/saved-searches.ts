@@ -1,7 +1,7 @@
 // The searches the person keeps, in the sidebar (specification of 27 December 2026, section 4). What is kept are the criteria:
 // here they are taken from the search on screen, and turned into what the list is asked for each time one is opened. The
 // rules of what may be kept are the backend's (`app/src/domain/saved_search.rs`).
-import { canonicalSearchQuery, filterValues, mailSearchQuery, queryParts, withPeople, withSearchDates } from './search.ts';
+import { canonicalSearchQuery, filterValues, mailSearchQuery, mailSearchSort, queryParts, withPeople, withSearchDates } from './search.ts';
 import type { Account, SavedPeriod, SavedSearch } from './types';
 
 type Mailbox = Pick<Account, 'id' | 'name' | 'email'>;
@@ -59,5 +59,6 @@ export function savedRun({ query, period, accounts: chosen }: SavedSearch, accou
 export function isOpen(search: SavedSearch, shown: SearchRun & { sort: string }, accounts: Mailbox[], today: string): boolean {
   if (search.problem) return false;
   const run = savedRun(search, accounts, today);
-  return run.query === shown.query && run.accountId === shown.accountId && search.sort === shown.sort;
+  return run.query === shown.query && run.accountId === shown.accountId
+    && mailSearchSort(run.query, search.sort) === mailSearchSort(shown.query, shown.sort);
 }

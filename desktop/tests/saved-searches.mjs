@@ -89,5 +89,7 @@ test('a kept search is the one open while the list asks for the same', () => {
   assert.ok(!isOpen(search, { ...shown, accountId: null }, accounts, TODAY));
   assert.ok(!isOpen(search, { ...shown, query: 'fattura' }, accounts, TODAY));
   assert.ok(!isOpen({ ...search, sort: 'date' }, shown, accounts, TODAY), 'saved with another order, it is run again');
+  assert.ok(isOpen({ ...search, sort: '' }, { ...shown, sort: 'date' }, accounts, TODAY), 'the automatic order is the newest first');
+  assert.ok(!isOpen({ ...search, sort: '' }, shown, accounts, TODAY));
   assert.ok(!isOpen({ ...search, problem: 'A mailbox is gone' }, shown, accounts, TODAY));
 });

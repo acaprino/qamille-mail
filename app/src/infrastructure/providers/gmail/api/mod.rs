@@ -207,9 +207,6 @@ impl GmailApi {
         self.profile(call).map(drop)
     }
     fn profile(&self, call: &Call) -> AppResult<Value> {
-        if !method::covers_mail(self.access(call, Method::Profile, None)?.scope()) {
-            return Err(Refusal::Permission.error(0));
-        }
         let profile = self.read(call, Method::Profile, "/profile")?;
         if !profile["emailAddress"].as_str().is_some_and(|address| same_mailbox(address, &call.account.email)) {
             return Err(AppError::new("gmail_account_mismatch", "Google opened a different mailbox from this account. Sign in again with the address of this account."));
@@ -242,6 +239,10 @@ impl GmailApi {
         let mut progress = Progress::default();
         loop {
             let access = self.access(call, method, progress.rejected.as_ref())?;
+            // Even metadata alone opens getProfile. Check the actual grant again after a 401.
+            if method == Method::Profile && !method::covers_mail(access.scope()) {
+                return Err(Refusal::Permission.error(0));
+            }
             self.pay(call, &[method])?;
             match self.ask(call, &access, &request) {
                 Ok(answer) => return Ok(answer),

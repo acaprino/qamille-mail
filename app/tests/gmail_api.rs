@@ -448,6 +448,36 @@ fn a_pause_outlives_a_restart_and_only_touches_who_it_is_for() {
 }
 
 #[test]
+fn the_last_unit_of_a_mailbox_and_of_its_project_can_be_spent_only_once() {
+    let bench = Bench::new();
+    let account = bench.person_in(702, "alba", &["modify"]);
+    let colleague = bench.person_in(702, "bruno", &["modify"]);
+    let stranger = bench.person("carla", &["modify"]);
+    let api = bench.api();
+    let full_minute = [Method::Send; 60];
+    api.pay(&Call::interactive(&account), &full_minute).unwrap();
+    assert_eq!(code(read(&bench.api(), &account)), "gmail_api_paused");
+    read(&api, &colleague).unwrap();
+
+    // 199 full mailboxes and 6,000 units for Bruno make 1,200,000. No messages need to leave.
+    for index in 1..199 {
+        let other = Account { email: format!("other{index}@example.invalid"), ..account.clone() };
+        api.pay(&Call::interactive(&other), &full_minute).unwrap();
+    }
+    let mut last = vec![Method::Send; 59];
+    last.extend([Method::Labels; 98]);
+    api.pay(&Call::interactive(&colleague), &last).unwrap();
+    read(&api, &colleague).unwrap();
+    let newcomer = bench.person_in(702, "dario", &["modify"]);
+    assert!(read(&bench.api(), &newcomer).unwrap_err().message.contains("every mailbox of this Google project"));
+    read(&api, &stranger).unwrap();
+    assert_eq!(bench.requests().len(), 3);
+    bench.pass(62_000);
+    read(&api, &account).unwrap();
+    read(&api, &newcomer).unwrap();
+}
+
+#[test]
 fn two_processes_count_together_and_stay_within_the_quota() {
     let bench = Bench::new();
     let account = bench.person("alba", &["modify"]);

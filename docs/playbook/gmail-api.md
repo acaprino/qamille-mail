@@ -25,6 +25,20 @@ di scrittura. In assenza della funzione o del simulatore segnare la prova blocca
 | G05 | Simulare 401 risolto dal rinnovo, 401 ripetuto e 403 per policy. Provare una revoca mentre è in corso una lettura. | Un rinnovo ammesso per la lettura. Alla revoca o al rifiuto persistente si sospende la casella interessata e si scartano risposte tardive. Nessun segreto nei log. |
 | G06 | Inviare un batch da 25 letture `metadata`, produrre un 403 di quota e un 429 con `Retry-After`. Simulare due processi, riavvio e limite di progetto. | Il lotto vale 500 unità secondo la tabella di riferimento. Le attese persistono, si riduce il lotto, il limite utente lascia proseguire le altre caselle compatibili e quello di progetto raggiunge tutte le caselle interessate. |
 
+### Casi di ripresa di G04–G06
+
+Queste varianti di [gmail_api.rs](../../app/tests/gmail_api.rs) usano il registro delle richieste del simulatore e il suo orologio.
+
+| Caso | Condizione | Esito atteso |
+| --- | --- | --- |
+| G04 | Il comando `expire` conserva solo `gmail.metadata` al rinnovo. | Un rinnovo. Qamille rifiuta l'accesso alla casella prima di ripetere `getProfile`. |
+| G04 | Il token non elenca permessi. | Nessun tentativo di passaggio alle API o di apertura di IMAP IDLE. |
+| G05 | Due 401 consecutivi sulle etichette di una casella OAuth ancora su IMAP. | Bozze e alias rispettano la stessa sospensione, senza altri rinnovi. |
+| G05 | Tre intestazioni rispondono con 401, 401 e 200. Al secondo tentativo arrivano 401 e 200. | Si conservano i due risultati riusciti. Il primo ID si ferma dopo un solo rinnovo. |
+| G06 | Un lotto contiene un 429 per due ore sulla casella e un 403 giornaliero sul progetto. | Dopo un'ora ripartono le altre caselle del progetto. La prima aspetta la seconda ora, anche riaprendo il client. |
+| G06 | Un 503 indica `Retry-After: 120`. | Un client riaperto dopo un minuto resta fermo. Dopo due minuti la lettura riesce. |
+| G06 | Prenotare le unità di 200 caselle senza inviare messaggi. | Si può spendere l'ultima unità delle 6.000 della casella e delle 1.200.000 del progetto. La successiva aspetta. Gli altri progetti proseguono. |
+
 ## Prove automatiche
 
 Sono nel job `linux` di Verify. Usano solo dati inventati e indirizzi `@example.invalid`. Il Google simulato è un

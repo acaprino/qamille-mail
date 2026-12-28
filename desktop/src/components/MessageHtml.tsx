@@ -24,6 +24,9 @@ const PICTURE_CHARACTERS = 128 * 1024 * 1024;
 /** How many times a message may grow by itself at one width: one laid out on the height of its own frame, in a way that
  *  `onFixedWindow` does not see, would grow without end. */
 const OWN_GROWTHS = 50;
+/** How far the frame follows what the message places on its window. A card in the middle comes to rest in about ten growths,
+ *  each half of the one before. */
+const FOLLOWED = 13;
 
 /** A link to a part of the message, as the browser would follow it: the element whose `id` is the
  *  fragment, else the `a` it names with `name`, else the top (an empty fragment, or `top`). The
@@ -53,7 +56,6 @@ export type MessageHtmlProps = {
 
 export default function MessageHtml({ html, text, source, notify, dark }: MessageHtmlProps) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const [height, setHeight] = useState(160);
   const choices = useContext(Reading);
   // The text whose remote images the person asked for. It lasts as long as this view of it: another message, level or
   // revision starts protected, and so does this one when the block is turned off and on again.
@@ -73,17 +75,29 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
   reading.current = choices;
 
   const growths = useRef(new Map<number, number>());
-  /** `arrived`: an image did, which makes the message grow for a reason. */
+  /** Makes the frame as tall as its message. `arrived`: an image did, which makes the message grow for a reason. */
   function measure(arrived: boolean) {
-    const root = frame.current?.contentDocument?.documentElement;
-    if (!root) return;
-    const { clientWidth, clientHeight, scrollHeight } = root;
-    if (scrollHeight > clientHeight) {
-      const times = arrived ? 1 : (growths.current.get(clientWidth) ?? 0) + 1;
-      if (times > OWN_GROWTHS) return;
-      growths.current.set(clientWidth, times);
+    const host = frame.current;
+    const root = host?.contentDocument?.documentElement;
+    if (!host || !root) return;
+    const missing = () => root.scrollHeight - root.clientHeight;
+    // On the element, not in a state: what comes next depends on the layout this gives.
+    const grow = () => { host.style.height = `${host.clientHeight + missing()}px`; };
+    if (missing() <= 0) return;
+    const times = arrived ? 1 : (growths.current.get(root.clientWidth) ?? 0) + 1;
+    if (times > OWN_GROWTHS) return;
+    growths.current.set(root.clientWidth, times);
+    const before = host.style.height;
+    grow();
+    // What is placed on the window (a card in its middle, a coloured sheet behind the words) moves with the frame, until
+    // both rest. What still runs ahead of it (`top:100%`) is placed on the page instead.
+    for (let followed = 1; missing() > 0 && root.style.position !== 'relative'; followed++) {
+      if (followed === FOLLOWED) {
+        root.style.setProperty('position', 'relative', 'important');
+        host.style.height = before;
+      }
+      grow();
     }
-    setHeight(Math.max(80, Math.ceil(scrollHeight)));
   }
   /** Where a link of the message leads: what its tooltip says, a click opens and «Copia link» copies. */
   const destination = (address: string) => (reading.current.strip_link_tracking ? cleanLink(address) : address);
@@ -283,7 +297,7 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
           title={tr('Contenuto del messaggio', 'Message content')}
           sandbox="allow-same-origin"
           srcDoc={page.srcDoc}
-          style={{ height: `${height}px` }}
+          style={{ height: 160 }}
           onLoad={loaded}
         ></iframe>
       </div>

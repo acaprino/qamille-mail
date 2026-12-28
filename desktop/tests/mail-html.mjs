@@ -310,6 +310,15 @@ try {
     assert.ok(settled.frame < 1400, `${css}: the frame stops growing: ${JSON.stringify(settled)}`);
     assert.ok(settled.hidden <= 1, `${css}: nothing scrolls inside the frame: ${JSON.stringify(settled)}`);
   }
+  // A card in the middle of its window, with nothing else but the picture that counts who reads: all of it is in sight.
+  await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }),
+    [13, `<body style="margin:0"><div id="card" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:360px;height:330px">Code 123456</div><img src="${gif}" width="1" height="1" alt=""></body>`]);
+  await page.getByText('Your flight to Berlin is confirmed', { exact: true }).first().click();
+  await expect(frame.locator('#card')).toHaveText('Code 123456');
+  await expect.poll(() => iframe.evaluate((element) => {
+    const card = element.contentDocument.getElementById('card').getBoundingClientRect();
+    return [Math.round(card.top), Math.round(card.bottom), element.clientHeight];
+  })).toEqual([0, 330, 330]);
   // Written so that nothing sees the length before the browser does: the frame itself stops.
   await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }), [5, '<h1>Dinner</h1><p style="height:100\\76h">Part</p>']);
   await page.getByText('Dinner on Saturday?', { exact: true }).first().click();

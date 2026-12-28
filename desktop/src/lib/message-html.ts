@@ -102,8 +102,7 @@ function wrap(html: string, dark: boolean, remote: RemoteContent): MessageDocume
     page.style.setProperty('min-height', '0', 'important');
     page.style.setProperty('max-height', 'none', 'important');
   }
-  // The same for its parts, and for what is placed below the window (`position:absolute; top:100%`): here, below the page.
-  parsed.documentElement.style.setProperty('position', 'relative', 'important');
+  // The same for its parts.
   for (const style of parsed.querySelectorAll('style')) style.textContent = onFixedWindow(style.textContent ?? '');
   for (const element of parsed.querySelectorAll('[style]')) {
     const css = element.getAttribute('style') ?? '';

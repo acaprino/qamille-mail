@@ -106,6 +106,13 @@ try {
   await panel.getByRole('button', { name: 'Advanced filters', exact: true }).click();
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(search).toHaveValue(/has:attachment/);
+  // What the form cannot show whole stays as it is written: only the field that changed goes into the query.
+  await query('subject:Dinner OR subject:Photos');
+  await openForm();
+  await panel.getByRole('combobox', { name: 'State', exact: true }).click();
+  await page.getByRole('option', { name: 'Unread', exact: true }).click();
+  await panel.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(search).toHaveValue('(subject:Dinner OR subject:Photos) is:unread');
   await query('');
 
   const bounds = 'after:2026-10-01 before:2026-11-01';

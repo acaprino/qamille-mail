@@ -722,9 +722,9 @@ fn a_future_rule_or_decision_suspends_rules_but_leaves_the_mail_usable() {
             Ok(())
         }).is_err());
         assert_eq!(SqliteStoreRepository::open(scratch.db()).unwrap().read().unwrap().email(101).unwrap().subject, "Still here");
-        for table in ["rule_decisions", "undo_actions"] {
-            let count: usize = raw.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0)).unwrap();
-            assert_eq!(count, if table == "undo_actions" { store.undo_actions.len() } else { store.rule_decisions.len() });
+        for (table, expected) in [("rule_decisions", store.rule_decisions.len()), ("undo_actions", store.undo_actions.len())] {
+            let count: i64 = raw.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0)).unwrap();
+            assert_eq!(count, expected as i64);
         }
     }
 }

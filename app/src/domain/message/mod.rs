@@ -5,6 +5,7 @@ mod encoding;
 mod files;
 mod metadata;
 mod pictures;
+pub(crate) mod pieces;
 pub(crate) mod write;
 pub(crate) use encoding::{decode_base64, decode_charset, decode_web_base64};
 pub use metadata::{FileInfo, FileRole, Size};

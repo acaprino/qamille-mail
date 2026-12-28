@@ -79,7 +79,7 @@ allegato a partire dall'allegato del messaggio (`app/src/domain/attached_message
 ## Enforceable Invariants
 
 - **INV-001**: ogni allegato del lettore, documento o mail, si apre nel pannello laterale e non dentro il corpo del lettore.
-- **INV-002**: la vista di una mail allegata usa `MessageHtml`, con le immagini remote caricate all'apertura come nel lettore (scelta del proprietario, 2026-12-22).
+- **INV-002**: la vista di una mail allegata usa `MessageHtml`, con la stessa preferenza sulle immagini remote del lettore. Dal 2026-12-27 il blocco è attivo nei profili nuovi. **Carica immagini** vale per il solo livello aperto (vedi [uso quotidiano, punto 6](../specs/2026-12-27-posta-uso-quotidiano-design.md#6-immagini-remote)).
 - **INV-003**: una parte annidata si raggiunge solo dall'allegato del messaggio aperto, entro `MAX_DEPTH` = 8 livelli e 25 MB.
 
 ## Consequences

@@ -6,25 +6,22 @@
 //! Errors carry the closed codes of D2 in `AppError::code`. [`is_transient`] tells the pauses
 //! that say nothing about the content (the message is retried and never loses an attempt,
 //! INV-3) from the failures of that content (`document_unreadable`, `payload_too_large`).
-use super::AppResult;
+//!
+//! No embedding model is named here: a job reads the [`EmbeddingProfile`] once, names it in every
+//! request, and an answer made with another one is refused (`embedding_profile_changed`).
+use super::{AppError, AppResult};
+use crate::domain::embedding::{EmbeddingProfile, Role};
 use serde::{Deserialize, Serialize};
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-/// The embedding model of the index (D4).
-pub const EMBEDDING_MODEL_ID: &str = "embeddinggemma-2";
-/// Vector length served and stored (D2).
-pub const EMBEDDING_DIMENSIONS: usize = 256;
-/// Passages per embedding request: one request per batch, cancellation between batches.
-pub const EMBEDDING_BATCH: usize = 16;
 /// Identity of the local server (INV-8): the same at every launch, whatever its port.
 pub const LOCAL_IDENTITY: &str = "local";
 /// Prefix of the speech models of the server (`whisper-base`).
 pub const SPEECH_MODEL_PREFIX: &str = "whisper-";
 /// Prefix of the assistant's own models of the server (`llm-piccolo`).
 pub const ASSISTANT_MODEL_PREFIX: &str = "llm-";
-/// Quantization of the local model's files (D4: recorded, never blocking).
-pub const EMBEDDING_QUANTIZATION: &str = "q4f16";
 
 /// A `401` from the remote server after sign-in (A8, EX-15): the session stays; the person signs
 /// in again from Settings → Compute. Translated in `desktop/src/lib/backend-text.ts`.
@@ -34,6 +31,11 @@ pub const SEMANTIC_UNAVAILABLE_MESSAGE: &str = "Search by meaning is not availab
 /// A local index file could not be read; other segments and keyword results remain usable.
 pub const INDEX_UNREADABLE: &str = "semantic_index_unreadable";
 pub const REINDEX_NOTICE: &str = "Part of the search index could not be read. Reindex to restore all semantic results.";
+/// Some messages have no vectors that can be compared with the question yet. Translated in `backend-text.ts`.
+pub const SEMANTIC_PARTIAL: &str = "semantic_partial";
+pub const SEMANTIC_PARTIAL_MESSAGE: &str = "Search by meaning does not cover all the mail yet: those messages are found by their words";
+/// The service declared a profile, or gave vectors, that this app cannot use.
+pub const INVALID_ANSWER_MESSAGE: &str = "The server's answer for search by meaning is not valid";
 /// The words of A11 for an assistant (MCP results are not translated by the interface).
 pub const MCP_NOT_CONNECTED_MESSAGE: &str = "ricerca per significato non disponibile: Qamille non è collegato al server, accedi dall'app";
 /// The MCP form of [`SEMANTIC_UNAVAILABLE_MESSAGE`] for every other cause.
@@ -71,8 +73,14 @@ pub mod codes {
     /// Client side: server mode without a session (or mode `Off`), or without consent for the session's address
     /// (INV-10). No request was sent. A pause: signing in clears it.
     pub const NOT_CONNECTED: &str = "compute_not_connected";
-    /// Client side (D4): the server's embedding model or dimensions differ from the index's.
+    /// Client side (D4): the server's vectors cannot be compared with the index's.
     pub const MODEL_MISMATCH: &str = "model_mismatch";
+    /// `409`: the server's embedding profile is not the one the job started with. The job starts
+    /// again with the new one, if its vectors can still be compared.
+    pub const PROFILE_CHANGED: &str = "embedding_profile_changed";
+    /// Client side: a profile, passages or vectors against the contract. Nothing of that answer is
+    /// kept, and the message is not to blame.
+    pub const INVALID_ANSWER: &str = "compute_invalid_answer";
     /// A valid credential that may not call that route (a device key on a model installation).
     pub const FORBIDDEN: &str = "forbidden";
     /// `402`: the account has no subscription that opens remote compute (spec «Vendita
@@ -97,7 +105,13 @@ pub fn is_transient(code: &str) -> bool {
             | codes::NOT_CONNECTED
             | codes::SUBSCRIPTION_REQUIRED
             | codes::QUOTA_EXCEEDED
+            | codes::PROFILE_CHANGED
     )
+}
+
+/// An answer against the contract, with the reason (never what was sent).
+pub fn invalid_answer(reason: impl std::fmt::Display) -> AppError {
+    AppError::new(codes::INVALID_ANSWER, format!("{INVALID_ANSWER_MESSAGE}: {reason}"))
 }
 
 /// What an MCP search says when its results are words only (A11): not connected (no session,
@@ -106,29 +120,17 @@ pub fn mcp_semantic_notice(code: &str) -> &'static str {
     match code {
         codes::UNAUTHORIZED | codes::NOT_CONNECTED | "compute_unauthorized" => MCP_NOT_CONNECTED_MESSAGE,
         INDEX_UNREADABLE => "Una parte dell'indice non è leggibile. Reindicizza per ripristinare tutti i risultati semantici.",
+        SEMANTIC_PARTIAL => "la ricerca per significato non copre ancora tutta la posta: quei messaggi si trovano con le parole",
+        codes::MODEL_MISMATCH => "l'indice della ricerca per significato va rifatto: il server è cambiato",
         _ => MCP_SEMANTIC_UNAVAILABLE_MESSAGE,
     }
 }
 
-/// The model that made a set of vectors (D4): files of passages record it, `/health` declares it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EmbeddingIdentity {
-    pub model: String,
-    pub dimensions: usize,
-    #[serde(default)]
-    pub quantization: String,
-}
-
-impl EmbeddingIdentity {
-    /// The model of the local mode (and of passage files older than D4).
-    pub fn local() -> Self {
-        EmbeddingIdentity { model: EMBEDDING_MODEL_ID.into(), dimensions: EMBEDDING_DIMENSIONS, quantization: EMBEDDING_QUANTIZATION.into() }
-    }
-    /// Vectors of the two can be compared: same model and dimensions (quantization is only
-    /// recorded, D4).
-    pub fn same_vectors(&self, other: &EmbeddingIdentity) -> bool {
-        self.model == other.model && self.dimensions == other.dimensions
-    }
+/// One text to embed, as the person wrote it: what the model wants around it is the service's.
+#[derive(Clone, Copy, Debug)]
+pub struct EmbeddingItem<'a> {
+    pub title: &'a str,
+    pub text: &'a str,
 }
 
 /// One model as the server declares it in `GET /health`.
@@ -167,20 +169,20 @@ pub struct SpeechSegment {
 }
 
 /// What `GET /health` says to a caller with valid credentials.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ComputeHealth {
     pub version: String,
     pub models: Vec<ComputeModel>,
-    /// The embedding model the server serves (`/health` → `embedding`); `None` from a server
-    /// that does not say, which counts as the local model.
-    #[serde(default)]
-    pub embedding: Option<EmbeddingIdentity>,
+    /// How this server embeds; `None` when it declares nothing this app can work with.
+    pub embedding: Option<EmbeddingProfile>,
+    /// Why this app cannot work with what the server declares.
+    pub embedding_refused: Option<&'static str>,
+    /// The model of those vectors in `models`: its state for the person, never a rule.
+    pub embedding_model: Option<String>,
     /// Id of the model that transcribes on the server (`/health` → `transcription`): the server
     /// chooses it, the app never does. `None` from a server that has none or does not say.
-    #[serde(default)]
     pub transcription: Option<String>,
     /// Id of the assistant's model (`/health` → `assistant`), when the server has an assistant.
-    #[serde(default)]
     pub assistant: Option<String>,
 }
 
@@ -188,14 +190,13 @@ impl ComputeHealth {
     pub fn model(&self, id: &str) -> Option<&ComputeModel> {
         self.models.iter().find(|model| model.id == id)
     }
-    /// The embedding model the server serves.
-    pub fn embedding_identity(&self) -> EmbeddingIdentity {
-        self.embedding.clone().unwrap_or_else(EmbeddingIdentity::local)
+    /// The model that makes search by meaning work, and its state.
+    pub fn search_model(&self) -> Option<&ComputeModel> {
+        self.model(self.embedding_model.as_deref()?)
     }
-    /// The server's embedding model is installed there.
+    /// Vectors can be asked for now.
     pub fn embedding_ready(&self) -> bool {
-        let identity = self.embedding_identity();
-        self.model(&identity.model).is_some_and(ComputeModel::ready)
+        self.embedding.is_some() && self.search_model().is_some_and(ComputeModel::ready)
     }
     /// The model that transcribes on this server: the one it declares or, on a server older than
     /// that, the most accurate installed one (`/health` lists them from small to large), then one
@@ -218,15 +219,17 @@ impl ComputeHealth {
 }
 
 pub trait ComputeGateway: Send + Sync {
-    /// Passages of at most 256 model tokens sharing 20 (D2).
-    fn chunk_text(&self, text: &str) -> AppResult<Vec<String>>;
-    fn embed_query(&self, text: &str) -> AppResult<Vec<f32>>;
-    fn embed_document(&self, title: &str, text: &str) -> AppResult<Vec<f32>>;
-    /// The passages of one document in one request (D2: "input a lotti").
-    fn embed_documents(&self, title: &str, texts: &[String]) -> AppResult<Vec<Vec<f32>>> {
-        texts.iter().map(|text| self.embed_document(title, text)).collect()
+    /// How the server embeds now. A job reads it once and passes it to every call that follows.
+    fn embedding_profile(&self) -> AppResult<EmbeddingProfile> {
+        let health = self.health()?;
+        health.embedding.ok_or_else(|| invalid_answer(health.embedding_refused.unwrap_or("no embedding profile")))
     }
-    fn embed_image(&self, bytes: &[u8]) -> AppResult<Vec<f32>>;
+    /// The passages of `text` as ranges in bytes, cut by the service.
+    fn chunk_text(&self, profile: &EmbeddingProfile, text: &str) -> AppResult<Vec<Range<usize>>>;
+    /// One vector per item, in the same order; at most `profile.batch` items.
+    fn embed(&self, profile: &EmbeddingProfile, role: Role, items: &[EmbeddingItem]) -> AppResult<Vec<Vec<f32>>>;
+    /// Only with a profile that embeds images.
+    fn embed_image(&self, profile: &EmbeddingProfile, mime: &str, bytes: &[u8]) -> AppResult<Vec<f32>>;
     /// Text of a document (PDF, Office, …); at most 25 MiB in, 4 MiB out.
     fn extract_document(&self, name: &str, bytes: &[u8]) -> AppResult<String>;
     fn health(&self) -> AppResult<ComputeHealth>;
@@ -255,21 +258,18 @@ pub struct NoCompute;
 
 impl NoCompute {
     fn fail<T>() -> AppResult<T> {
-        Err(super::AppError::new(codes::NOT_CONNECTED, NOT_CONNECTED_MESSAGE))
+        Err(AppError::new(codes::NOT_CONNECTED, NOT_CONNECTED_MESSAGE))
     }
 }
 
 impl ComputeGateway for NoCompute {
-    fn chunk_text(&self, _: &str) -> AppResult<Vec<String>> {
+    fn chunk_text(&self, _: &EmbeddingProfile, _: &str) -> AppResult<Vec<Range<usize>>> {
         Self::fail()
     }
-    fn embed_query(&self, _: &str) -> AppResult<Vec<f32>> {
+    fn embed(&self, _: &EmbeddingProfile, _: Role, _: &[EmbeddingItem]) -> AppResult<Vec<Vec<f32>>> {
         Self::fail()
     }
-    fn embed_document(&self, _: &str, _: &str) -> AppResult<Vec<f32>> {
-        Self::fail()
-    }
-    fn embed_image(&self, _: &[u8]) -> AppResult<Vec<f32>> {
+    fn embed_image(&self, _: &EmbeddingProfile, _: &str, _: &[u8]) -> AppResult<Vec<f32>> {
         Self::fail()
     }
     fn extract_document(&self, _: &str, _: &[u8]) -> AppResult<String> {
@@ -296,10 +296,10 @@ mod tests {
     use super::*;
     #[test]
     fn pauses_are_transient_and_content_failures_are_not() {
-        for code in [codes::MODEL_MISSING, codes::MODEL_DOWNLOADING, codes::PAUSED_FOR_MEMORY, codes::PAUSED_AFTER_FAILURE, codes::RATE_LIMITED, codes::UNREACHABLE, codes::NOT_CONNECTED, codes::SUBSCRIPTION_REQUIRED, codes::QUOTA_EXCEEDED] {
+        for code in [codes::MODEL_MISSING, codes::MODEL_DOWNLOADING, codes::PAUSED_FOR_MEMORY, codes::PAUSED_AFTER_FAILURE, codes::RATE_LIMITED, codes::UNREACHABLE, codes::NOT_CONNECTED, codes::SUBSCRIPTION_REQUIRED, codes::QUOTA_EXCEEDED, codes::PROFILE_CHANGED] {
             assert!(is_transient(code), "{code}");
         }
-        for code in [codes::DOCUMENT_UNREADABLE, codes::PAYLOAD_TOO_LARGE, codes::UNAUTHORIZED, codes::INTERNAL, codes::MODEL_MISMATCH, codes::FORBIDDEN, "external"] {
+        for code in [codes::DOCUMENT_UNREADABLE, codes::PAYLOAD_TOO_LARGE, codes::UNAUTHORIZED, codes::INTERNAL, codes::MODEL_MISMATCH, codes::INVALID_ANSWER, codes::FORBIDDEN, "external"] {
             assert!(!is_transient(code), "{code}");
         }
     }
@@ -307,7 +307,7 @@ mod tests {
     fn the_server_chooses_the_speech_model() {
         let model = |id: &str, state: &str| ComputeModel { id: id.into(), state: state.into(), ..Default::default() };
         let speech = |health: &ComputeHealth| health.speech_model().map(|m| m.id.clone());
-        let mut health = ComputeHealth { models: vec![model(EMBEDDING_MODEL_ID, "ready"), model("whisper-tiny", "missing"), model("whisper-base", "missing")], ..Default::default() };
+        let mut health = ComputeHealth { models: vec![model("our-embeddings", "ready"), model("whisper-tiny", "missing"), model("whisper-base", "missing")], ..Default::default() };
         assert_eq!(speech(&health), None);
         // A server that does not declare one: on its way, then the most accurate installed.
         health.models[2].state = "downloading".into();

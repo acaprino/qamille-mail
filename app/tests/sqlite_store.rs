@@ -1,23 +1,30 @@
 //! SQLite (WAL) implementation of `StoreRepository`, ADR-0007 decision 1.
-//! Not wired into the app yet: these tests are its whole contract (EX-005, INV-002).
+//! These tests are its whole contract (EX-005, INV-002).
 use rusqlite::Connection;
 use serde_json::Value;
 use qamille::{
     application::ports::StoreRepository,
     domain::{
-        indexing::{FolderProgress, IndexProgress, MessageIndexState},
+        conversation,
+        emails::{Emails, MessageSource, Parts, SavedFile, Unreadable, Which},
+        glance::Glance,
+        indexing::{FolderProgress, IndexProgress, MessageIndexState, VERSION},
         model::{
             Access, Account, AccountKind, AiProvider, Attachment, BodyFormat, Category, Draft,
             Email, Event, Meeting, RemoteLocation, Rsvp, Settings, Signature, SignatureBinding,
             SenderAlias, Store, sample_store,
         },
-        outbox::{Delivery, DeliveryStatus},
+        message_rule::{Condition, DecisionState, Rule, RuleAction, RuleDecision},
+        outbox::{Attempt, Delivery, DeliveryStatus},
         pec::{PecInfo, PecKind, PecRecipient, PecState},
+        remote_sync::{Inventory, RemoteLabel, RemoteSync, Transport, Waiting},
+        search::ParsedQuery,
         storage::{AccountStoragePolicy, StorageLimit},
+        summary::SummaryConsent,
         undo::{UndoAction, UndoOperation, UndoStatus},
     },
     infrastructure::{
-        portable_files::resolve_path, repository::JsonStoreRepository,
+        lexical_index, portable_files::resolve_path, repository::JsonStoreRepository,
         sqlite_store::SqliteStoreRepository,
     },
 };
@@ -137,6 +144,7 @@ fn full_store(data: &Path) -> Store {
                 owner_pid: Some(4_321),
                 requires_mcp_send: true,
                 source_profile: Some("profile-a".into()),
+                attempt: Some(Attempt { transport: Transport::Identities, started_at: 1_800_000_014 }),
             },
             Delivery {
                 id: 302,
@@ -157,6 +165,7 @@ fn full_store(data: &Path) -> Store {
                 owner_pid: None,
                 requires_mcp_send: false,
                 source_profile: None,
+                attempt: None,
             },
         ],
         cache_removals: vec![managed("attachments/gmail-1.bin"), "/outside/gmail-2.bin".into()],
@@ -212,6 +221,7 @@ fn full_store(data: &Path) -> Store {
             Account {
                 provider_id: "gmail".into(),
                 search_index: IndexProgress {
+                    summaries: SummaryConsent { service: Some("Anthropic · https://api.anthropic.com".into()), paused: true },
                     enabled: false,
                     folders: vec![FolderProgress {
                         name: "INBOX".into(),
@@ -282,6 +292,16 @@ fn full_store(data: &Path) -> Store {
                     requested: vec!["Spam".into()],
                     mark_read_before: Some(1_690_000_000),
                 },
+                remote: RemoteSync {
+                    transport: Transport::Identities,
+                    generation: 3,
+                    cursor: "1000042".into(),
+                    inventory: Inventory { page: "page-2".into(), apart: vec![u64::MAX - 4], done: 500, walked: true, checked: true, complete: true, unverified: 2, since: Some(1_699_990_000) },
+                    waiting: vec![Waiting { id: u64::MAX - 5, arrived: true, known: false }],
+                    labels: vec![RemoteLabel { id: "Label_1".into(), name: "Clienti".into() }],
+                    labels_at: 1_700_000_100,
+                    looked_at: Some(1_700_000_200),
+                },
             },
             Account {
                 provider_id: String::new(),
@@ -310,6 +330,7 @@ fn full_store(data: &Path) -> Store {
                 offline_sync_complete: false,
                 offline_sync_error: None,
                 history: Default::default(),
+                remote: Default::default(),
             },
         ],
         emails: vec![
@@ -337,6 +358,9 @@ fn full_store(data: &Path) -> Store {
                 remote_uid_validity: Some(99),
                 remote_content_hash: "remote-content-hash".into(),
                 remote_global_id: Some(u64::MAX - 3),
+                remote_thread: "17979cfe362a0001".into(),
+                remote_labels: vec!["INBOX".into(), "Label_1".into()],
+                remote_generation: 3,
                 remote_locations: vec![
                     RemoteLocation { folder: "Label A".into(), uid: 5, uid_validity: Some(6) },
                     RemoteLocation { folder: "Label B".into(), uid: 7, uid_validity: None },
@@ -356,6 +380,7 @@ fn full_store(data: &Path) -> Store {
                 date_missing: true,
                 // Never stored: the round trip gives it back empty.
                 received_at: None,
+                attachments_unknown: false,
                 read: true,
                 starred: true,
                 pinned: true,
@@ -453,6 +478,8 @@ fn full_store(data: &Path) -> Store {
             ai_model: "model-x".into(),
             auto_classify: true,
             auto_tag: true,
+            block_remote_images: true,
+            strip_link_tracking: true,
             mcp_access: Access::Send,
             dark: true,
             push_labels: true,
@@ -482,6 +509,58 @@ fn full_store(data: &Path) -> Store {
         signatures: vec![
             Signature { id: 7_001, name: "Work".into(), body: "<b>Work</b>".into(), modified: 1_800_000_300, html: true },
             Signature { id: 7_002, name: "Home".into(), body: "Home".into(), modified: 0, html: false },
+        ],
+        saved_searches: vec![qamille::domain::saved_search::SavedSearch {
+            id: 8_001,
+            revision: 2,
+            name: "Bills".into(),
+            grammar: 1,
+            query: "bill has:attachment".into(),
+            period: "yesterday".into(),
+            accounts: Some(vec![1]),
+            sort: "date".into(),
+        }],
+        rules: vec![Rule {
+            id: 8_101,
+            revision: 4,
+            account_id: 1,
+            all: true,
+            conditions: vec![Condition::From { value: "from@example.com".into() }, Condition::Attachment],
+            action: RuleAction::Label { label: "Alpha".into() },
+            enabled: true,
+            activated_at: 1_800_000_400,
+            after_id: 100,
+            seen_id: 101,
+        }],
+        rule_decisions: vec![
+            RuleDecision {
+                id: 8_201,
+                account_id: 1,
+                email_id: 101,
+                run: 8_200,
+                rule_id: 8_101,
+                revision: 4,
+                action: RuleAction::Label { label: "Alpha".into() },
+                state: DecisionState::Queued,
+                undo_id: Some(9_001),
+                held: true,
+                at: 1_800_000_500,
+                error: Some("refused".into()),
+            },
+            RuleDecision {
+                id: 8_202,
+                account_id: 1,
+                email_id: 101,
+                run: 0,
+                rule_id: 8_101,
+                revision: 4,
+                action: RuleAction::Archive,
+                state: DecisionState::UndoPlanned,
+                undo_id: None,
+                held: false,
+                at: 1_800_000_501,
+                error: None,
+            },
         ],
     };
     // A second page of mail so the order test has something to reorder.
@@ -573,6 +652,37 @@ fn roundtrip_sample_store_and_empty_database() {
     let sample = sample_store();
     save(&repo, &sample);
     assert_eq!(json(&repo.read().unwrap()), json(&persisted(&sample)));
+}
+
+/// PU18: only a new workspace starts with the remote images blocked. One from before the choice keeps loading them, however many
+/// times it is opened and saved, until the person chooses.
+#[test]
+fn a_workspace_from_before_the_choice_keeps_loading_remote_images() {
+    let scratch = Scratch::new();
+    let opened = || SqliteStoreRepository::open(scratch.db()).unwrap();
+    let rename = |name: &str| {
+        opened().transaction(&mut |store| {
+            store.settings.user_name = name.into();
+            Ok(())
+        }).unwrap();
+    };
+    rename("Alba");
+    assert!(opened().read().unwrap().settings.block_remote_images, "a new workspace blocks them");
+
+    Connection::open(scratch.db()).unwrap()
+        .execute("UPDATE settings SET json = json_remove(json, '$.block_remote_images', '$.strip_link_tracking')", [])
+        .unwrap();
+    for name in ["Bruno", "Carla"] {
+        let settings = opened().read().unwrap().settings;
+        assert!(!settings.block_remote_images && settings.strip_link_tracking);
+        rename(name);
+    }
+
+    opened().transaction(&mut |store| {
+        store.settings.block_remote_images = true;
+        Ok(())
+    }).unwrap();
+    assert!(opened().read().unwrap().settings.block_remote_images, "the choice stays");
 }
 
 #[test]
@@ -924,7 +1034,7 @@ fn opening_applies_wal_pragmas_and_records_the_schema_version() {
     let version: String = raw
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "10");
+    assert_eq!(version, "13");
     let tables: BTreeSet<String> = raw
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .unwrap()
@@ -1678,15 +1788,18 @@ fn a_nested_write_is_refused_instead_of_deadlocking() {
 // ---------------------------------------------------------------------------
 
 use qamille::application::{
-    AppResult, ServiceContext,
+    AppError, AppResult, ServiceContext,
+    indexing::MailIndexService,
+    indexing_ports::IndexSource,
     maintenance::MaintenanceService,
     ports::{
-        AttachmentGateway, Clock, MailGateway, NullSink, OutgoingMessage, RemoteAction, SecretStore,
-        SyncBatch,
+        AttachmentGateway, Clock, MailGateway, NullSink, OutgoingMessage, RemoteAction, SearchGateway, SearchReport,
+        SecretStore, SyncBatch,
     },
+    storage::AccountStorageService,
 };
 use qamille::infrastructure::repository::MemoryRepository;
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
 /// Two repositories on one file are two processes for SQLite: separate write
 /// slots, separate pools. With `busy_timeout` at zero every collision surfaces
@@ -1787,6 +1900,10 @@ struct CountingRepository {
     reconciles: AtomicUsize,
     inside: AtomicUsize,
     widest: AtomicUsize,
+    /// The next `reconcile_storage` panics.
+    breaks: AtomicBool,
+    /// What the conversations do at their next steps: `None` panics.
+    conversations: std::sync::Mutex<Vec<Option<AppResult<bool>>>>,
 }
 impl CountingRepository {
     fn new(store: Store) -> Arc<Self> {
@@ -1795,6 +1912,8 @@ impl CountingRepository {
             reconciles: AtomicUsize::new(0),
             inside: AtomicUsize::new(0),
             widest: AtomicUsize::new(0),
+            breaks: AtomicBool::new(false),
+            conversations: std::sync::Mutex::default(),
         })
     }
 }
@@ -1807,11 +1926,16 @@ impl StoreRepository for CountingRepository {
     }
     fn reconcile_storage(&self) -> AppResult<()> {
         self.reconciles.fetch_add(1, SeqCst);
+        assert!(!self.breaks.swap(false, SeqCst), "the index broke");
         self.widest.fetch_max(self.inside.fetch_add(1, SeqCst) + 1, SeqCst);
         thread::sleep(Duration::from_millis(20)); // an overlap becomes observable
         let result = self.inner.reconcile_storage();
         self.inside.fetch_sub(1, SeqCst);
         result
+    }
+    fn maintain_conversations(&self, _: i64) -> AppResult<bool> {
+        let next = self.conversations.lock().unwrap().pop();
+        next.unwrap_or(Some(Ok(false))).expect("the rules of the conversations broke")
     }
 }
 
@@ -1856,7 +1980,10 @@ impl MailGateway for StubMail {
 }
 
 fn maintenance_context() -> (Arc<ServiceContext>, Arc<CountingRepository>) {
-    let repository = CountingRepository::new(sample_store());
+    context_of(sample_store())
+}
+fn context_of(store: Store) -> (Arc<ServiceContext>, Arc<CountingRepository>) {
+    let repository = CountingRepository::new(store);
     let context = Arc::new(ServiceContext { compute: std::sync::Arc::new(qamille::infrastructure::fake_compute::FakeCompute::default()),
         repository: Arc::clone(&repository) as Arc<dyn StoreRepository>,
         mail: Arc::new(StubMail),
@@ -1910,6 +2037,87 @@ fn maintenance_passes_run_reconcile_serialized_and_on_schedule() {
     // The thread sleeps on the deadline instead of polling.
     maintenance.wait_until_due();
     assert!(maintenance.next_due().is_none(), "the interval elapsed: a pass is due");
+}
+
+#[test]
+fn a_pass_that_breaks_is_not_the_last_one_and_its_errors_are_told() {
+    let (context, repository) = maintenance_context();
+    let maintenance = MaintenanceService::new(context);
+    let breaks = || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| maintenance.run_once())).is_err();
+    repository.breaks.store(true, SeqCst);
+    assert!(breaks());
+    assert!(maintenance.next_due().is_some(), "it does not start again at once");
+    // The last one comes first.
+    let refused = AppError::storage("Mail database: disk I/O error");
+    *repository.conversations.lock().unwrap() = vec![Some(Ok(true)), Some(Err(refused)), None];
+    assert!(breaks());
+    assert_eq!(maintenance.run_once().unwrap_err().message, "Mail database: disk I/O error");
+    maintenance.run_once().unwrap();
+    assert!(repository.conversations.lock().unwrap().is_empty(), "every step after the panic was done");
+    assert_eq!(repository.reconciles.load(SeqCst), 4);
+}
+
+/// A message whose words are in the index, `partial` when it could not be read whole.
+fn indexed(id: u64, account_id: u32, partial: bool) -> Email {
+    let content_hash = format!("hash {id}");
+    let remote_content_hash = content_hash.clone();
+    let search_index = MessageIndexState { version: VERSION, content_hash, partial, ..Default::default() };
+    Email { id, account_id, remote_content_hash, search_index, ..Default::default() }
+}
+
+/// The folder of the words can be thrown away (`docs/portable.md`).
+#[test]
+fn a_lost_word_index_queues_every_message_it_had_a_part_for_each_write() {
+    let scratch = Scratch::new();
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let accounts = (1..=3).map(|id| Account { id, email: format!("me{id}@example.com"), ..Default::default() }).collect();
+    let mut emails: Vec<Email> = (1..=2_100).map(|id| indexed(id, 1, id % 100 == 0)).collect();
+    // No message of these two could be read whole. The first may never have had a file. The other has a damaged
+    // one, found when the first part has no room left.
+    emails.extend([indexed(3_000, 2, true), indexed(3_001, 3, true), indexed(3_002, 3, true)]);
+    save(&repo, &Store { accounts, emails: emails.into(), next_id: 4_000, ..Default::default() });
+    let folder = scratch.data().join("search-lexical");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("3.sqlite"), "not a database").unwrap();
+    let before = repo.version().unwrap().unwrap();
+    repo.reconcile_storage().unwrap();
+    assert!(repo.version().unwrap().unwrap() >= before + 2, "never all in one write");
+    let store = repo.read().unwrap();
+    assert!(!store.storage_maintenance_pending);
+    let queued = |account: u32| store.emails.iter().filter(|e| e.account_id == account && e.search_index.version == 0).count();
+    assert_eq!((queued(1), queued(2), queued(3)), (2_100, 0, 2));
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "nothing is set aside any more");
+    let after = repo.version().unwrap();
+    repo.reconcile_storage().unwrap();
+    assert_eq!(repo.version().unwrap(), after, "nothing is left to do");
+}
+
+/// Between two parts a message can be indexed again, or Qamille closed.
+#[test]
+fn a_word_index_that_began_again_still_lacks_the_words_of_the_partial_messages() {
+    let scratch = Scratch::new();
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let root = scratch.data();
+    let emails: Vec<Email> = (1..=5).map(|id| indexed(id, 1, id > 1)).collect();
+    let account = Account { id: 1, email: "me@example.com".into(), ..Default::default() };
+    let before = Store { accounts: vec![account], emails: emails.clone().into(), next_id: 10, ..Default::default() };
+    save(&repo, &before);
+    let lost = || lexical_index::inspect(&root, 1, &repo.read().unwrap()).unwrap().rebuild_ids;
+    assert_eq!(lost(), [1, 2, 3, 4, 5]);
+    for email in &emails[..2] {
+        lexical_index::write(&root, email, None).unwrap();
+    }
+    assert_eq!(lost(), [3, 4, 5]);
+    // They are queued once, also when another care fails at every pass.
+    std::fs::create_dir(root.join("draft-attachments")).unwrap();
+    std::fs::write(root.join("draft-attachments/.staging"), "not a folder").unwrap();
+    repo.reconcile_storage().unwrap_err();
+    let store = repo.read().unwrap();
+    let queued: Vec<u64> = store.emails.iter().filter(|email| email.search_index.version == 0).map(|email| email.id).collect();
+    assert_eq!(queued, [3, 4, 5]);
+    // Read again, and no words found in them.
+    save(&repo, &before);
+    assert!(lost().is_empty());
 }
 
 /// Gate G1: the undo retry columns reached the schema file while the recorded
@@ -1981,7 +2189,7 @@ fn a_v1_database_gains_the_undo_retry_columns() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "10", "the migration records the new version");
+    assert_eq!(version, "13", "the migration records the new version");
 
     // Reopening a migrated database is a no-op and the data survives.
     drop(repo);
@@ -2024,7 +2232,7 @@ fn a_v1_database_that_already_has_the_columns_only_records_the_new_version() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "10");
+    assert_eq!(version, "13");
 }
 
 #[test]
@@ -2083,7 +2291,7 @@ fn a_v3_database_gains_in_reply_to_for_received_mail_only() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "10");
+    assert_eq!(version, "13");
 }
 
 #[test]
@@ -2114,7 +2322,7 @@ fn the_shared_snapshot_is_reused_until_any_process_writes() {
 }
 
 #[test]
-fn an_idle_process_lets_the_mailbox_go_and_reads_it_again_when_asked() {
+fn an_idle_process_lets_its_store_go_and_reads_it_again_when_asked() {
     let scratch = Scratch::new();
     let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
     repo.transaction(&mut |store| { *store = sample_store(); Ok(()) }).unwrap();
@@ -2134,7 +2342,12 @@ fn an_idle_process_lets_the_mailbox_go_and_reads_it_again_when_asked() {
 
 #[test]
 fn derived_quota_usage_matches_the_measured_one() {
-    use qamille::domain::storage::{derived_usage, diff_emails, usage};
+    use qamille::domain::{emails::Changes, storage::{derived_usage, diff_emails, usage}};
+    let changes = |before: &Store, after: &Store| Changes {
+        before: before.emails.clone(),
+        after: after.emails.clone(),
+        diff: diff_emails(&before.emails, &after.emails),
+    };
     let mut before = sample_store();
     for account in &mut before.accounts {
         account.storage_policy = AccountStoragePolicy::default();
@@ -2147,15 +2360,26 @@ fn derived_quota_usage_matches_the_measured_one() {
     added.id = 9_999;
     added.attachments.iter_mut().for_each(|a| a.path = None);
     after.emails.push(added);
-    let diff = diff_emails(&before.emails, &after.emails);
-    assert_eq!(diff.changed.len(), 3);
-    let derived = derived_usage(&before, &after, &diff, &previous).expect("a local change is derived");
+    after.drafts[0].body.push_str("\n\nUna riga in più, con gli accenti: perché è così.");
+    let other = after.accounts[1].id;
+    after.drafts.push(Draft { id: 9_998, account_id: other, body: "Nuova bozza".into(), ..Default::default() });
+    let made = changes(&before, &after);
+    assert_eq!(made.diff.changed.len(), 3);
+    let derived = derived_usage(&before, &after, &made, &previous).expect("a local change is derived");
     for account in &after.accounts {
         assert_eq!(derived[&account.id], usage(&after, account.id).unwrap().used_bytes, "account {}", account.id);
     }
-    let mut removed = before.clone();
-    removed.emails.remove(0);
-    assert!(derived_usage(&before, &removed, &diff_emails(&before.emails, &removed.emails), &previous).is_none(), "removals are measured");
+    let measured = |change: &dyn Fn(&mut Store)| {
+        let mut after = before.clone();
+        change(&mut after);
+        derived_usage(&before, &after, &changes(&before, &after), &previous).is_none()
+    };
+    assert!(!measured(&|_| {}));
+    assert!(measured(&|store| drop(store.emails.remove(0))), "removals are measured");
+    assert!(measured(&|store| drop(store.drafts.pop())), "also of a draft");
+    assert!(measured(&|store| store.drafts[0].attachments.push("draft-attachments/a.txt".into())), "the files of a draft are measured");
+    assert!(measured(&|store| store.drafts.push(Draft { id: 9_998, attachments: vec!["draft-attachments/a.txt".into()], ..Default::default() })));
+    assert!(measured(&|store| store.drafts[0].account_id = other), "a draft that goes to another account has its files there");
 }
 
 #[test]
@@ -2250,7 +2474,7 @@ fn a_change_of_labels_places_or_files_alone_is_announced() {
     ];
     for (name, edit) in edits {
         let head = repo.change_feed_head().unwrap();
-        repo.transaction_on_emails(&[103], &mut |store| {
+        repo.transaction(&mut |store| {
             edit(store.email_mut(103).unwrap());
             Ok(())
         })
@@ -2261,7 +2485,7 @@ fn a_change_of_labels_places_or_files_alone_is_announced() {
 }
 
 #[test]
-fn a_write_on_listed_emails_commits_like_any_write_and_rolls_back_in_memory() {
+fn a_write_on_one_message_is_committed_whole_or_not_at_all() {
     let scratch = Scratch::new();
     let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
     save(&repo, &full_store(&scratch.data()));
@@ -2270,7 +2494,7 @@ fn a_write_on_listed_emails_commits_like_any_write_and_rolls_back_in_memory() {
     let head = repo.change_feed_head().unwrap();
 
     // One message and a row of the queue change: committed and announced.
-    repo.transaction_on_emails(&[103], &mut |s| {
+    repo.transaction(&mut |s| {
         s.email_mut(103).unwrap().starred = true;
         s.undo_actions.retain(|a| a.id != 401);
         Ok(())
@@ -2287,7 +2511,7 @@ fn a_write_on_listed_emails_commits_like_any_write_and_rolls_back_in_memory() {
     // A refused operation leaves no trace, in the database or in memory.
     let before = json(&repo.read().unwrap());
     let error = repo
-        .transaction_on_emails(&[103, 101], &mut |s| {
+        .transaction(&mut |s| {
             s.email_mut(101).unwrap().subject = "Refused".into();
             s.emails.retain(|e| e.id != 103);
             s.settings.user_name = "Refused".into();
@@ -2302,7 +2526,7 @@ fn a_write_on_listed_emails_commits_like_any_write_and_rolls_back_in_memory() {
 
     // Reader-only HTML is not a change: nothing written, nothing kept.
     let generation = stored_generation(&scratch);
-    repo.transaction_on_emails(&[103], &mut |s| {
+    repo.transaction(&mut |s| {
         s.email_mut(103).unwrap().body_html = "<p>reader only</p>".into();
         Ok(())
     })
@@ -2310,13 +2534,13 @@ fn a_write_on_listed_emails_commits_like_any_write_and_rolls_back_in_memory() {
     assert_eq!(stored_generation(&scratch), generation, "an empty write moves nothing");
     assert!(repo.read().unwrap().email(103).unwrap().body_html.is_empty());
 
-    // Removing the listed message, then adding one: written like a full write.
-    repo.transaction_on_emails(&[102], &mut |s| {
+    // One message out, another one in.
+    repo.transaction(&mut |s| {
         s.emails.retain(|e| e.id != 102);
         Ok(())
     })
     .unwrap();
-    repo.transaction_on_emails(&[], &mut |s| {
+    repo.transaction(&mut |s| {
         s.emails.push(Email { id: 9_000, account_id: 1, subject: "Added".into(), ..Default::default() });
         Ok(())
     })
@@ -2328,7 +2552,7 @@ fn a_write_on_listed_emails_commits_like_any_write_and_rolls_back_in_memory() {
 }
 
 #[test]
-fn a_write_on_listed_emails_starts_from_another_process_commit() {
+fn a_write_starts_from_what_another_process_committed() {
     let scratch = Scratch::new();
     let first = SqliteStoreRepository::open(scratch.db()).unwrap();
     first.transaction(&mut |store| { *store = sample_store(); Ok(()) }).unwrap();
@@ -2337,7 +2561,7 @@ fn a_write_on_listed_emails_starts_from_another_process_commit() {
     second.transaction(&mut |store| { store.emails[0].subject = "From the other process".into(); Ok(()) }).unwrap();
     // INV-8: the snapshot of the first process is stale, so the write starts
     // from the database and loses nothing the other process committed.
-    first.transaction_on_emails(&[id], &mut |store| { store.email_mut(id).unwrap().pinned = true; Ok(()) }).unwrap();
+    first.transaction(&mut |store| { store.email_mut(id).unwrap().pinned = true; Ok(()) }).unwrap();
     let after = second.read().unwrap();
     assert_eq!(after.email(id).unwrap().subject, "From the other process");
     assert!(after.email(id).unwrap().pinned);
@@ -2345,23 +2569,24 @@ fn a_write_on_listed_emails_starts_from_another_process_commit() {
 }
 
 #[test]
-fn a_write_on_listed_emails_never_shows_a_reader_half_a_change() {
+fn a_reader_never_sees_half_a_change() {
     let scratch = Scratch::new();
     let repo = Arc::new(SqliteStoreRepository::open(scratch.db()).unwrap());
     save(&repo, &full_store(&scratch.data()));
-    // A reader that holds the snapshot keeps it as it was: the write copies.
+    // What a reader has seen stays as it was, and so do its small tables. A message it had not looked
+    // at yet comes as it is by then.
     let held = repo.read_shared().unwrap();
-    repo.transaction_on_emails(&[103], &mut |s| { s.email_mut(103).unwrap().subject = "First".into(); Ok(()) }).unwrap();
+    assert_ne!(held.email(103).unwrap().subject, "First");
+    repo.transaction(&mut |s| { s.email_mut(103).unwrap().subject = "First".into(); Ok(()) }).unwrap();
     assert_ne!(held.email(103).unwrap().subject, "First");
     assert_eq!(repo.read_shared().unwrap().email(103).unwrap().subject, "First");
     drop(held);
-    // While an operation changes the snapshot in place, a reader on another
-    // thread waits for the write instead of seeing it half done.
+    // While an operation runs, a reader on another thread sees what was committed before it.
     let (started_tx, started_rx) = mpsc::channel();
     let writer = {
         let repo = Arc::clone(&repo);
         thread::spawn(move || {
-            repo.transaction_on_emails(&[103], &mut |s| {
+            repo.transaction(&mut |s| {
                 s.email_mut(103).unwrap().subject = "Half".into();
                 started_tx.send(()).unwrap();
                 thread::sleep(Duration::from_millis(300));
@@ -2374,71 +2599,243 @@ fn a_write_on_listed_emails_never_shows_a_reader_half_a_change() {
     started_rx.recv().unwrap();
     let seen = repo.read_shared().unwrap().email(103).unwrap().subject.clone();
     writer.join().unwrap();
-    assert!(seen == "First" || seen == "Second", "never the half-done change: {seen}");
+    assert_eq!(seen, "First", "never the half-done change");
     assert_eq!(repo.read().unwrap().email(103).unwrap().subject, "Second");
 }
 
 #[test]
-fn a_write_on_listed_emails_enforces_the_quota_like_any_write() {
-    let run = |listed: bool| {
-        let scratch = Scratch::new();
-        let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
-        let write = |op: &mut dyn FnMut(&mut Store) -> qamille::application::AppResult<()>| {
-            if listed { repo.transaction_on_emails(&[10], op) } else { repo.transaction(op) }
-        };
-        repo.transaction(&mut |s| { *s = quota_store(); Ok(()) }).unwrap();
+fn the_quota_is_enforced_on_a_write_of_one_message() {
+    let scratch = Scratch::new();
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    repo.transaction(&mut |s| { *s = quota_store(); Ok(()) }).unwrap();
+    repo.transaction(&mut |s| {
+        s.accounts[0].storage_policy.limit = StorageLimit::Limited { max_bytes: 8_000 };
+        Ok(())
+    })
+    .unwrap();
+    // The content back on the one message, by its id or through the whole list: over the limit.
+    let write = |by_id: bool| {
         repo.transaction(&mut |s| {
-            s.accounts[0].storage_policy.limit = StorageLimit::Limited { max_bytes: 8_000 };
+            let email = if by_id { s.email_mut(10).unwrap() } else { &mut s.emails[0] };
+            email.body = "y".repeat(20_000);
+            email.remote_only = false;
+            email.storage_evicted = false;
+            Ok(())
+        })
+        .err()
+        .map(|error| error.code.to_string())
+    };
+    let outcome = write(true);
+    let state = json(&repo.read().unwrap());
+    assert_eq!((write(false), json(&repo.read().unwrap())), (outcome, state));
+    // A change that protected data cannot fit in is refused.
+    let refused = repo.transaction(&mut |s| {
+        s.accounts[0].storage_policy.limit = StorageLimit::Limited { max_bytes: 100 };
+        let email = s.email_mut(10).unwrap();
+        email.body = "z".repeat(50_000);
+        email.remote_only = false;
+        email.storage_evicted = false;
+        s.drafts.push(Draft { id: 99, account_id: 1, reply_to: Some(10), body: "d".repeat(20_000), ..Default::default() });
+        Ok(())
+    });
+    assert!(refused.is_err(), "the limit is enforced");
+    let reopened = json(&SqliteStoreRepository::open(scratch.db()).unwrap().read().unwrap());
+    assert_eq!(json(&repo.read().unwrap()), reopened, "the snapshot is what was committed");
+}
+
+/// `n` messages of three accounts with everything `Which` looks at.
+fn mailbox(n: u64) -> Store {
+    let mut store = Store { next_id: 1_000, ..Default::default() };
+    store.accounts = (1..=3).map(|id| Account { id, email: format!("me{id}@example.com"), ..Default::default() }).collect();
+    store.emails = (1..=n).map(mailbox_email).collect();
+    store
+}
+fn mailbox_email(id: u64) -> Email {
+    let message_id = format!("m{id}@example.com");
+    Email {
+        id,
+        account_id: 1 + (id % 3) as u32,
+        folder: if id % 2 == 0 { "Inbox" } else { "Archive" }.into(),
+        message_id: match id % 4 {
+            0 => format!("<{message_id}>"),
+            1 if id % 5 == 0 => String::new(),
+            _ => message_id,
+        },
+        thread_id: format!("m{}@example.com", id / 4),
+        remote_global_id: (id % 5 == 0).then_some(id * 100),
+        remote_content_hash: if id % 6 == 0 { format!("hash {}", id / 12) } else { String::new() },
+        snoozed_until: (id % 7 == 0).then_some(id as i64),
+        date: 1_000 + id as i64,
+        body: format!("Text {id}"),
+        labels: vec![format!("Label {}", id % 3)],
+        attachments: vec![Attachment { id: id * 10, name: "nota.txt".into(), size: 4, mime: "text/plain".into(), path: None, inline_text: Some(format!("nota {id}")) }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_store_reads_only_the_messages_it_is_asked_for() {
+    let scratch = Scratch::new();
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    save(&repo, &mailbox(300));
+    let before = repo.whole_reads();
+    let store = repo.read().unwrap();
+    assert_eq!(store.emails.by_id(7), Some(&mailbox_email(7).into()));
+    assert!(std::ptr::eq(store.email(7).unwrap(), store.email(7).unwrap()), "read once");
+    assert!(store.email(5_000).is_none());
+    assert_eq!(store.emails.len(), 300);
+    let mut heads = Vec::new();
+    store.emails.visit(Some(2), Which::Folder("Inbox"), Parts::Heads, |email| heads.push(email.clone())).unwrap();
+    assert_eq!(heads.iter().map(|email| email.id).collect::<Vec<_>>(), (1..=300).filter(|id| id % 6 == 4).collect::<Vec<_>>());
+    assert!(heads.iter().all(|email| email.body.is_empty() && email.attachments[0].inline_text.is_none() && !email.labels.is_empty()));
+    let head = repo.change_feed_head().unwrap();
+    repo.transaction(&mut |store| {
+        store.email_mut(8).unwrap().read = true;
+        store.email_mut(9).unwrap();
+        store.emails.remove_id(10).unwrap();
+        store.emails.push(Email { id: 2_000, account_id: 1, ..Default::default() });
+        Ok(())
+    })
+    .unwrap();
+    let mut announced: Vec<u64> = repo.poll_change_feed_from(head, 0).unwrap().into_iter().flat_map(|row| row.ids).collect();
+    announced.sort_unstable();
+    assert_eq!(announced, [8, 10, 2_000]);
+    let store = repo.read_shared().unwrap();
+    assert!(store.email(8).unwrap().read && store.email(10).is_none() && store.email(2_000).is_some());
+    assert_eq!(repo.whole_reads(), before);
+    assert_eq!(store.emails.iter().count(), 300);
+    assert_eq!(repo.whole_reads(), before + 1, "the list was asked for");
+}
+
+#[test]
+fn a_list_read_on_demand_does_what_a_list_in_memory_does() {
+    let start = mailbox(60);
+    let scratch = Scratch::new();
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    for seed in 0..15u64 {
+        save(&repo, &start);
+        let mut whole = start.emails.clone();
+        let mut state = seed * 7_919 + 1;
+        let mut next = |bound: u64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % bound
+        };
+        let read_before = repo.whole_reads();
+        repo.transaction(&mut |store| {
+            let lazy = &mut store.emails;
+            for step in 0..20 {
+                let id = 1 + next(70);
+                match next(6) {
+                    0 => assert_eq!(lazy.remove_id(id), whole.remove_id(id)),
+                    1 => [&mut *lazy, &mut whole].into_iter().for_each(|list| list.push(mailbox_email(100 + step))),
+                    2 => [&mut *lazy, &mut whole].into_iter().for_each(|list| {
+                        list.by_id_mut(id).into_iter().for_each(|email| email.folder = "Moved".into());
+                    }),
+                    3 => {
+                        let taken = [&mut *lazy, &mut whole]
+                            .map(|list| list.take_out(Some(1), Which::Folder("Moved"), |email| email.id % 2 == 0).unwrap().len());
+                        assert_eq!(taken[0], taken[1]);
+                    }
+                    4 => {
+                        let [a, b] = [&mut *lazy, &mut whole].map(|list| {
+                            let withheld = list.restrict(&[2, 3]);
+                            let seen = list.by_id(id).cloned();
+                            list.by_id_mut(id).into_iter().for_each(|email| email.starred = true);
+                            let ids = list.ids(None, Which::All, |_| true).unwrap().len();
+                            list.restore(withheld);
+                            (seen, ids)
+                        });
+                        assert_eq!(a, b);
+                    }
+                    _ => assert_eq!(lazy.by_id(id), whole.by_id(id)),
+                }
+                let (keys, other) = ([format!("m{id}@example.com")].into(), mailbox_email(id));
+                let kinds =
+                    [Which::All, Which::Folder("Inbox"), Which::Timed, Which::Linked(&keys), Which::Global(&[500, 1_000]), Which::Same(&other)];
+                for which in kinds {
+                    for account in [None, Some(2)] {
+                        let [mut a, mut b] = [&*lazy, &whole].map(|list| list.ids(account, which, |_| true).unwrap());
+                        a.sort_unstable();
+                        b.sort_unstable();
+                        assert_eq!(a, b, "seed {seed}, step {step}, {which:?}");
+                    }
+                }
+                assert_eq!(lazy.len(), whole.len());
+            }
             Ok(())
         })
         .unwrap();
-        // The content back on the one message: over the limit.
-        let refilled = write(&mut |s| {
-            s.emails[0].body = "y".repeat(20_000);
-            s.emails[0].remote_only = false;
-            s.emails[0].storage_evicted = false;
-            Ok(())
-        })
-        .err()
-        .map(|error| error.code.to_string());
-        let refilled_state = json(&repo.read().unwrap());
-        // A change that protected data cannot fit in is refused.
-        let refused = write(&mut |s| {
-            s.accounts[0].storage_policy.limit = StorageLimit::Limited { max_bytes: 100 };
-            s.emails[0].body = "z".repeat(50_000);
-            s.emails[0].remote_only = false;
-            s.emails[0].storage_evicted = false;
-            s.drafts.push(Draft { id: 99, account_id: 1, reply_to: Some(10), body: "d".repeat(20_000), ..Default::default() });
-            Ok(())
-        })
-        .err()
-        .map(|error| error.code.to_string());
-        let after = json(&repo.read().unwrap());
-        let reopened = json(&SqliteStoreRepository::open(scratch.db()).unwrap().read().unwrap());
-        assert_eq!(after, reopened, "the snapshot is what was committed");
-        (refilled, refilled_state, refused, after)
-    };
-    let in_place = run(true);
-    assert!(in_place.2.is_some(), "the limit is enforced");
-    assert_eq!(in_place, run(false));
+        assert_eq!(repo.whole_reads(), read_before, "seed {seed}");
+        assert_eq!(repo.read().unwrap().emails, whole, "seed {seed}");
+    }
 }
 
-#[cfg(debug_assertions)]
+/// An archive that lists its messages and can read none.
+struct Broken;
+impl MessageSource for Broken {
+    fn ids(&self, _: Option<&[u32]>, _: &Which) -> Result<Vec<u64>, Unreadable> {
+        Ok(vec![1])
+    }
+    fn load(&self, _: &[u64], _: Parts) -> Result<Vec<Email>, Unreadable> {
+        Err(Unreadable("no disk".into()))
+    }
+    fn all(&self) -> Result<Vec<Email>, Unreadable> {
+        Err(Unreadable("no disk".into()))
+    }
+    fn glances(&self, _: Option<&[u32]>, _: &mut dyn FnMut(&Glance)) -> Result<bool, Unreadable> {
+        Err(Unreadable("no disk".into()))
+    }
+    fn files(&self, _: Option<&[u32]>) -> Result<Vec<SavedFile>, Unreadable> {
+        Err(Unreadable("no disk".into()))
+    }
+    fn labels(&self, _: Option<&[u32]>) -> Result<Vec<String>, Unreadable> {
+        Err(Unreadable("no disk".into()))
+    }
+}
+
 #[test]
-fn a_write_that_changes_an_unlisted_email_panics_in_debug_builds_and_stores_nothing() {
+fn mail_that_cannot_be_read_is_an_error_and_never_an_empty_mailbox() {
+    struct NoServer;
+    impl IndexSource for NoServer {
+        fn folders(&self, _: &Account) -> AppResult<Vec<FolderProgress>> {
+            Ok(vec![])
+        }
+    }
+    impl SearchGateway for NoServer {
+        fn search(&self, _: &Store, _: &ParsedQuery, _: usize) -> AppResult<SearchReport> {
+            Ok(SearchReport::default())
+        }
+        fn installed(&self) -> bool {
+            false
+        }
+    }
+    let accounts = vec![Account { id: 1, ..Default::default() }];
+    let store = || Store { accounts: accounts.clone(), emails: Emails::archived(Arc::new(Broken)), ..Default::default() };
+    let anchor = Email { id: 1, account_id: 1, message_id: "<m1@example.com>".into(), ..Default::default() };
+    assert_eq!(conversation::thread(&store(), &anchor).err(), Some(Unreadable("no disk".into())));
+    assert!(AccountStorageService::new(context_of(store()).0).get(1).is_err());
+    let index = MailIndexService::new(context_of(store()).0, Arc::new(NoServer), Arc::new(NoServer));
+    assert!(index.status().is_err());
+}
+
+#[test]
+fn a_list_that_could_not_read_a_message_or_holds_an_id_twice_is_not_written() {
+    let source: Arc<dyn MessageSource> = Arc::new(Broken);
+    let list = Emails::archived(source.clone());
+    assert!(list.by_id(1).is_none());
+    assert!(list.heavy(), "nobody shares it any longer");
+    assert_eq!(list.changes(&source).err(), Some(Unreadable("no disk".into())));
+
     let scratch = Scratch::new();
     let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
-    save(&repo, &full_store(&scratch.data()));
-    let before = json(&repo.read().unwrap());
-    let broken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        repo.transaction_on_emails(&[103], &mut |s| {
-            s.email_mut(101).unwrap().subject = "Not listed".into();
+    save(&repo, &mailbox(3));
+    for id in [3, 4] {
+        let refused = repo.transaction(&mut |store| {
+            store.emails.push(mailbox_email(4));
+            store.emails.push(Email { id, account_id: 1, ..Default::default() });
             Ok(())
-        })
-    }));
-    let panic = broken.expect_err("the broken promise is caught");
-    assert!(panic.downcast_ref::<String>().is_some_and(|message| message.contains("did not list")));
-    assert_eq!(json(&repo.read().unwrap()), before, "nothing committed, the changed snapshot dropped");
-    repo.transaction_on_emails(&[103], &mut |s| { s.email_mut(103).unwrap().pinned = true; Ok(()) }).unwrap();
-    assert!(repo.read().unwrap().email(103).unwrap().pinned, "and the store still writes");
+        });
+        assert!(refused.unwrap_err().message.contains("share the id"), "message {id} twice");
+    }
+    assert_eq!(repo.read().unwrap().emails, mailbox(3).emails);
 }

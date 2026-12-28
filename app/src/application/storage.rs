@@ -18,8 +18,9 @@ impl AccountStorageService {
         let store = self.context.read_shared()?;
         let measured = self.context.repository.message_storage_bytes(&store)?;
         let drafts = self.context.repository.draft_storage_bytes(&store)?;
-        storage::usage_with_storage_bytes(&store, account_id, &measured, &drafts)
-            .ok_or_else(|| AppError::missing("Account"))
+        let usage = storage::usage_with_storage_bytes(&store, account_id, &measured, &drafts);
+        store.emails.check()?;
+        usage.ok_or_else(|| AppError::missing("Account"))
     }
 
     pub fn update(

@@ -195,7 +195,8 @@ flowchart TD
     variants: [
       'Tastiera: freccia su e freccia giù passano da un messaggio all’altro quando il fuoco è nell’elenco o nel pannello.',
       '«Copia l’oggetto» e «Copia <indirizzo>» scrivono negli appunti e lo confermano accanto al pulsante.',
-      'Le immagini remote si caricano appena il messaggio si apre. Quelle contenute nel messaggio compaiono al loro posto un momento dopo il testo.',
+      'Le immagini remote aspettano «Carica immagini», che vale per quel messaggio finché resta aperto. Con «Blocca immagini remote» spento si caricano all’apertura. Quelle contenute nel messaggio compaiono al loro posto un momento dopo il testo.',
+      'Un messaggio la cui impaginazione bloccherebbe la finestra si legge come testo, sotto la nota «Solo il testo».',
       'A finestra stretta l’elenco e il pannello non stanno affiancati: il messaggio prende tutta la pagina e «Torna ai messaggi» riporta all’elenco.',
     ],
     sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/MessageHtml.tsx', 'desktop/src/App.tsx'],
@@ -572,7 +573,8 @@ flowchart TD
       },
     ],
     variants: [
-      'Le voci, in ordine: Rispondi, Rispondi a tutti, Inoltra · Archivia, Sposta nel cestino, Completa, Posticipa a domani · Segna come letto e/o Segna come non letto · Fissa o Rimuovi fissaggio · Sposta in Posta in arrivo (solo fuori da Posta in arrivo).',
+      'Le voci, in ordine: Rispondi, Rispondi a tutti, Inoltra · Archivia, Sposta nel cestino, Completa, Posticipa a domani · Segna come letto e/o Segna come non letto · Fissa o Rimuovi fissaggio · Sposta in Posta in arrivo (solo fuori da Posta in arrivo) · Crea regola (solo per un messaggio ricevuto) e Mostra originale.',
+      '«Crea regola» apre l’editor con la casella e il mittente del messaggio. «Anteprima» mostra che cosa cambierebbe, «Salva regola» vale per la posta che arriva e «Applica ai messaggi in anteprima» per quella precedente, dopo una conferma. Le regole si gestiscono in Impostazioni → Posta → Regole.',
       'Con più righe spuntate il menu di una di quelle righe agisce su tutte e omette le risposte. Su una riga non spuntata agisce soltanto su quella.',
       'Mentre un messaggio aspetta il backend le voci che lo cambiano sono spente.',
       'Le voci chieste al menu restano in `window.__previewRowMenu.calls`: un agente le legge da lì per controllarle.',
@@ -666,8 +668,8 @@ flowchart TD
         },
       },
     ],
-    variants: ['Nell’anteprima `summarize_mail` estrae la seconda e la terza riga non vuota del testo. Non interroga il provider.', 'Se il provider chiede un consenso o una chiave che manca, l’errore rimanda alle impostazioni.'],
-    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/Settings.tsx'],
+    variants: ['Nell’anteprima `summarize_mail` estrae la seconda e la terza riga non vuota del testo. Non interroga il provider.', 'Se il provider chiede un consenso o una chiave che manca, l’errore rimanda alle impostazioni.', 'Se per l’account sono accesi i «Riassunti delle conversazioni», sopra il testo c’è anche «Riassunto della conversazione», chiuso. Ogni riga apre le email da cui viene.'],
+    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/ConversationSummary.tsx', 'desktop/src/components/Settings.tsx'],
   },
   {
     id: 'posta-stampa-esporta',
@@ -709,6 +711,7 @@ flowchart TD
     variants: [
       '«Stampa / Salva PDF» apre la finestra di stampa del sistema: da lì si sceglie la stampante o «Salva come PDF».',
       '«Stampa conversazione», quando disponibile, apre l’anteprima con i messaggi della conversazione. La paginazione dipende anche dalla lunghezza del testo.',
+      '«Mostra originale» apre intestazioni e sorgente come testo, con ricerca, scelta tra busta PEC e messaggi contenuti e «Scarica originale .eml».',
       '«Scarica .eml» salva il messaggio originale; dalla selezione multipla «Scarica .mbox» ne salva più d’uno in un file.',
       'Mentre un’esportazione è in corso le voci di stampa ed esportazione sono spente.',
     ],

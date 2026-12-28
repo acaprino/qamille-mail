@@ -231,6 +231,15 @@ pub fn is_retryable_connect_error(message: &str) -> bool {
     contains_any(&text, &IO_MARKERS) && contains_any(&text, &CONNECT_CONTEXT)
 }
 
+/// Whether the session broke, or went silent, once commands could be in flight: nothing says if the server
+/// carried out the last one.
+pub fn is_lost_answer(message: &str) -> bool {
+    let text = message.to_lowercase();
+    !is_retryable_connect_error(message)
+        && !contains_any(&text, &REFUSALS)
+        && (contains_any(&text, &["connection lost", "network error"]) || contains_any(&text, &IO_MARKERS))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

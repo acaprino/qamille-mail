@@ -1,8 +1,17 @@
 use super::{
     AppError, AppResult, ServiceContext,
+    answer_mail::{BEFORE_SUGGESTED, SEARCHED, answer_mail, confirmed, still_there},
     ports::{AssistantGateway, SearchGateway, SearchHit},
+    summaries::{Asked, SummaryService},
 };
-use crate::domain::calendar::local_times;
+use crate::domain::{
+    calendar::local_times,
+    emails::{Parts, SharedEmail},
+    embedding::VectorSpace,
+    model::Store,
+    retrieval::Coverage,
+    search::ParsedQuery,
+};
 use chrono::TimeZone;
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
@@ -14,7 +23,13 @@ use unicode_normalization::UnicodeNormalization;
 #[derive(Serialize)]
 pub struct Answer {
     pub text: String,
+    /// The messages that answer the question, the oldest first.
     pub sources: Vec<SearchHit>,
+    /// Messages of the same conversations that were given with them.
+    pub around: Vec<SearchHit>,
+    /// Messages that the assistant did not read: there was no room, or their text could not be downloaded.
+    pub left_out: Vec<SearchHit>,
+    pub coverage: Coverage,
     pub meeting_sources: Vec<crate::domain::meeting::MeetingHit>,
 }
 
@@ -110,7 +125,7 @@ pub(crate) fn calendar_context(events: &[crate::model::Event], dates: impl FnOnc
 }
 
 /// An instant in the time zone of Settings, as the pages show it: the computer may be in another one.
-fn written(at: i64, zone: Tz) -> String {
+pub(super) fn written(at: i64, zone: Tz) -> String {
     zone.timestamp_opt(at, 0).single().map(|at| at.format("%a %d %b %Y, %H:%M").to_string()).unwrap_or_default()
 }
 
@@ -129,6 +144,11 @@ fn is_mail_word(word: &str) -> bool {
     matches!(word, "mail" | "email" | "emails" | "inbox" | "posta")
 }
 
+/// The passages of the meetings that an answer reads at most.
+const MEETING_PASSAGES: usize = 8;
+pub const SOURCES_CHANGED: &str = "sources_changed";
+const SOURCES_CHANGED_MESSAGE: &str = "The mail or a meeting changed while the answer was being written. Ask again.";
+
 /// A question specifically about mail should not retrieve meeting notes alongside it.
 pub(crate) fn include_meeting_sources(question: &str) -> bool {
     let question = question.to_lowercase();
@@ -141,12 +161,21 @@ pub(crate) fn include_meeting_sources(question: &str) -> bool {
     !mail || meetings
 }
 
+/// What a question found, confirmed on `store`.
+struct Found {
+    store: Arc<Store>,
+    query: ParsedQuery,
+    mail: Vec<(SearchHit, SharedEmail)>,
+    coverage: Coverage,
+}
+
 #[derive(Clone)]
 pub struct AssistantService {
     context: Arc<ServiceContext>,
     assistant: Arc<dyn AssistantGateway>,
     search: Arc<dyn SearchGateway>,
     meetings: Option<super::meetings::MeetingService>,
+    summaries: Option<SummaryService>,
     /// The start and end each event was given: `Event` keeps only the instants, and a whole day is its dates.
     event_dates: fn() -> BTreeMap<u64, Value>,
 }
@@ -161,11 +190,16 @@ impl AssistantService {
             assistant,
             search,
             meetings: None,
+            summaries: None,
             event_dates: BTreeMap::new,
         }
     }
     pub fn with_meetings(mut self, meetings: super::meetings::MeetingService) -> Self {
         self.meetings = Some(meetings);
+        self
+    }
+    pub fn with_summaries(mut self, summaries: SummaryService) -> Self {
+        self.summaries = Some(summaries);
         self
     }
     pub fn with_event_dates(mut self, dates: fn() -> BTreeMap<u64, Value>) -> Self {
@@ -196,153 +230,123 @@ impl AssistantService {
         if question.trim().is_empty() {
             return Err(AppError::validation("Enter a question"));
         }
-        let store = self.context.read_shared()?;
-        // Certified mail reaches the assistant only when the person asks about that message: it is
-        // left out before the search, or it would take the places of the other mail.
-        let others = store.emails.iter().any(|e| e.pec.is_some()).then(|| {
-            let mut others = (*store).clone();
-            others.emails.retain(|e| e.pec.is_none());
-            others
-        });
-        let searched = others.as_ref().unwrap_or(&store);
-        let mut sources = self.search.search(searched, question, 8)?;
-        if sources.is_empty() && let Some(any) = any_word(question) {
-            // Without the meaning index a search wants every word, and no message holds a whole question.
-            sources = self.search.search(searched, &any, 8)?;
-        }
-        let zone = self.context.clock.regional(&store.settings).time_zone.parse::<Tz>().unwrap_or(chrono_tz::UTC);
-        let mut context = String::new();
-        let reader = super::mail::MailService::new(self.context.clone());
-        for hit in &sources {
-            if let Some(e) = store.email(hit.email_id) {
-                let date = if e.date_missing { String::new() } else { format!(" on {}", written(e.date, zone)) };
-                if hit.passage.is_empty() {
-                    // A keyword match can supply current message context, never a verified quotation.
-                    if hit.attachment.is_none() && hit.score == 0.0 {
-                        // A message that cannot be read any more (deleted meanwhile, no network) leaves the others their answer.
-                        let downloaded = if e.remote_only { reader.read(e.id).ok() } else { None };
-                        let body = downloaded.as_ref().unwrap_or(e).snippet(1800);
-                        context.push_str(&format!("Message body [{}] {} from {}{date}: {}\n", e.id, e.subject, e.from_addr, body));
-                    }
-                    continue;
-                }
-                context.push_str(&format!(
-                    "Message [{}] {} from {}{date}: {}\n",
-                    e.id, e.subject, e.from_addr, hit.passage
-                ));
+        // An answer from something that is gone or corrected by now is not given: once more, from what there is.
+        for _ in 0..2 {
+            if let Some(answer) = self.answer(question, history)? {
+                return Ok(answer);
             }
         }
+        Err(AppError::new(SOURCES_CHANGED, SOURCES_CHANGED_MESSAGE))
+    }
+    /// `None` when what the answer was written from changed meanwhile.
+    fn answer(&self, question: &str, history: &[ConversationTurn]) -> AppResult<Option<Answer>> {
+        let Found { store, query, mail, coverage } = self.found(question)?;
+        let settings = self.context.settings(&store)?;
+        let zone = self.context.clock.regional(&store.settings).time_zone.parse::<Tz>().unwrap_or(chrono_tz::UTC);
         let now = self.context.clock.now();
-        context.push_str(&calendar_context(&store.events, self.event_dates, question, now, zone));
+        let mut context = calendar_context(&store.events, self.event_dates, question, now, zone);
         let mut meeting_sources = vec![];
         if let Some(meetings) = &self.meetings && include_meeting_sources(question) {
-            let mut seen = std::collections::HashSet::new();
-            for term in telling_words(question) {
-                for hit in meetings.search(&term)? {
-                    let key = (hit.meeting_id, hit.kind.clone(), hit.version.clone(), hit.segment_id.clone(), hit.text.clone());
-                    if meeting_sources.len() < 8 && seen.insert(key) { meeting_sources.push(hit); }
-                }
-            }
+            meeting_sources = meetings.evidence(&telling_words(question), MEETING_PASSAGES)?;
         }
         for hit in &meeting_sources {
-            context.push_str(&format!("Meeting [{}] {} — fonte {} / versione {} / posizione audio {} ms: {}\n", hit.meeting_id, hit.title, hit.segment_id.as_deref().unwrap_or(&hit.kind), hit.version.as_deref().unwrap_or("legacy"), hit.at_ms.map(|t| t.to_string()).unwrap_or_else(|| "non disponibile".into()), hit.text));
+            context.push_str(&format!("Meeting [{}] {} on {} — fonte {} / versione {} / posizione audio {} ms: {}\n", hit.meeting_id, hit.title, written(hit.date, zone), hit.segment_id.as_deref().unwrap_or(&hit.kind), hit.version.as_deref().unwrap_or("legacy"), hit.at_ms.map(|t| t.to_string()).unwrap_or_else(|| "non disponibile".into()), hit.text));
         }
         // Beside the question, not in the context: that is quoted mail, and the built-in rules show it to the person.
         let asked = format!("{}\n\n{}", question_with_history(question, history), asked_at(now, zone));
-        Ok(Answer {
-            text: self
-                .assistant
-                .ask(&self.context.settings(&store)?, &asked, &context)?,
-            sources,
+        let room = self.assistant.room(&settings).saturating_sub(asked.chars().count() + context.chars().count());
+        let reader = super::mail::MailService::new(self.context.clone());
+        let mail = answer_mail(&store, &query, mail, room, zone, &|id| reader.read(id).ok())?;
+        let mut missing = String::new();
+        if !mail.left_out.is_empty() {
+            missing.push_str(&format!("Not shown here: {} more messages about this.\n", mail.left_out.len()));
+        }
+        if coverage.words < coverage.messages {
+            missing.push_str(&format!("The text of {} of the {} messages could not be searched.\n", coverage.messages - coverage.words, coverage.messages));
+        }
+        let context = format!("{}{missing}{context}", mail.text);
+        let text = self.assistant.ask(&settings, &asked, &context)?;
+        let now = self.askable()?;
+        if !still_there(&mail.sources, &store.emails, &now.emails)?
+            || !still_there(&mail.around, &store.emails, &now.emails)?
+            || !self.meetings.as_ref().map_or(Ok(true), |meetings| meetings.still_said(&meeting_sources))?
+        {
+            return Ok(None);
+        }
+        Ok(Some(Answer {
+            text,
+            sources: mail.sources,
+            around: mail.around,
+            left_out: mail.left_out,
+            coverage,
             meeting_sources,
-        })
+        }))
     }
-    pub fn search(&self, query: &str) -> AppResult<Vec<SearchHit>> {
-        self.search.search(&self.context.read()?, query, 30)
+    /// The mail that a question may be answered from, as it is now. Certified mail reaches the assistant only
+    /// when the person asks about that message: it is left out before the search, or it would take the places
+    /// of the other mail.
+    fn askable(&self) -> AppResult<Arc<Store>> {
+        let mut store = self.context.repository.read_pinned()?;
+        if store.accounts.iter().any(|account| account.is_pec()) {
+            let ordinary: Vec<u32> = store.accounts.iter().filter(|account| !account.is_pec()).map(|account| account.id).collect();
+            Arc::make_mut(&mut store).emails.restrict(&ordinary);
+        }
+        Ok(store)
     }
-    pub fn index(&self) -> AppResult<String> {
-        const MAX_CONTENT: usize = 64 * 1024 * 1024;
-        const MAX_BODY: usize = 2 * 1024 * 1024;
-        if !self.search.installed() {
-            return Err(AppError::validation(
-                "Install the search model before indexing mail",
-            ));
+    fn found(&self, question: &str) -> AppResult<Found> {
+        let mut searched = self.askable()?;
+        let regional = self.context.clock.regional(&searched.settings);
+        let mut query = ParsedQuery::parse_regional(&searched, question, self.context.clock.now(), None, &regional.time_zone, &regional.locale)
+            .map_err(AppError::validation)?;
+        let mut report = self.search.search(&searched, &query, SEARCHED)?;
+        if report.hits.is_empty() && let Some(any) = query.any_of(&telling_words(&query.semantic_words())) {
+            // Without the meaning index a search wants every word, and no message holds a whole question.
+            query = any;
+            report = self.search.search(&searched, &query, SEARCHED)?;
         }
-        let store = self.context.read_shared()?;
-        let since = self.context.clock.now().saturating_sub(90 * 86400);
-        let mut candidates: Vec<_> = store
-            .emails
-            .iter()
-            .filter(|email| {
-                !email.storage_evicted
-                    && email.pec.is_none()
-                    && !matches!(email.folder.as_str(), "Spam" | "Trash")
-                    && !email.date_missing
-                    && email.date >= since
-            })
-            .collect();
-        candidates.sort_by_key(|email| std::cmp::Reverse((email.date, email.id)));
-        candidates.truncate(10_000);
-        let mut loaded = Vec::new();
-        let mut used = 0usize;
-        let mut skipped = 0usize;
-        let mut accounts = std::collections::HashMap::new();
-        for email in candidates {
-            if used >= MAX_CONTENT {
-                skipped += 1;
-                continue;
+        let mut again = true;
+        loop {
+            // The search asked a server: what it found is given as it is now, not as it was.
+            let store = self.askable()?;
+            let found = report.hits.len();
+            let mail = confirmed(report.hits, &query, &searched.emails, &store.emails)?;
+            if mail.len() == found || !again {
+                let mail = self.with_suggested(&store, &query, report.question.as_ref(), mail)?;
+                return Ok(Found { store, query, mail, coverage: report.coverage });
             }
-            let content = if email.remote_only {
-                if !accounts.contains_key(&email.account_id) {
-                    accounts.insert(
-                        email.account_id,
-                        self.context.account(&store, email.account_id)?,
-                    );
-                }
-                match self
-                    .context
-                    .mail
-                    .load_body(&accounts[&email.account_id], email)
-                {
-                    Ok(mut value) => {
-                        value.id = email.id;
-                        value.account_id = email.account_id;
-                        value.folder = email.folder.clone();
-                        value.remote_only = false;
-                        value
-                    }
-                    Err(_) => {
-                        skipped += 1;
-                        continue;
-                    }
-                }
-            } else {
-                email.clone()
-            };
-            // Automatic semantic indexing covers bodies only. Attachments require
-            // their own explicit extraction workflow and memory budget.
-            let mut content = content;
-            for attachment in &mut content.attachments {
-                attachment.path = None;
-                attachment.inline_text = None;
-            }
-            if content.body.len() > MAX_BODY
-                || used.saturating_add(content.body.len()) > MAX_CONTENT
-            {
-                skipped += 1;
-                continue;
-            }
-            used += content.body.len();
-            loaded.push(content);
+            // Something is gone or says something else: once more, on the mail of now.
+            again = false;
+            searched = store;
+            report = self.search.search(&searched, &query, SEARCHED)?;
         }
-        let result = self.search.index_with_content(&store, &loaded)?;
-        if skipped == 0 {
-            Ok(result)
-        } else {
-            Ok(format!(
-                "{result}. {skipped} messages were not indexed because content was unavailable or exceeded the temporary download limit."
-            ))
+    }
+    /// Adds the messages that the summaries of the conversations suggest: they are read and pass the filters like
+    /// the others. The ones that are in the text of a summary alone are not evidence.
+    fn with_suggested(
+        &self,
+        store: &Store,
+        query: &ParsedQuery,
+        vector: Option<&(VectorSpace, Vec<f32>)>,
+        mut mail: Vec<(SearchHit, SharedEmail)>,
+    ) -> AppResult<Vec<(SearchHit, SharedEmail)>> {
+        let words = telling_words(&query.semantic_words());
+        let Some(summaries) = self.summaries.as_ref().filter(|_| !words.is_empty()) else { return Ok(mail) };
+        let closest = mail.iter().map(|(hit, _)| hit.score).filter(|score| *score > 0.0).max_by(f32::total_cmp);
+        // Summaries that cannot be read cost their suggestions, not the answer.
+        let mut ids = summaries.suggested(store, &Asked { query, words: &words, vector, closest }).unwrap_or_default();
+        ids.retain(|id| mail.iter().all(|(hit, _)| hit.email_id != *id));
+        let reader = super::mail::MailService::new(self.context.clone());
+        let mut suggested = Vec::new();
+        for email in store.emails.pick(&ids, Parts::Whole)? {
+            let email = if email.remote_only { reader.read(email.id).ok().map(SharedEmail::from) } else { Some(email) };
+            if let Some(email) = email.filter(|email| query.semantic_matches(email, store)) {
+                let hit = SearchHit { email_id: email.id, score: 0.0, passage: String::new(), subject: Some(email.subject.clone()), attachment: None };
+                suggested.push((hit, email));
+            }
         }
+        let at = mail.len().min(BEFORE_SUGGESTED);
+        mail.splice(at..at, suggested);
+        Ok(mail)
     }
     pub fn installed(&self) -> bool {
         self.search.installed()
@@ -362,12 +366,6 @@ fn telling_words(question: &str) -> Vec<String> {
     question.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase)
         .filter(|t| t.chars().count() >= 3 && !STOP_WORDS.contains(&t.as_str())).take(12).collect()
 }
-/// The search for messages that hold any of those words, the closest first.
-fn any_word(question: &str) -> Option<String> {
-    let words = telling_words(question);
-    (!words.is_empty()).then(|| words.join(" OR "))
-}
-
 #[cfg(test)]
 mod calendar_privacy_tests {
     use super::*;
@@ -399,8 +397,8 @@ mod calendar_privacy_tests {
     }
     #[test]
     fn a_whole_question_becomes_a_search_for_any_of_its_words() {
-        assert_eq!(super::any_word("Che cosa dice Bruno della scrivania?").as_deref(), Some("bruno OR scrivania"));
-        assert_eq!(super::any_word("Che cosa?"), None);
+        assert_eq!(super::telling_words("Che cosa dice Bruno della scrivania?"), ["bruno", "scrivania"]);
+        assert!(super::telling_words("Che cosa?").is_empty());
     }
     #[test]
     fn calendar_notes_require_consecutive_whole_title_words() {

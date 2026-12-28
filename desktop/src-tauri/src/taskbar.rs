@@ -64,7 +64,7 @@ pub fn observe(app: &AppHandle, event: &AppEvent) {
         AppEvent::CountsChanged { .. } | AppEvent::UndoChanged { .. } | AppEvent::UndoRemoved { .. } | AppEvent::AccountsChanged
         | AppEvent::IndexIdle { .. } => send(Signal::Counts),
         AppEvent::IndexProgress { account_id, percent } => send(Signal::Index { account: *account_id, percent: *percent }),
-        AppEvent::IndexWaiting { account_id, waiting } => send(Signal::Waiting { account: *account_id, waiting: *waiting }),
+        AppEvent::IndexWaiting { account_id, waiting, .. } => send(Signal::Waiting { account: *account_id, waiting: *waiting }),
         _ => {}
     }
 }

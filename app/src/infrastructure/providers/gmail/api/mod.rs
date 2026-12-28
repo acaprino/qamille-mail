@@ -3,14 +3,19 @@
 //! that nothing happened. No error and no log line of this module names an address, a token or what was asked for.
 //! The figures, the shapes and their sources are in docs/provider/gmail.md.
 mod batch;
+mod content;
 mod gateway;
 mod ledger;
+mod mailbox;
 mod method;
 mod refusal;
+mod sending;
 
 pub use gateway::ApiGateway;
 pub use ledger::Urgency;
 pub use method::Method;
+pub(super) use refusal::asks_to_wait;
+pub(super) use sending::can_go_later;
 
 use super::gmail_downloads::{Budget, Meter, PAUSED, UNAVAILABLE};
 use crate::application::{AppError, AppResult};
@@ -18,7 +23,8 @@ use crate::infrastructure::oauth::{self, Access};
 use crate::model::{Account, Store};
 use ledger::{Ledger, Payer, Turn};
 use refusal::Refusal;
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
@@ -35,6 +41,9 @@ const LARGEST: u64 = 72 * 1024 * 1024;
 const LARGEST_BATCH: usize = 25;
 /// After so many full batches without a refusal, the next is larger.
 const GOOD_BATCHES: u32 = 4;
+
+/// How long a name and a connection can take.
+const OPENING: Duration = Duration::from_secs(15);
 
 /// The time of day, and waiting for one: the tests move it.
 pub trait Clock: Send + Sync {
@@ -76,6 +85,14 @@ impl<'a> Call<'a> {
     pub fn background(account: &'a Account, cancel: &'a AtomicBool) -> Self {
         Self { account, urgency: Urgency::Background, cancel: Some(cancel), patience: Duration::from_secs(65) }
     }
+    /// The same, for who has other work behind it: rather than wait for the quota it ends with `gmail_api_paused`.
+    pub fn spare(account: &'a Account) -> Self {
+        Self { account, urgency: Urgency::Background, cancel: None, patience: Duration::from_secs(5) }
+    }
+    /// The same request, that `cancel` stops.
+    pub fn unless(self, cancel: &'a AtomicBool) -> Self {
+        Self { cancel: Some(cancel), ..self }
+    }
     /// A person asked for something long: it can wait for the next minute of the quota.
     pub fn long(account: &'a Account) -> Self {
         Self { patience: Duration::from_secs(65), ..Self::interactive(account) }
@@ -92,14 +109,25 @@ impl<'a> Call<'a> {
     }
 }
 
+/// Whether two addresses open one mailbox: Google writes some of its own with either of two domains.
+fn same_mailbox(left: &str, right: &str) -> bool {
+    let whole = |address: &str| {
+        let address = address.trim().to_lowercase();
+        address.strip_suffix("@googlemail.com").map(|name| format!("{name}@gmail.com")).unwrap_or(address)
+    };
+    whole(left) == whole(right)
+}
+
 struct Request<'a> {
     method: Method,
     verb: &'static str,
     path: &'a str,
     /// Its type and its bytes.
-    body: Option<(&'static str, Vec<u8>)>,
+    body: Option<(Cow<'static, str>, Vec<u8>)>,
     /// A read can be asked again, and its answer is of no use once the sign-in has changed.
     read: bool,
+    /// What it costs, all its parts together.
+    units: u32,
 }
 
 struct Answer {
@@ -150,21 +178,24 @@ pub struct GmailApi {
     /// The data folder when it is not Qamille's own.
     root: Option<PathBuf>,
     batches: Mutex<HashMap<String, Arc<Mutex<Batch>>>>,
+    shelf: content::Shelf,
 }
 
 impl Default for GmailApi {
     fn default() -> Self {
         Self {
             agent: ureq::Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(30)))
                 .tls_config(crate::infrastructure::tls::system())
                 .http_status_as_error(false)
                 .max_redirects(0)
+                .timeout_resolve(Some(OPENING))
+                .timeout_connect(Some(OPENING))
                 .build()
                 .into(),
             clock: Arc::new(SystemClock),
             root: None,
             batches: Mutex::default(),
+            shelf: content::Shelf::default(),
         }
     }
 }
@@ -173,20 +204,28 @@ impl GmailApi {
     /// Whether `account` can live on the Gmail API alone: Google's permissions cover reading, changing and sending, and
     /// the mailbox that answers is the one of the account. IMAP and SMTP are not touched.
     pub fn verify(&self, call: &Call) -> AppResult<()> {
+        self.profile(call).map(drop)
+    }
+    fn profile(&self, call: &Call) -> AppResult<Value> {
         if !method::covers_mail(self.access(call, Method::Profile, None)?.scope()) {
             return Err(Refusal::Permission.error(0));
         }
         let profile = self.read(call, Method::Profile, "/profile")?;
-        if !profile["emailAddress"].as_str().is_some_and(|address| address.eq_ignore_ascii_case(call.account.email.trim())) {
+        if !profile["emailAddress"].as_str().is_some_and(|address| same_mailbox(address, &call.account.email)) {
             return Err(AppError::new("gmail_account_mismatch", "Google opened a different mailbox from this account. Sign in again with the address of this account."));
         }
-        Ok(())
+        Ok(profile)
     }
 
     /// Counts and pauses in `root`, with the time of `clock`.
     #[cfg(feature = "test-support")]
     pub fn for_test(root: &std::path::Path, clock: Arc<dyn Clock>) -> Self {
         Self { clock, root: Some(root.to_owned()), ..Self::default() }
+    }
+
+    /// Whether the permissions given include IMAP, which only the widest one opens.
+    pub(super) fn opens_imap(&self, call: &Call) -> AppResult<bool> {
+        Ok(method::covers_imap(self.access(call, Method::Profile, None)?.scope()))
     }
 
     /// Whether the sign-in gives a token, and its permissions cover `method`. Nothing is asked of Gmail.
@@ -196,13 +235,16 @@ impl GmailApi {
 
     /// `path` follows `/gmail/v1/users/me`, and holds only identifiers already checked.
     pub fn read(&self, call: &Call, method: Method, path: &str) -> AppResult<Value> {
-        let request = Request { method, verb: "GET", path, body: None, read: true };
+        self.answer(call, method, path)?.json()
+    }
+    fn answer(&self, call: &Call, method: Method, path: &str) -> AppResult<Answer> {
+        let request = Request { method, verb: "GET", path, body: None, read: true, units: method.units() };
         let mut progress = Progress::default();
         loop {
             let access = self.access(call, method, progress.rejected.as_ref())?;
             self.pay(call, &[method])?;
             match self.ask(call, &access, &request) {
-                Ok(answer) => return answer.json(),
+                Ok(answer) => return Ok(answer),
                 Err(refusal) => self.after(call, &mut progress, access, &refusal)?,
             }
         }
@@ -211,14 +253,14 @@ impl GmailApi {
     /// Waits for the turn of these requests, and spends their units. A write that has to follow another at once is
     /// paid with it.
     pub fn pay(&self, call: &Call, methods: &[Method]) -> AppResult<()> {
-        self.turn(call, methods.iter().map(|method| method.units()).sum(), methods.contains(&Method::SendDraft))
+        self.turn(call, methods.iter().map(|method| method.units()).sum(), methods.iter().any(|method| method.sends()))
     }
 
     fn turn(&self, call: &Call, units: u32, sends: bool) -> AppResult<()> {
         let payer = Payer::of(call.account);
         loop {
             call.go_on()?;
-            match self.ledger().take(&payer, units, sends, call.urgency, self.clock.now()) {
+            match self.ledger().take(&payer, units, sends, call.urgency, || self.clock.now()) {
                 Ok(Turn::Now) => return Ok(()),
                 Ok(Turn::Wait { until, of }) => self.wait(call, until, || refusal::paused(of, until - self.clock.now()))?,
                 // Without its count, only what a person asked for goes on.
@@ -239,8 +281,8 @@ impl GmailApi {
     /// [`Self::write`] after [`Self::pay`].
     pub fn write_paid(&self, call: &Call, method: Method, verb: &'static str, path: &str, body: Option<&Value>) -> AppResult<Value> {
         let access = self.access(call, method, None)?;
-        let body = body.map(|value| ("application/json", value.to_string().into_bytes()));
-        self.ask(call, &access, &Request { method, verb, path, body, read: false })
+        let body = body.map(|value| ("application/json".into(), value.to_string().into_bytes()));
+        self.ask(call, &access, &Request { method, verb, path, body, read: false, units: method.units() })
             .map_err(|refusal| match refusal {
                 // It was not done, and the next request will have a new token.
                 Refusal::Token => {
@@ -252,9 +294,10 @@ impl GmailApi {
             .json()
     }
 
-    /// `names` of the headers of many messages, with their labels and dates, in the order of `ids`; `None` for one
-    /// Gmail no longer has. They travel in batches that shrink when Google refuses and grow back slowly, one at a time.
-    pub fn headers(&self, call: &Call, ids: &[String], names: &[&str]) -> AppResult<Vec<Option<Value>>> {
+    /// `names` of the headers of many messages, with their labels and dates: `each` has them one by one as they come, by
+    /// their place in `ids`, and `None` for one Gmail no longer has. They travel in batches that shrink when Google
+    /// refuses and grow back slowly, one at a time. What `each` had before an error is good.
+    pub fn headers(&self, call: &Call, ids: &[String], names: &[&str], each: &mut dyn FnMut(usize, Option<Value>)) -> AppResult<()> {
         if !ids.iter().all(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit())) {
             return Err(AppError::validation("Invalid Gmail message identifier"));
         }
@@ -265,7 +308,6 @@ impl GmailApi {
             batches.entry(Payer::of(call.account).mailbox().to_owned()).or_insert_with(start).clone()
         };
         let flight = || flight.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut found: Vec<Option<Option<Value>>> = vec![None; ids.len()];
         let mut waiting: Vec<usize> = (0..ids.len()).collect();
         let mut progress = Progress::default();
         while !waiting.is_empty() {
@@ -274,16 +316,19 @@ impl GmailApi {
             let units = Method::Headers.units() * size as u32;
             self.turn(call, units, false)?;
             let paths: Vec<String> = waiting[..size].iter().map(|&index| format!("{MAILBOX}/messages/{}?format=metadata{names}", ids[index])).collect();
-            let request = Request { method: Method::Headers, verb: "POST", path: BATCH, body: Some((batch::CONTENT_TYPE, batch::encode(&paths))), read: true };
+            let request = Request { method: Method::Headers, verb: "POST", path: BATCH, body: Some((batch::CONTENT_TYPE.into(), batch::encode(&paths))), read: true, units };
             let mut batch = flight();
             let refusal = match self.ask(call, &access, &request) {
                 Ok(answer) => {
-                    let refusal = self.parts(&answer, &waiting[..size], &mut found)?;
-                    let before = waiting.len();
-                    waiting.retain(|&index| found[index].is_none());
-                    if waiting.len() < before {
+                    let (found, refusal) = self.parts(&answer, size)?;
+                    if !found.is_empty() {
                         progress = Progress::default();
                     }
+                    let came: Vec<usize> = found.iter().map(|(at, _)| waiting[*at]).collect();
+                    for (at, message) in found {
+                        each(waiting[at], message);
+                    }
+                    waiting.retain(|index| !came.contains(index));
                     refusal.map(|refusal| self.held(call, refusal))
                 }
                 Err(refusal) => Some(refusal),
@@ -294,28 +339,31 @@ impl GmailApi {
                 self.after(call, &mut progress, access, &refusal)?;
             }
         }
-        Ok(found.into_iter().map(Option::unwrap_or_default).collect())
+        Ok(())
     }
 
-    /// Puts every part in its place. What is left to do is said by the heaviest refusal; a part that did not come back
-    /// is asked again too.
-    fn parts(&self, answer: &Answer, asked: &[usize], found: &mut [Option<Option<Value>>]) -> AppResult<Option<Refusal>> {
+    /// What came of the `asked` parts of a batch, by their place in it. What is left to do is said by the heaviest
+    /// refusal; a part that did not come back is asked again too.
+    fn parts(&self, answer: &Answer, asked: usize) -> AppResult<(Vec<(usize, Option<Value>)>, Option<Refusal>)> {
         let parts = batch::decode(&answer.kind, &answer.body).ok_or_else(|| AppError::external("Gmail sent an answer that cannot be read"))?;
+        let mut found: Vec<(usize, Option<Value>)> = Vec::new();
         let mut refusal: Option<Refusal> = None;
         for part in parts {
-            let Some(&index) = asked.get(part.index) else { continue };
+            if part.index >= asked || found.iter().any(|(at, _)| *at == part.index) {
+                continue;
+            }
             if part.status == 200 {
                 // One cut short does not read as JSON, and is asked again.
-                found[index] = serde_json::from_slice(&part.body).ok().map(Some);
+                found.extend(serde_json::from_slice(&part.body).ok().map(|message| (part.index, Some(message))));
                 continue;
             }
             match refusal::read(part.status, |name| part.header(name), &part.body, self.clock.now()) {
-                Refusal::Missing => found[index] = Some(None),
+                Refusal::Missing => found.push((part.index, None)),
                 one => if refusal.as_ref().is_none_or(|heaviest| heaviest.weight() < one.weight()) { refusal = Some(one) },
             }
         }
-        let complete = asked.iter().all(|&index| found[index].is_some());
-        Ok(refusal.or_else(|| (!complete).then(|| Refusal::Passing { until: None, reason: "Gmail left out part of its answer".into() })))
+        let left_out = (found.len() < asked).then(|| Refusal::Passing { until: None, reason: "Gmail left out part of its answer".into() });
+        Ok((found, refusal.or(left_out)))
     }
 
     /// The token, renewed once when `rejected`, after checking that the permissions Google gave cover `method`.
@@ -332,6 +380,8 @@ impl GmailApi {
     fn ask(&self, call: &Call, access: &Access, request: &Request) -> Result<Answer, Refusal> {
         let started = std::time::Instant::now();
         let answer = self.send(call, access, request);
+        let ended = answer.as_ref().map_or_else(Refusal::class, |_| "done");
+        self.ledger().note(&Payer::of(call.account), request.method.name(), ended, request.units, started.elapsed().as_millis() as i64, self.clock.now());
         if request.read && !access.is_current(&call.account.email) {
             return Err(Refusal::Own(Refusal::Token.error(0)));
         }
@@ -357,14 +407,25 @@ impl GmailApi {
         if background {
             budget.reserve(1).map_err(paused)?;
         }
-        let place = if request.path == BATCH { "" } else { MAILBOX };
+        let place = if request.path == BATCH || request.path.starts_with(sending::UPLOAD) { "" } else { MAILBOX };
         let builder = ureq::http::Request::builder()
             .method(request.verb)
             .uri(oauth::google(&format!("{HOST}{place}{}", request.path)))
             .header("Authorization", format!("Bearer {}", access.token()));
+        let time = Some(request.method.time());
         let response = match &request.body {
-            Some((kind, bytes)) => self.agent.run(builder.header("Content-Type", *kind).body(bytes.as_slice()).map_err(unasked)?),
-            None => self.agent.run(builder.body(()).map_err(unasked)?),
+            Some((kind, bytes)) => {
+                let sends = request.method.sends();
+                let request = builder.header("Content-Type", kind.as_ref()).body(bytes.as_slice()).map_err(unasked)?;
+                let request = self.agent.configure_request(request).timeout_global(time);
+                // On a connection that Google has just closed nobody could tell whether the message left.
+                let request = if sends { request.max_idle_age(Duration::ZERO) } else { request };
+                self.agent.run(request.build())
+            }
+            None => {
+                let request = builder.body(()).map_err(unasked)?;
+                self.agent.run(self.agent.configure_request(request).timeout_global(time).build())
+            }
         };
         let response = response.map_err(|error| unanswered(&error))?;
         let (head, body) = response.into_parts();
@@ -426,6 +487,24 @@ impl GmailApi {
         call.go_on()
     }
 
+    /// How this mailbox goes: what it asked of Google and how it ended, the bytes, the pauses, and how much of it is
+    /// here. Numbers only, for the owner of the mailbox (`--provider-report`).
+    pub(super) fn report(&self, account: &Account) -> AppResult<Value> {
+        let (payer, now) = (Payer::of(account), self.clock.now());
+        let (asked, pauses) = self.ledger().report(&payer, now).map_err(|_| AppError::storage("The count of the requests is unavailable"))?;
+        let remote = &account.remote;
+        Ok(json!({
+            "transport": account.transport(),
+            "asked": asked,
+            "pauses": pauses,
+            "bytes_of_a_day": Budget::for_api(self.file(), &account.email).used().map_err(|_| AppError::storage("The count of the bytes is unavailable"))?,
+            "generation": remote.generation,
+            "looked_at": remote.looked_at,
+            "waiting": remote.waiting.len(),
+            "inventory": {"read": remote.inventory.done, "complete": remote.inventory.complete, "unverified": remote.inventory.unverified},
+        }))
+    }
+
     fn file(&self) -> PathBuf {
         self.root.clone().unwrap_or_else(Store::data_dir).join("gmail-api.sqlite3")
     }
@@ -439,6 +518,55 @@ fn unanswered(error: &ureq::Error) -> Refusal {
     match error {
         ureq::Error::BadUri(_) => Refusal::Own(AppError::external("Invalid Gmail request")),
         ureq::Error::BodyExceedsLimit(_) => Refusal::Own(AppError::external("Gmail sent an answer that is too large")),
+        error if never_opened(error) => Refusal::Passing { until: None, reason: format!("{NEVER_OPENED}{error}") },
         error => Refusal::Passing { until: None, reason: error.to_string() },
+    }
+}
+
+/// How the text of a request that never left begins: `connectivity` knows it, and the queue asks again.
+const NEVER_OPENED: &str = "connection error: ";
+/// Whether there was no connection yet: Google has seen nothing. What can also happen later is not here.
+fn never_opened(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => true,
+        ureq::Error::Timeout(of) => matches!(of, ureq::Timeout::Resolve | ureq::Timeout::Connect),
+        // The names Windows and Linux do not find.
+        ureq::Error::Io(error) => {
+            error.kind() == std::io::ErrorKind::ConnectionRefused
+                || error.raw_os_error().is_some_and(|code| cfg!(windows) && (11001..=11004).contains(&code))
+                || error.to_string().starts_with("failed to lookup address")
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::connectivity::is_retryable_connect_error;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn the_two_domains_of_google_are_one_mailbox() {
+        for (left, right) in [("Alba@gmail.com", " alba@googlemail.com"), ("alba@googlemail.com", "alba@GMAIL.com"), ("alba@example.invalid", "alba@example.invalid")] {
+            assert!(same_mailbox(left, right), "{left} {right}");
+        }
+        for (left, right) in [("alba@gmail.com", "bruno@googlemail.com"), ("alba@example.invalid", "alba@gmail.com"), ("alba@notgooglemail.com", "alba@gmail.com")] {
+            assert!(!same_mailbox(left, right), "{left} {right}");
+        }
+    }
+
+    #[test]
+    fn only_a_request_that_never_left_is_said_to_be_so() {
+        let text = |error: ureq::Error| unanswered(&error).error(0).message;
+        let unknown = Error::other("failed to lookup address information: Temporary failure in name resolution");
+        for error in [ureq::Error::HostNotFound, ureq::Error::ConnectionFailed, ureq::Error::Timeout(ureq::Timeout::Connect), Error::from(ErrorKind::ConnectionRefused).into(), unknown.into()] {
+            let text = text(error);
+            assert!(is_retryable_connect_error(&text), "{text}");
+        }
+        for error in [ureq::Error::Timeout(ureq::Timeout::Global), Error::from(ErrorKind::ConnectionReset).into(), Error::from(ErrorKind::UnexpectedEof).into()] {
+            let text = text(error);
+            assert!(!is_retryable_connect_error(&text), "{text}");
+        }
     }
 }

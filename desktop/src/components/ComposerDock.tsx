@@ -121,6 +121,12 @@ export default function ComposerDock(props: ComposerDockProps) {
     };
   }, [activeId]);
   const states = useReactive(() => ({}) as Record<number, ComposerState>);
+  // The drafts whose question has been in front: Qamille closes once the person has seen them all.
+  const seen = useRef(new Set<number>()).current;
+  for (const { id } of drafts) {
+    if (!states[id]?.asking) seen.delete(id);
+    else if (id === activeId) seen.add(id);
+  }
   // A closed composer fades out for a moment. A draft that comes back meanwhile (Undo) must get a new
   // composer, not that one: each time a draft id appears it gets a new generation, part of the key.
   const generations = useRef({ of: new Map<number, number>(), shown: new Set<number>() }).current;
@@ -161,12 +167,22 @@ export default function ComposerDock(props: ComposerDockProps) {
     if (current !== null && current !== id) void handles.get(current)?.flush();
     setActiveId(id);
   }
+  // One question at a time, over its own draft: that of another draft waits until this one leaves the front.
+  function showAsking(id: number) {
+    const current = latest.current.activeId;
+    if (current === null || !states[current]?.asking) select(id);
+  }
+  useEffect(() => {
+    if (activeId !== null && states[activeId]?.asking) return;
+    const waiting = drafts.find((draft) => states[draft.id]?.asking);
+    if (waiting) select(waiting.id);
+  }, [activeId]);
   const tabItems: DraftTab[] = drafts.map((draft) => {
     const state = states[draft.id];
     return {
       value: String(draft.id),
       label: tabTitle(draft),
-      tone: state?.status === 'failed' ? 'danger' : state?.dirty ? 'accent' : undefined,
+      tone: state?.status === 'failed' || state?.asking ? 'danger' : state?.dirty ? 'accent' : undefined,
       closeLabel: `${tr('Salva e chiudi', 'Save and close')} ${tabTitle(draft)}`,
       closeDisabled: !state || state.busy || windowClosing,
       onClose: () => void handles.get(draft.id)?.close(),
@@ -174,9 +190,11 @@ export default function ComposerDock(props: ComposerDockProps) {
         'aria-label': tabTitle(draft),
         'aria-expanded': activeId === draft.id,
         title: `${tabTitle(draft)}${state?.recipient ? ` — ${state.recipient}` : ''} · ${
-          state?.status
-            ? saveStatusLabel(state.status)
-            : tr('Apertura dell’editor…', 'Opening editor…')
+          state?.asking
+            ? tr('Una domanda prima dell’invio', 'A question before the send')
+            : state?.status
+              ? saveStatusLabel(state.status)
+              : tr('Apertura dell’editor…', 'Opening editor…')
         }`,
       },
     };
@@ -194,6 +212,12 @@ export default function ComposerDock(props: ComposerDockProps) {
             'Wait for the current draft operation to finish before closing.',
           ),
         );
+        return false;
+      }
+      // A question that nobody has seen yet: that message has not left.
+      const unseen = now().find(({ id }) => id !== latest.current.activeId && states[id]?.asking && !seen.has(id));
+      if (unseen) {
+        setActiveId(unseen.id);
         return false;
       }
       setWindowClosing(true);
@@ -241,6 +265,7 @@ export default function ComposerDock(props: ComposerDockProps) {
               windowClosing={windowClosing}
               close={() => close(draft.id)}
               minimize={() => void minimize(draft.id)}
+              show={() => showAsking(draft.id)}
               register={(handle) => register(draft.id, handle)}
               stateChanged={(state) => stateChanged(draft.id, generation, state)}
               changed={changed}

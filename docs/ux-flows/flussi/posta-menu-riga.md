@@ -91,7 +91,8 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 
-- Le voci, in ordine: Rispondi, Rispondi a tutti, Inoltra · Archivia, Sposta nel cestino, Completa, Posticipa a domani · Segna come letto e/o Segna come non letto · Fissa o Rimuovi fissaggio · Sposta in Posta in arrivo (solo fuori da Posta in arrivo).
+- Le voci, in ordine: Rispondi, Rispondi a tutti, Inoltra · Archivia, Sposta nel cestino, Completa, Posticipa a domani · Segna come letto e/o Segna come non letto · Fissa o Rimuovi fissaggio · Sposta in Posta in arrivo (solo fuori da Posta in arrivo) · Crea regola (solo per un messaggio ricevuto) e Mostra originale.
+- «Crea regola» apre l’editor con la casella e il mittente del messaggio. «Anteprima» mostra che cosa cambierebbe, «Salva regola» vale per la posta che arriva e «Applica ai messaggi in anteprima» per quella precedente, dopo una conferma. Le regole si gestiscono in Impostazioni → Posta → Regole.
 - Con più righe spuntate il menu di una di quelle righe agisce su tutte e omette le risposte. Su una riga non spuntata agisce soltanto su quella.
 - Mentre un messaggio aspetta il backend le voci che lo cambiano sono spente.
 - Le voci chieste al menu restano in `window.__previewRowMenu.calls`: un agente le legge da lì per controllarle.

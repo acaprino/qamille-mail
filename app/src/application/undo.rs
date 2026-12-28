@@ -4,17 +4,21 @@ use super::{
     activity, connectivity,
     drafts::DraftService,
     events::AppEvent,
-    mail::MailService,
+    mail::{Act, MailService, UNCONFIRMED},
+    mailbox_ports::PAUSED,
+    message_rules,
 };
 use crate::domain::{
     actions,
     activity::ActivityOutcome,
-    model::Store,
+    message_rule::{self, Outcome},
+    model::{Account, Store},
     outbox::SendWarning,
     rules,
-    undo::{UndoAction, UndoOperation, UndoStatus, project},
+    undo::{UndoAction, UndoOperation, UndoStatus, project_message},
 };
 use chrono::DateTime;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{
     Arc, Condvar, Mutex,
     atomic::{AtomicBool, AtomicI64, Ordering},
@@ -35,12 +39,14 @@ fn backoff_ms(attempts: u32) -> i64 {
 /// message, or a message sent a moment ago that the provider does not list yet;
 /// the queue codes are a worker that cannot accept the job right now (full,
 /// throttled, or stopping). A dispatch refusal never became a provider contact,
-/// so it must never look like a provider failure (INV-010).
-const DEFERRAL_CODES: [&str; 4] = [
+/// so it must never look like a provider failure (INV-010). `rule_stopped` ends
+/// the row of that rule (`message_rule::settle`); one of another rule goes on.
+const DEFERRAL_CODES: [&str; 5] = [
     "mail_in_flight",
     "queue_full",
     "queue_throttled",
     "worker_stopped",
+    "rule_stopped",
 ];
 
 /// How far ahead a due row waits while a `Committing` same-target sibling holds
@@ -48,6 +54,40 @@ const DEFERRAL_CODES: [&str; 4] = [
 /// only the safety bound for a provider call that stalls: without it the loop
 /// would re-arm immediately forever (two store reads per pass, 100% CPU).
 const COMMITTING_RECHECK_MS: i64 = 250;
+
+/// The messages of a mailbox read by identity whose actions leave together: one claim, one job, one commit.
+const TOGETHER: usize = 1_000;
+
+/// What a pass of the queue hands out to carry out, already `Committing`.
+enum Claimed {
+    /// The rows of one message, or of one draft.
+    One(Vec<UndoAction>),
+    /// Those of many messages of one mailbox, a list for each message.
+    Together(u32, Vec<Vec<UndoAction>>),
+}
+
+/// The mailbox read by identity this operation changes. Its actions go out together, and asking for them again is safe:
+/// what the provider did is looked at first.
+fn by_identity(store: &Store, operation: &UndoOperation) -> Option<u32> {
+    let UndoOperation::Mail { .. } = operation else { return None };
+    account_of(store, operation).filter(|id| store.account(*id).is_some_and(Account::by_identity))
+}
+
+/// The rows of one message as the one thing to do to it.
+fn act_of(email_id: u64, rows: &[UndoAction]) -> Act {
+    let command = |row: &UndoAction| match &row.operation {
+        UndoOperation::Mail { action, value, .. } => Some((action.clone(), value.clone())),
+        _ => None,
+    };
+    Act { email_id, commands: rows.iter().filter_map(command).collect(), pending_ids: rows.iter().map(|row| row.id).collect() }
+}
+fn acts_of(messages: &[Vec<UndoAction>]) -> Vec<Act> {
+    let act = |rows: &Vec<UndoAction>| match rows.first()?.operation {
+        UndoOperation::Mail { email_id, .. } => Some(act_of(email_id, rows)),
+        _ => None,
+    };
+    messages.iter().filter_map(act).collect()
+}
 
 /// When a due `Pending` row stops being held back by a same-target sibling the
 /// claim would refuse it for, or `None` when nothing holds it: the claim refuses
@@ -130,6 +170,16 @@ fn restore_events(store: &Store, operation: &UndoOperation) -> Vec<AppEvent> {
     }
 }
 
+/// The same for many actions: each message or draft once, whichever action named it.
+fn restore_all<'a>(store: &Store, operations: impl IntoIterator<Item = &'a UndoOperation>) -> Vec<AppEvent> {
+    let mut seen = HashSet::new();
+    let target = |operation: &UndoOperation| match operation {
+        UndoOperation::Mail { email_id, .. } => (true, *email_id),
+        other => (false, other.draft_id().unwrap_or(0)),
+    };
+    operations.into_iter().filter(|operation| seen.insert(target(*operation))).flat_map(|operation| restore_events(store, operation)).collect()
+}
+
 /// The mark of an opened message ([`UndoService::mark_seen`]): it waits by itself, with no notice and no undo.
 fn is_quiet_read(a: &UndoAction) -> bool {
     a.expires_at_ms <= a.created_at_ms
@@ -155,8 +205,11 @@ fn is_quiet_read(a: &UndoAction) -> bool {
 /// [`UndoService::credentials_opened`] sends it once the vault opens. Should
 /// the vault shut after a delivery was claimed, the outbox records it
 /// uncertain and the next attempt answers `delivery_pending`, never a resend.
+///
+/// So is a mail action the provider asked to wait for, and one it has not confirmed: the next attempt looks at what
+/// it did before it asks for the rest (`MailService::act_together`).
 fn is_retryable(operation: &UndoOperation, error: &AppError) -> bool {
-    if error.is_vault() {
+    if error.is_vault() || (matches!(operation, UndoOperation::Mail { .. }) && [PAUSED, UNCONFIRMED].contains(&error.code)) {
         return true;
     }
     let nothing_happened = match operation {
@@ -207,6 +260,34 @@ impl Unsettled {
     }
 }
 
+fn raise(waker: &connectivity::WakeSignal) {
+    let (flag, condvar) = waker;
+    let mut signaled = flag.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    *signaled = true;
+    condvar.notify_all();
+}
+fn rearm(has_work: &AtomicBool, schedule_dirty: &AtomicBool, waker: &connectivity::WakeSignal) {
+    schedule_dirty.store(true, Ordering::SeqCst);
+    has_work.store(true, Ordering::SeqCst);
+    raise(waker);
+}
+
+/// How an error of the queue ends the rows of a rule. Nothing sent is tried again, as for the person; an answer
+/// that never came is told by the next sync, or by the next attempt where that looks first.
+fn rule_outcome<'a>(operation: &UndoOperation, error: &'a AppError) -> Outcome<'a> {
+    if DEFERRAL_CODES.contains(&error.code) {
+        Outcome::Retrying(None)
+    } else if error.code == UNCONFIRMED {
+        Outcome::Unconfirmed(&error.message)
+    } else if is_retryable(operation, error) {
+        Outcome::Retrying(Some(&error.message))
+    } else if error.code == "worker_crash" || connectivity::is_lost_answer(&error.message) {
+        Outcome::Uncertain(&error.message)
+    } else {
+        Outcome::Failed(&error.message)
+    }
+}
+
 #[derive(Clone)]
 pub struct UndoService {
     context: Arc<ServiceContext>,
@@ -253,14 +334,21 @@ impl UndoService {
             waker,
         }
     }
+    /// Lets a sync hand this queue what the person's rules decide about the new mail. Only for the process
+    /// that carries the queue out: elsewhere the messages are noted for it (`message_rule::receive`).
+    pub fn run_rules(&self) {
+        let (has_work, dirty, waker) = (self.has_work.clone(), self.schedule_dirty.clone(), self.waker.clone());
+        self.mail.set_rule_queue(Box::new(move || rearm(&has_work, &dirty, &waker)));
+    }
+    /// The queue changed outside a pass: the cached deadline predates it.
+    pub(crate) fn wake(&self) {
+        rearm(&self.has_work, &self.schedule_dirty, &self.waker);
+    }
     /// Tell the deadline thread the schedule changed: a queued, removed, or
     /// rescheduled action. Cheap and loss-free (the flag survives until a wait
     /// consumes it), so every writer calls it unconditionally.
     fn notify(&self) {
-        let (flag, condvar) = &*self.waker;
-        let mut signaled = flag.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        *signaled = true;
-        condvar.notify_all();
+        raise(&self.waker);
     }
     pub fn queue_mail(
         &self,
@@ -293,19 +381,12 @@ impl UndoService {
     /// of its own would hold the message for seconds and refuse whatever the person does next to it
     /// (`mail_in_flight`). A message already read, its queued actions included, needs nothing.
     pub fn mark_seen(&self, email_id: u64) -> AppResult<()> {
-        let operation = UndoOperation::Mail { email_id, action: "markAsSeen".into(), value: None };
         let store = self.context.read_shared()?;
-        let read = project(Store {
-            emails: vec![store.email(email_id).cloned().ok_or_else(|| AppError::missing("Message"))?].into(),
-            undo_actions: store.undo_actions.iter().filter(|a| a.operation.same_target(&operation)).cloned().collect(),
-            ..Store::default()
-        })
-        .email(email_id)
-        .is_some_and(|email| email.read);
-        if read {
+        let view = project_message(&store, email_id);
+        if view.email(email_id).ok_or_else(|| AppError::missing("Message"))?.read {
             return Ok(());
         }
-        self.queue(operation, false).map(|_| ())
+        self.queue(UndoOperation::Mail { email_id, action: "markAsSeen".into(), value: None }, false).map(|_| ())
     }
     pub fn queue_draft(
         &self,
@@ -358,7 +439,8 @@ impl UndoService {
     }
     fn queue(&self, operation: UndoOperation, undoable: bool) -> AppResult<UndoAction> {
         // Queuing changes the queue only, never a message: no copy of the mailbox.
-        let pending = self.context.update_emails_with_events(&[], |store| {
+        let pending = self.context.update_with_events(|store| {
+            let mut ruled = false;
             let subject = match &operation {
                 UndoOperation::Mail {
                     email_id,
@@ -367,24 +449,17 @@ impl UndoService {
                 } => {
                     // The message as the user sees it (its pending actions
                     // applied), the only one the validation needs.
-                    let mut view = project(Store {
-                        emails: store.email(*email_id).cloned().into_iter().collect(),
-                        undo_actions: store
-                            .undo_actions
-                            .iter()
-                            .filter(|a| a.operation.same_target(&operation))
-                            .cloned()
-                            .collect(),
-                        ..Store::default()
-                    });
+                    let mut view = project_message(store, *email_id);
                     let regional = self.context.clock.regional(&store.settings);
                     actions::apply_at(&mut view, *email_id, action, value.as_deref(),
                         self.context.clock.now(), &regional.time_zone, &regional.locale)
                         .map_err(AppError::validation)?;
-                    view.email(*email_id)
+                    let subject = view.email(*email_id)
                         .ok_or_else(|| AppError::missing("Message"))?
                         .subject
-                        .clone()
+                        .clone();
+                    ruled = message_rule::give_way(store, *email_id, action, value.as_deref(), self.context.clock.now_ms());
+                    subject
                 }
                 _ => {
                     let id = operation.draft_id().unwrap();
@@ -423,10 +498,11 @@ impl UndoService {
             store.undo_actions.push(pending.clone());
             // The queued row is its own payload: the UI shows the undoable
             // action without reloading the workspace.
-            Ok((
-                (pending.clone(), account_id),
-                vec![AppEvent::UndoChanged { action: pending }],
-            ))
+            let mut events = vec![AppEvent::UndoChanged { action: pending.clone() }];
+            if ruled {
+                events.push(AppEvent::RulesChanged);
+            }
+            Ok(((pending, account_id), events))
         })?;
         // After the commit: the cached deadline predates this action.
         self.schedule_dirty.store(true, Ordering::SeqCst);
@@ -442,7 +518,7 @@ impl UndoService {
         Ok(pending)
     }
     pub fn undo(&self, id: u64) -> AppResult<UndoAction> {
-        let removed = self.context.update_emails_with_events(&[], |store| {
+        let removed = self.context.update_with_events(|store| {
             let index = store
                 .undo_actions
                 .iter()
@@ -473,7 +549,7 @@ impl UndoService {
     /// drop, and one in flight is never removed (INV-008). Closing the notice of a
     /// failed send also frees its draft from a delivery whose outcome is unknown.
     pub fn dismiss(&self, id: u64) -> AppResult<()> {
-        let gave_up = self.context.update_emails_with_events(&[], |store| {
+        let gave_up = self.context.update_with_events(|store| {
             let now = self.context.clock.now_ms();
             // "Rinuncia" on a retrying action is the only removal that makes
             // the projected local state return: remember its target before
@@ -541,8 +617,22 @@ impl UndoService {
             let mut events = Vec::new();
             let mut marked = Vec::new();
             let mut failed = Vec::new();
+            let was_going = |a: &&UndoAction| a.status == UndoStatus::Committing;
+            let (looked_at, interrupted): (Vec<&UndoAction>, Vec<&UndoAction>) = store.undo_actions.iter().filter(was_going).partition(|a| by_identity(store, &a.operation).is_some());
+            let [looked_at, interrupted] = [looked_at, interrupted].map(|rows| rows.iter().map(|a| a.id).collect::<Vec<u64>>());
+            // What a rule was doing is told by the provider, not by the person.
+            let closed = "Qamille closed before this action was confirmed";
+            for (ids, outcome) in [(&looked_at, Outcome::Unconfirmed(closed)), (&interrupted, Outcome::Uncertain(closed))] {
+                let (_, announced) = message_rule::settle(store, ids, outcome, self.context.clock.now_ms());
+                events.extend(message_rules::announce(announced));
+            }
             for action in &mut store.undo_actions {
-                if action.status == UndoStatus::Committing && is_quiet_read(action) {
+                if looked_at.contains(&action.id) {
+                    // The provider says what became of it, before anything is asked again.
+                    action.status = UndoStatus::Pending;
+                    action.retry_at_ms = None;
+                    action.attempts = action.attempts.max(1);
+                } else if action.status == UndoStatus::Committing && is_quiet_read(action) {
                     // A read mark sent twice is the same mark: it goes out again, and nobody is told.
                     action.status = UndoStatus::Pending;
                     action.retry_at_ms = None;
@@ -559,17 +649,7 @@ impl UndoService {
                 }
             }
             // The marked actions stop projecting: the rows they hid come back.
-            // One announce per distinct target, whichever action named it.
-            let mut seen = std::collections::HashSet::new();
-            for operation in marked {
-                let target = match &operation {
-                    UndoOperation::Mail { email_id, .. } => (true, *email_id),
-                    other => (false, other.draft_id().unwrap_or(0)),
-                };
-                if seen.insert(target) {
-                    events.extend(restore_events(store, &operation));
-                }
-            }
+            events.extend(restore_all(store, &marked));
             Ok((failed, events))
         })?;
         for (id, error) in failed {
@@ -660,17 +740,25 @@ impl UndoService {
     pub fn process_due(&self) -> AppResult<bool> {
         self.run_pass(
             |_| Ok(()),
-            |_, pending, claimed| {
-                let ids: Vec<u64> = claimed.iter().map(|a| a.id).collect();
-                let result = self.execute(pending, claimed);
-                self.settle(&ids, &pending.operation, &result)
+            |_, _, claimed| match claimed {
+                Claimed::One(rows) => {
+                    let ids: Vec<u64> = rows.iter().map(|a| a.id).collect();
+                    let result = self.execute(&rows);
+                    self.settle(&ids, &rows[0].operation, &result)
+                }
+                Claimed::Together(account_id, messages) => {
+                    let ends = self.mail.act_together(account_id, acts_of(&messages));
+                    ends.iter().try_for_each(|(ids, end)| self.settle(ids, &messages[0][0].operation, end))
+                }
             },
         )
     }
     /// The deadline-driven dispatch pass (ADR-0007 v3 decision 4, INV-005):
     /// claims the due confirmations exactly like the synchronous pass —
-    /// `Pending`→`Committing` in one store update, `same_target` batching — but
-    /// every claimed batch becomes a `Priority::UserAction` job on the worker
+    /// `Pending`→`Committing` in one store update, `same_target` batching, many
+    /// messages at once for a mailbox that changes them together — but
+    /// every claimed batch becomes a `Priority::UserAction` job (`RuleAction`
+    /// for those of a rule) on the worker
     /// of the account it belongs to: mail actions on that account's worker,
     /// draft operations on the dedicated drafts worker ([`DRAFTS_ACCOUNT`]),
     /// so a slow or failing confirmation never delays another one (EX-004).
@@ -683,7 +771,7 @@ impl UndoService {
             // drafts worker), and a thread that finished is respawned here —
             // on the queue's own passes, never on a separate poll.
             |snapshot| registry.reconcile(&snapshot.accounts),
-            |snapshot, pending, claimed| self.dispatch(registry, snapshot, pending, claimed),
+            |snapshot, priority, claimed| self.dispatch(registry, snapshot, priority, claimed),
         )
     }
     /// Qamille is about to quit (audit Q8): every `Pending` action stops being undoable now
@@ -703,17 +791,22 @@ impl UndoService {
         if !self.context.read_shared()?.undo_actions.iter().any(waiting) {
             return Ok(0);
         }
-        let changed = self.context.update_emails_with_events(&[], |store| {
+        let changed = self.context.update_with_events(|store| {
+            let rules = message_rule::rows(store);
+            let mut changed = 0;
             let mut events = Vec::new();
             for action in store.undo_actions.iter_mut().filter(|a| waiting(a)) {
                 action.expires_at_ms = action.expires_at_ms.min(now);
                 if backing_off(action) {
                     action.retry_at_ms = Some(now);
                 }
+                changed += 1;
                 // The notice stops counting down: the action cannot be undone any more.
-                events.push(AppEvent::UndoChanged { action: action.clone() });
+                if !rules.contains(&action.id) {
+                    events.push(AppEvent::UndoChanged { action: action.clone() });
+                }
             }
-            Ok((events.len(), events))
+            Ok((changed, events))
         })?;
         if changed > 0 {
             self.schedule_dirty.store(true, Ordering::SeqCst);
@@ -736,14 +829,19 @@ impl UndoService {
         if !self.context.read_shared()?.undo_actions.iter().any(waiting) {
             return Ok(0);
         }
-        let changed = self.context.update_emails_with_events(&[], |store| {
+        let changed = self.context.update_with_events(|store| {
+            let rules = message_rule::rows(store);
+            let mut changed = 0;
             let mut events = Vec::new();
             for action in store.undo_actions.iter_mut().filter(|a| waiting(a)) {
                 action.retry_at_ms = Some(now);
+                changed += 1;
                 // The notice's countdown ends: the next attempt is now.
-                events.push(AppEvent::UndoChanged { action: action.clone() });
+                if !rules.contains(&action.id) {
+                    events.push(AppEvent::UndoChanged { action: action.clone() });
+                }
             }
-            Ok((events.len(), events))
+            Ok((changed, events))
         })?;
         if changed > 0 {
             self.schedule_dirty.store(true, Ordering::SeqCst);
@@ -789,9 +887,11 @@ impl UndoService {
     pub fn unsettled(&self) -> AppResult<Unsettled> {
         // Polled while Qamille waits to quit: the shared snapshot, never a copy of the store.
         let store = self.context.read_shared()?;
+        let rules = message_rule::rows(&store);
         let mut left = Unsettled::default();
         for action in &store.undo_actions {
-            if is_quiet_read(action) {
+            // The person asked for neither: they wait for the next start by themselves.
+            if is_quiet_read(action) || rules.contains(&action.id) {
                 continue;
             }
             let send = matches!(action.operation, UndoOperation::SendDraft { .. });
@@ -810,11 +910,13 @@ impl UndoService {
     /// `Pending` row and hand the batch to `on_claim`, then recompute the
     /// cached schedule. The 1.6 gating is unchanged: the fast path keeps an
     /// idle queue off the store, and a storage error leaves the flags set so
-    /// the next pass retries.
+    /// the next pass retries. What the person asked for comes before the rows
+    /// of the rules and never in one batch with them: refused together, the
+    /// person would see their own action fail for something a rule wanted.
     fn run_pass(
         &self,
         prepare: impl FnOnce(&Store) -> AppResult<()>,
-        mut on_claim: impl FnMut(&Store, &UndoAction, &[UndoAction]) -> AppResult<()>,
+        mut on_claim: impl FnMut(&Store, Priority, Claimed) -> AppResult<()>,
     ) -> AppResult<bool> {
         if !self.has_work.swap(false, Ordering::SeqCst) {
             return Ok(false);
@@ -838,17 +940,26 @@ impl UndoService {
         let snapshot = self.context.read()?;
         prepare(&snapshot)?;
         let mut changed = false;
-        // Rows a claim of this pass already took (a claim drags every due
+        // Rows a claim of this pass already took (a claim drags every
         // same-target sibling along): their snapshot copies are still `Pending`.
         let mut taken: Vec<u64> = Vec::new();
-        for pending in snapshot.undo_actions.iter().filter(|a| {
-            a.status == UndoStatus::Pending && a.expires_at_ms <= self.context.clock.now_ms()
-        }) {
+        // One row for each message to change, of the mailboxes that change many together.
+        let mut together: BTreeMap<(Priority, u32), Vec<&UndoAction>> = BTreeMap::new();
+        let mut messages: HashSet<u64> = HashSet::new();
+        let rules = message_rule::rows(&snapshot);
+        let mut due: Vec<&UndoAction> = snapshot
+            .undo_actions
+            .iter()
+            .filter(|a| a.status == UndoStatus::Pending && a.expires_at_ms <= self.context.clock.now_ms())
+            .collect();
+        due.sort_by_key(|a| rules.contains(&a.id));
+        for pending in due {
             if taken.contains(&pending.id) {
                 continue;
             }
+            let priority = if rules.contains(&pending.id) { Priority::RuleAction } else { Priority::UserAction };
             // A retrying action waits for its own backoff, unless its account was
-            // woken by a connection that succeeded (EX-009).
+            // woken by a connection that succeeded (EX-009) or a sibling is due.
             let woken =
                 account_of(&snapshot, &pending.operation).is_some_and(|id| wakes.contains(&id));
             if !woken && pending.retry_at_ms.is_some_and(|at| at > self.context.clock.now_ms()) {
@@ -862,77 +973,108 @@ impl UndoService {
             if blocked_until(&snapshot, pending, self.context.clock.now_ms()).is_some() {
                 continue;
             }
-            let claimed = self.claim(pending, woken)?;
-            if claimed.is_empty() {
+            if let (UndoOperation::Mail { email_id, .. }, Some(account_id)) = (&pending.operation, by_identity(&snapshot, &pending.operation)) {
+                let seeds = together.entry((priority, account_id)).or_default();
+                // Those beyond stay due: the next pass takes them.
+                if seeds.len() < TOGETHER && messages.insert(*email_id) {
+                    seeds.push(pending);
+                }
+                continue;
+            }
+            let Some(claimed) = self.claim(&[pending])?.pop() else {
                 // The store moved between the snapshot and the claim (a sibling
                 // queued, or the row settled): `reschedule` reads it afresh.
                 continue;
-            }
+            };
             changed = true;
             taken.extend(claimed.iter().map(|a| a.id));
-            on_claim(&snapshot, pending, &claimed)?;
+            on_claim(&snapshot, priority, Claimed::One(claimed))?;
+        }
+        for ((priority, account_id), seeds) in together {
+            let claimed = self.claim(&seeds)?;
+            if !claimed.is_empty() {
+                changed = true;
+                on_claim(&snapshot, priority, Claimed::Together(account_id, claimed))?;
+            }
         }
         self.reschedule()
             // A failed closing read leaves the flags set (see `reschedule`).
             .and(Ok(changed))
     }
-    /// The claim, unchanged from the polling queue: one store update turns
-    /// every due `Pending` row of the seed's target into `Committing`, never
-    /// dragging a backing-off sibling into an early attempt, and announces the
-    /// transition (the UI turns the rows into "confirming" without polling).
-    fn claim(&self, pending: &UndoAction, woken: bool) -> AppResult<Vec<UndoAction>> {
-        self.context.update_emails_with_events(&[], |store| {
-            if !store
+    /// The claim: one store update turns every `Pending` row of each seed's
+    /// target into `Committing`, never a rule's row in with the person's, and
+    /// announces the transition (the UI turns the rows into "confirming"
+    /// without polling). What was asked of one message leaves together, in its
+    /// order: an action left behind to wait for its own retry would be carried
+    /// out after the later ones and undo them. Answers the rows of each target it took.
+    fn claim(&self, seeds: &[&UndoAction]) -> AppResult<Vec<Vec<UndoAction>>> {
+        self.context.update_with_events(|store| {
+            let now = self.context.clock.now_ms();
+            let mut rules = message_rule::rows(store);
+            let ruled: HashSet<u64> = store
                 .undo_actions
                 .iter()
-                .any(|a| a.id == pending.id && a.status == UndoStatus::Pending)
-            {
-                return Ok((Vec::new(), Vec::new()));
-            }
-            if store.undo_actions.iter().any(|a| {
-                a.status != UndoStatus::Failed
-                    && a.operation.same_target(&pending.operation)
-                    && (a.status == UndoStatus::Committing
-                        || a.expires_at_ms > self.context.clock.now_ms())
-            }) {
-                return Ok((Vec::new(), Vec::new()));
-            }
-            let mut claimed = Vec::new();
-            for action in &mut store.undo_actions {
-                if action.status == UndoStatus::Pending
-                    && action.operation.same_target(&pending.operation)
-                    // The same rule inside the claim: a due sibling must not
-                    // drag a backing-off action into an early attempt.
-                    && (woken
-                        || !action.retry_at_ms.is_some_and(|at| at > self.context.clock.now_ms()))
-                {
-                    action.status = UndoStatus::Committing;
-                    claimed.push(action.clone());
-                }
-            }
-            // The transition is visible: the UI turns the row into
-            // "confirming" without polling the queue.
-            let mut events: Vec<AppEvent> = claimed
-                .iter()
-                .map(|action| AppEvent::UndoChanged {
-                    action: action.clone(),
-                })
+                .filter(|a| rules.contains(&a.id))
+                .filter_map(|a| if let UndoOperation::Mail { email_id, .. } = a.operation { Some(email_id) } else { None })
                 .collect();
-            if let UndoOperation::SendDraft { draft_id, revision } = pending.operation {
-                if let Some(draft) = store.drafts.iter_mut().find(|d| d.id == draft_id && Some(d.updated) == revision && d.send_at.is_some()) {
+            let mut moot = false;
+            let mut drafts = Vec::new();
+            let mut claimed = Vec::new();
+            for seed in seeds {
+                if let UndoOperation::Mail { email_id, .. } = seed.operation
+                    && ruled.contains(&email_id)
+                    && message_rule::drop_moot(store, email_id, now)
+                {
+                    moot = true;
+                    rules = message_rule::rows(store);
+                }
+                let siblings = |a: &&UndoAction| a.status != UndoStatus::Failed && a.operation.same_target(&seed.operation);
+                let held = |a: &UndoAction| a.status == UndoStatus::Committing || a.expires_at_ms > now;
+                if !store.undo_actions.iter().any(|a| a.id == seed.id && a.status == UndoStatus::Pending)
+                    || store.undo_actions.iter().filter(siblings).any(held)
+                {
+                    continue;
+                }
+                let by_rule = rules.contains(&seed.id);
+                let mut own = Vec::new();
+                for action in &mut store.undo_actions {
+                    if action.status == UndoStatus::Pending
+                        && action.operation.same_target(&seed.operation)
+                        && rules.contains(&action.id) == by_rule
+                    {
+                        action.status = UndoStatus::Committing;
+                        own.push(action.clone());
+                    }
+                }
+                if let UndoOperation::SendDraft { draft_id, revision } = seed.operation
+                    && let Some(draft) = store.drafts.iter_mut().find(|d| d.id == draft_id && Some(d.updated) == revision && d.send_at.is_some())
+                {
                     // Consuming a due time does not create a new content revision.
                     draft.send_at = None;
-                    events.push(AppEvent::DraftsChanged {
-                        ids: vec![draft_id],
-                    });
+                    drafts.push(draft_id);
                 }
+                if !own.is_empty() {
+                    claimed.push(own);
+                }
+            }
+            let mut events = Vec::new();
+            if moot {
+                events.push(AppEvent::RulesChanged);
+            }
+            // The transition is visible: the UI turns the row into
+            // "confirming" without polling the queue. A rule's rows are not the person's.
+            events.extend(claimed.iter().flatten().filter(|action| !rules.contains(&action.id)).map(|action| AppEvent::UndoChanged {
+                action: action.clone(),
+            }));
+            if !drafts.is_empty() {
+                events.push(AppEvent::DraftsChanged { ids: drafts });
             }
             Ok((claimed, events))
         })
     }
     /// Runs one claimed batch against the provider (synchronous path only).
-    fn execute(&self, pending: &UndoAction, claimed: &[UndoAction]) -> AppResult<()> {
-        match &pending.operation {
+    fn execute(&self, claimed: &[UndoAction]) -> AppResult<()> {
+        match &claimed[0].operation {
             UndoOperation::Mail { .. } => self.mail.act_queued(claimed),
             UndoOperation::SendDraft { draft_id, .. } => self.drafts.send(*draft_id),
             UndoOperation::DiscardDraft { draft_id, .. } => self.drafts.discard(*draft_id),
@@ -970,35 +1112,30 @@ impl UndoService {
         &self,
         registry: &WorkerRegistry,
         snapshot: &Store,
-        pending: &UndoAction,
-        claimed: &[UndoAction],
+        priority: Priority,
+        claimed: Claimed,
     ) -> AppResult<()> {
-        let ids: Vec<u64> = claimed.iter().map(|a| a.id).collect();
-        let submission = match &pending.operation {
-            UndoOperation::Mail { email_id, .. } => {
-                let commands: Vec<(String, Option<String>)> = claimed
-                    .iter()
-                    .filter_map(|action| match &action.operation {
-                        UndoOperation::Mail { action, value, .. } => {
-                            Some((action.clone(), value.clone()))
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                account_of(snapshot, &pending.operation)
-                    .ok_or_else(|| AppError::missing("Message"))
-                    .and_then(|account_id| {
-                        registry.submit(
-                            account_id,
-                            Priority::UserAction,
-                            Job::Act {
-                                email_id: *email_id,
-                                commands,
-                                pending_ids: ids.clone(),
-                            },
-                        )
-                    })
+        let claimed = match claimed {
+            Claimed::One(rows) => rows,
+            Claimed::Together(account_id, messages) => {
+                return match registry.submit(account_id, priority, Job::ActTogether { acts: acts_of(&messages) }) {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        let ids: Vec<u64> = messages.iter().flatten().map(|a| a.id).collect();
+                        self.settle(&ids, &messages[0][0].operation, &Err(error))
+                    }
+                };
             }
+        };
+        let operation = &claimed[0].operation;
+        let ids: Vec<u64> = claimed.iter().map(|a| a.id).collect();
+        let submission = match operation {
+            UndoOperation::Mail { email_id, .. } => account_of(snapshot, operation)
+                .ok_or_else(|| AppError::missing("Message"))
+                .and_then(|account_id| {
+                    let Act { email_id, commands, pending_ids } = act_of(*email_id, &claimed);
+                    registry.submit(account_id, priority, Job::Act { email_id, commands, pending_ids })
+                }),
             UndoOperation::SendDraft { draft_id, .. } => registry.submit(
                 DRAFTS_ACCOUNT,
                 Priority::UserAction,
@@ -1026,12 +1163,13 @@ impl UndoService {
             ),
         };
         if let Err(error) = submission {
-            self.settle(&ids, &pending.operation, &Err(error))?;
+            self.settle(&ids, operation, &Err(error))?;
         }
         Ok(())
     }
     /// Applies one claimed batch's outcome to the queue rows — the unchanged
-    /// 1.6 retry machinery. Success removes the rows; a deferral
+    /// 1.6 retry machinery. `operation` is that of any of them: they are all of one draft,
+    /// or all of messages. Success removes the rows; a deferral
     /// ([`DEFERRAL_CODES`]) puts them back to `Pending` with a short retry time
     /// without counting an attempt; any other failure either schedules the
     /// next backoff step (connect-class mail errors only, INV-010) or marks
@@ -1044,10 +1182,18 @@ impl UndoService {
         result: &AppResult<()>,
     ) -> AppResult<()> {
         let failed_at_ms = self.context.clock.now_ms();
-        let failed = self.context.update_emails_with_events(&[], |store| {
+        let outcome = result.as_ref().map_or_else(|error| rule_outcome(operation, error), |()| Outcome::Applied);
+        let (failed, ruled) = self.context.update_with_events(|store| {
             let mut events = Vec::new();
             // The rows this settlement failed for good, for the activity log.
             let mut failed = Vec::new();
+            // Those of a rule first: they end by themselves, with nothing on screen to update or to dismiss.
+            let (ruled, announced) = message_rule::settle(store, ids, outcome, failed_at_ms);
+            events.extend(message_rules::announce(announced));
+            if !ruled.is_empty() {
+                events.push(AppEvent::RulesChanged);
+            }
+            let rules = message_rule::rows(store);
             match result {
                 Ok(()) => {
                     // A mail action already dropped its queue rows in
@@ -1073,9 +1219,11 @@ impl UndoService {
                     {
                         action.status = UndoStatus::Pending;
                         action.retry_at_ms = Some(retry_at);
-                        events.push(AppEvent::UndoChanged {
-                            action: action.clone(),
-                        });
+                        if !rules.contains(&action.id) {
+                            events.push(AppEvent::UndoChanged {
+                                action: action.clone(),
+                            });
+                        }
                     }
                 }
                 Err(error) => {
@@ -1087,7 +1235,7 @@ impl UndoService {
                         }
                         _ => is_retryable(operation, error),
                     };
-                    let mut failed_now = false;
+                    let mut failed_now = Vec::new();
                     for action in store
                         .undo_actions
                         .iter_mut()
@@ -1105,20 +1253,21 @@ impl UndoService {
                             action.status = UndoStatus::Pending;
                         } else {
                             action.status = UndoStatus::Failed;
-                            failed_now = true;
+                            failed_now.push(action.operation.clone());
                             failed.push((action.id, action.error.clone()));
                         }
                         // The retry schedule and the failure both update the
                         // visible row: the UI shows it without a reload.
-                        events.push(AppEvent::UndoChanged {
-                            action: action.clone(),
-                        });
+                        if !rules.contains(&action.id) {
+                            events.push(AppEvent::UndoChanged {
+                                action: action.clone(),
+                            });
+                        }
                     }
-                    if failed_now {
+                    if !failed_now.is_empty() {
                         // A definitive failure stops projecting the action:
-                        // the row it hid comes back. A claimed batch shares
-                        // one target (`same_target`), so one restore names it.
-                        events.extend(restore_events(store, operation));
+                        // the row it hid comes back.
+                        events.extend(restore_all(store, &failed_now));
                         // Nobody asked for the mark of an opened message: refused, it is said once, with no
                         // failed action left to dismiss, and the message is unread again.
                         store.undo_actions.retain(|a| {
@@ -1132,8 +1281,12 @@ impl UndoService {
                     }
                 }
             }
-            Ok((failed, events))
+            Ok(((failed, ruled), events))
         })?;
+        // Nothing was sent: there is nothing to tell in the activity log.
+        if !matches!(outcome, Outcome::Retrying(_)) {
+            message_rules::record(&self.context, &ruled);
+        }
         if operation.draft_id().is_some() {
             super::scheduler::note_schedule_change();
         }
@@ -1153,6 +1306,10 @@ impl UndoService {
             .find(|a| pending_ids.contains(&a.id))
             .map(|a| a.operation.clone())
         else {
+            // A rule's next message may have taken the place of the one just done (`message_rule::settle`).
+            if !message_rule::rows(&snapshot).is_empty() {
+                self.wake();
+            }
             return Ok(());
         };
         self.settle(pending_ids, &operation, result)?;
@@ -1230,6 +1387,11 @@ mod tests {
         let send = UndoOperation::SendDraft { draft_id: 2, revision: Some(1) };
         let offline = AppError::external("IMAP connect: os error 10060");
         assert!(is_retryable(&mail, &offline));
+        // What the provider did is looked at before the next attempt.
+        for code in [PAUSED, UNCONFIRMED] {
+            let waiting = AppError::new(code, "Gmail asked to wait");
+            assert!(is_retryable(&mail, &waiting) && !is_retryable(&send, &waiting), "{code}");
+        }
         // A send is replayed only when it certainly did not start.
         assert!(!is_retryable(&send, &offline));
         assert!(is_retryable(&send, &AppError::delivery_not_started("Connection error: dns error: no address found for smtp.gmail.com")));

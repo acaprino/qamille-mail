@@ -2,6 +2,7 @@ import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { settled } from './support/composer.mjs';
 import { openAllGroups } from './support/groups.mjs';
 
 const native = process.env.QAMILLE_CDP;
@@ -32,6 +33,7 @@ if (native) {
 }
 const tabs = page.getByRole('tablist', { name: 'Draft tabs' });
 const panel = page.getByRole('tabpanel');
+const to = panel.getByRole('combobox', { name: 'To', exact: true });
 const subject = () => panel.getByRole('textbox', { name: 'Subject', exact: true });
 const body = () => panel.getByRole('textbox', { name: 'Message body' });
 const titleA = 'Q4 review — draft A';
@@ -69,10 +71,12 @@ async function openNew() {
   await expect
     .poll(async () => ((await panel.count()) ? await panel.getAttribute('id') : null))
     .not.toBe(previousPanel);
+  await settled(to);
 }
 async function write(title, text) {
   await subject().fill(title);
-  await panel.getByRole('combobox', { name: 'To', exact: true }).fill('sample@example.com');
+  await to.fill('sample@example.com');
+  await settled(to);
   await body().fill(text);
 }
 async function create(title, text) {
@@ -111,8 +115,8 @@ try {
       await expect.poll(() => page.evaluate(() => window.__previewCalls.filter(c => c === 'create_draft').length)).toBe(1);
       await page.evaluate(() => window.resumeCreate());
       await expect(subject()).toBeVisible();
+      await settled(to);
       await subject().fill('Recovery original');
-      const to = panel.getByRole('combobox', { name: 'To', exact: true });
       await to.fill('one@example.invalid');
       await to.press('Enter');
       await expect(to).toHaveValue('');
@@ -332,6 +336,40 @@ try {
       await page.evaluate(() => { window.__previewCommandDelay = {}; });
       await panel.getByRole('button', { name: 'Discard draft' }).click();
       await expect(tab('Taken back')).toHaveCount(0);
+      await expect(tabs.getByRole('tab')).toHaveCount(2);
+    });
+    await step('PU16 a draft of the provider asks for its pictures only when the person does, and never loses their addresses', async () => {
+      const address = 'https://pictures.example/open.gif?a=1&b=2';
+      const asked = [];
+      await context.route('https://pictures.example/**', (route) => {
+        asked.push(route.request().url());
+        return route.fulfill({ contentType: 'image/gif', body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64') });
+      });
+      const id = await page.evaluate(async (address) => {
+        const { call } = await import('/src/lib/api.ts');
+        const draft = await call('create_draft', { accountId: null, replyTo: null, forward: false });
+        const body = `<p>Look <img alt="Chart" src="${address.replace('&', '&amp;')}" width="40" height="30"></p>`;
+        await call('save_draft', { draft: { ...draft, subject: 'With a picture', format: 'Html', body }, importLeaseIds: [] });
+        window.__previewAnnounce({ kind: 'drafts-changed', ids: [draft.id] });
+        return draft.id;
+      }, address);
+      const saved = async () => (await snapshot()).drafts.find((draft) => draft.id === id).body;
+      await page.getByRole('list', { name: 'Drafts' }).getByRole('button', { name: /With a picture/ }).click();
+      const picture = body().getByRole('img', { name: 'Chart' });
+      await expect(picture).toHaveAttribute('src', /^data:image\/png/);
+      await settled(to);
+      await body().press('Control+End');
+      await page.keyboard.type(' at it');
+      await expect.poll(saved).toContain('at it');
+      assert.ok((await saved()).replace(/&(?:amp|#38);/g, '&').includes(`src="${address}"`), await saved());
+      assert.deepEqual(asked, [], 'nobody was told that the draft was opened');
+      await panel.getByRole('button', { name: 'Load images' }).click();
+      await expect(picture).toHaveAttribute('src', address);
+      await expect(body()).toBeFocused();
+      await expect(body()).toContainText('at it');
+      await expect(panel.getByText('Remote images blocked')).toHaveCount(0);
+      await expect.poll(() => asked[0]).toBe(address);
+      await panel.getByRole('button', { name: 'Discard draft' }).click();
       await expect(tabs.getByRole('tab')).toHaveCount(2);
     });
   }

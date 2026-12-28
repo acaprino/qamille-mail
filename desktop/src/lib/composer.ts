@@ -6,6 +6,8 @@ export interface ComposerState {
   status: 'unsaved' | 'saving' | 'saved' | 'failed';
   dirty: boolean;
   busy: boolean;
+  /** A question before the send waits for the person. */
+  asking: boolean;
 }
 
 export interface ComposerHandle {

@@ -14,15 +14,18 @@
 //!   attempt instead of pausing the indexing for ever;
 //! - a `401` makes the endpoint be looked up again once (a restarted local server has a new
 //!   token in the discovery file);
-//! - vectors are always renormalized and refused unless they have 256 values;
 //! - a transcription window waits on its own thread, so a cancelled job returns at once.
 //!
-//! The prompts of the model card (`task: search result | query: …`, `title: … | text: …`) are
-//! added here, by the client (D2).
-use crate::application::compute::{ComputeGateway, ComputeHealth, EMBEDDING_BATCH, EMBEDDING_DIMENSIONS, EMBEDDING_MODEL_ID, SpeechSegment, codes};
+//! Embeddings follow the contract v2 (`docs/specs/2026-12-27-embedding-design.md`): each request
+//! names the profile its job read in `/health`, and the answer is checked against it. A server
+//! that declares no `embedding_profile` is asked with the contract v1, whose details (vectors of
+//! 256 values, prompts added by the client, passages as texts) stay in [`v1`]. A profile that
+//! cannot be used is an error, never a reason to go back to v1.
+use crate::application::compute::{ComputeGateway, ComputeHealth, ComputeModel, EmbeddingItem, SpeechSegment, codes, invalid_answer};
 use crate::application::{AppError, AppResult};
+use crate::domain::embedding::{self, DeclaredProfile, EmbeddingProfile, Role, Unusable};
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -88,17 +91,8 @@ impl EndpointSource for FixedEndpoint {
 /// Largest answer read: 4 MiB of extracted text, JSON-escaped.
 const MAX_ANSWER: u64 = 16 * 1024 * 1024;
 const HEALTH_CACHE: Duration = Duration::from_secs(1);
-/// With the requests that make vectors: the embedding model this client checked in `/health`. A
-/// server whose model changed since answers a short pause (`rate_limited`), and the message starts
-/// again from its check, instead of ending with vectors of two models (D4). Older servers ignore it.
-const MODEL_HEADER: &str = "X-Qamille-Embedding-Model";
-
-thread_local! {
-    /// The embedding model this thread last read in `/health`, and the identity of that server. A
-    /// message is indexed on one thread: it checks the model (`rag_segments`), then sends its batches.
-    // shortcut: kept per thread, not per message; a message whose batches ran on another thread than its check would send another thread's model (refused as a pause) or none, pass the checked identity through ComputeGateway when that can happen
-    static CHECKED_MODEL: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
-}
+/// The profile of an image request, whose body is the image itself.
+const PROFILE_HEADER: &str = "X-Qamille-Embedding-Profile";
 /// A window may wait in the server's queue, then take up to 10 minutes (server: 900 s).
 const TRANSCRIPTION_TIMEOUT: Duration = Duration::from_secs(960);
 /// Largest WAV window sent: 15 s of 16 kHz mono 16-bit is about 480 KB.
@@ -173,6 +167,7 @@ fn static_code(code: &str, status: u16) -> &'static str {
         codes::INTERNAL => codes::INTERNAL,
         codes::SUBSCRIPTION_REQUIRED => codes::SUBSCRIPTION_REQUIRED,
         codes::QUOTA_EXCEEDED => codes::QUOTA_EXCEEDED,
+        codes::PROFILE_CHANGED => codes::PROFILE_CHANGED,
         _ => match status {
             401 => codes::UNAUTHORIZED,
             402 => codes::SUBSCRIPTION_REQUIRED,
@@ -189,29 +184,77 @@ fn unreachable() -> AppError {
     AppError::new(codes::UNREACHABLE, UNREACHABLE_MESSAGE)
 }
 
-/// 256 values, finite, renormalized (D2: the client always renormalizes).
-fn vector(value: &Value) -> AppResult<Vec<f32>> {
-    let values = value.as_array().ok_or_else(|| AppError::new(codes::INTERNAL, "The compute server returned no vector."))?;
-    if values.len() != EMBEDDING_DIMENSIONS {
-        return Err(AppError::new(codes::INTERNAL, format!("The compute server returned {} values, expected {EMBEDDING_DIMENSIONS}.", values.len())));
-    }
-    let mut out = Vec::with_capacity(EMBEDDING_DIMENSIONS);
-    for value in values {
-        let value = value.as_f64().map(|v| v as f32).filter(|v| v.is_finite()).ok_or_else(|| AppError::new(codes::INTERNAL, "The compute server returned an invalid vector."))?;
-        out.push(value);
-    }
-    let norm = out.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if norm <= 1e-9 {
-        return Err(AppError::new(codes::INTERNAL, "The compute server returned an invalid vector."));
-    }
-    out.iter_mut().for_each(|x| *x /= norm);
-    Ok(out)
+/// The numbers of one vector; [`EmbeddingProfile::vectors`] checks the rest.
+fn numbers(value: &Value) -> AppResult<Vec<f32>> {
+    let values = value.as_array().ok_or_else(|| invalid_answer("no vector"))?;
+    values.iter().map(|value| value.as_f64().map(|number| number as f32).ok_or_else(|| invalid_answer("a value that is not a number"))).collect()
 }
 
-/// `request` with the model this client checked, when there is one.
-fn with_model<B>(request: ureq::RequestBuilder<B>, model: Option<&str>) -> ureq::RequestBuilder<B> {
-    match model {
-        Some(model) => request.header(MODEL_HEADER, model),
+/// The contract v1: `/v1/embeddings` and `/qamille/v1/`, for the servers that declare no profile.
+/// Its vectors have 256 values, its passages come back as texts and its prompts are the client's.
+mod v1 {
+    use super::*;
+    use crate::domain::embedding::VectorSpace;
+
+    const DIMENSIONS: usize = 256;
+    /// With the requests that make vectors: the model checked in `/health`. A server whose model
+    /// changed since answers a short pause (`rate_limited`), and the message starts again.
+    pub const MODEL_HEADER: &str = "X-Qamille-Embedding-Model";
+
+    /// The profile of a server that says which model it serves and with 256 values: the space is
+    /// the one that the index files written with v1 name.
+    pub fn profile(health: &Value) -> Option<EmbeddingProfile> {
+        let model = health["embedding"]["model"].as_str().filter(|model| !model.is_empty() && model.bytes().all(|byte| byte.is_ascii_graphic()))?;
+        (health["embedding"]["dimensions"] == DIMENSIONS).then(|| EmbeddingProfile {
+            version: 1,
+            space: VectorSpace::named(model, DIMENSIONS),
+            profile_id: model.to_owned(),
+            images: health["capabilities"]["image_embeddings"] == true,
+            chunker_id: "v1".into(),
+            batch: embedding::MAX_BATCH,
+            input_bytes: 32 * 1024,
+        })
+    }
+
+    pub fn prompt(role: Role, item: &EmbeddingItem) -> String {
+        match role {
+            Role::Query => format!("task: search result | query: {}", item.text),
+            Role::Document => {
+                let title = if item.title.trim().is_empty() { "none" } else { item.title.trim() };
+                format!("title: {title} | text: {}", item.text)
+            }
+        }
+    }
+
+    /// Where the passages are in their text. Each starts after the previous one; the same words
+    /// can come back, so the search goes on from there.
+    pub fn locate(text: &str, passages: &[&str]) -> AppResult<Vec<Range<usize>>> {
+        let mut from = 0;
+        passages
+            .iter()
+            .filter(|passage| !passage.is_empty())
+            .map(|passage| {
+                let start = from + text[from..].find(passage).ok_or_else(|| invalid_answer("a passage outside its text"))?;
+                from = start + text[start..].chars().next().map_or(0, char::len_utf8);
+                Ok(start..start + passage.len())
+            })
+            .collect()
+    }
+
+    /// Older servers could answer with vectors that were not of length one.
+    pub fn unit(mut vector: Vec<f32>) -> Vec<f32> {
+        let norm = vector.iter().map(|value| value * value).sum::<f32>().sqrt();
+        if norm > 1e-9 {
+            vector.iter_mut().for_each(|value| *value /= norm);
+        }
+        vector
+    }
+}
+
+/// `request` with the header that names what this job started with, when there is one.
+fn with_header<B>(request: ureq::RequestBuilder<B>, header: Option<(&str, &str)>) -> ureq::RequestBuilder<B> {
+    match header {
+        Some((name, value)) => request.header(name, value),
         None => request,
     }
 }
@@ -231,14 +274,14 @@ fn multipart(name: &str, data: &[u8]) -> (String, Vec<u8>) {
 }
 
 impl Client {
-    fn send(&self, agent: &ureq::Agent, endpoint: &Endpoint, method: &str, path: &str, body: &Body, model: Option<&str>) -> Result<Value, Failure> {
+    fn send(&self, agent: &ureq::Agent, endpoint: &Endpoint, method: &str, path: &str, body: &Body, header: Option<(&str, &str)>) -> Result<Value, Failure> {
         let url = format!("{}{path}", endpoint.base_url);
         let auth = format!("Bearer {}", endpoint.token);
         let result = match (method, body) {
-            ("GET", _) => with_model(agent.get(&url), model).header("Authorization", &auth).call(),
-            (_, Body::Empty) => with_model(agent.post(&url), model).header("Authorization", &auth).send_empty(),
-            (_, Body::Json(value)) => with_model(agent.post(&url), model).header("Authorization", &auth).header("Content-Type", "application/json").send(serde_json::to_vec(value).unwrap_or_default().as_slice()),
-            (_, Body::Bytes { content_type, data }) => with_model(agent.post(&url), model).header("Authorization", &auth).header("Content-Type", content_type.as_str()).send(*data),
+            ("GET", _) => with_header(agent.get(&url), header).header("Authorization", &auth).call(),
+            (_, Body::Empty) => with_header(agent.post(&url), header).header("Authorization", &auth).send_empty(),
+            (_, Body::Json(value)) => with_header(agent.post(&url), header).header("Authorization", &auth).header("Content-Type", "application/json").send(serde_json::to_vec(value).unwrap_or_default().as_slice()),
+            (_, Body::Bytes { content_type, data }) => with_header(agent.post(&url), header).header("Authorization", &auth).header("Content-Type", content_type.as_str()).send(*data),
         };
         let mut response = match result {
             Ok(response) => response,
@@ -266,15 +309,15 @@ impl Client {
         Err(Failure::Answer(error, retry_after(&value)))
     }
 
-    /// One request with the retry rules of D2, on `agent`; `model`: the embedding model checked.
-    fn call(&self, agent: &ureq::Agent, method: &str, path: &str, body: Body, content: bool, model: Option<&str>) -> AppResult<Value> {
+    /// One request with the retry rules of D2, on `agent`.
+    fn call(&self, agent: &ureq::Agent, method: &str, path: &str, body: Body, content: bool, header: Option<(&str, &str)>) -> AppResult<Value> {
         let mut transport_failures = 0;
         let mut busy = 0;
         let mut rediscovered = false;
         let mut path = path.to_owned();
         loop {
             let endpoint = self.source.endpoint()?;
-            match self.send(agent, &endpoint, method, &path, &body, model) {
+            match self.send(agent, &endpoint, method, &path, &body, header) {
                 Ok(value) => return Ok(value),
                 // A server not yet updated after the rebranding knows the routes by their old name.
                 Err(Failure::NotFound(error)) => match path.strip_prefix(ROUTE_PREFIX) {
@@ -300,6 +343,11 @@ impl Client {
                 }
                 Err(Failure::Answer(error, _)) if error.code == codes::QUOTA_EXCEEDED => {
                     return Err(self.source.quota_used_up(&endpoint, error));
+                }
+                // The next look at `/health` must see the new profile.
+                Err(Failure::Answer(error, _)) if error.code == codes::PROFILE_CHANGED => {
+                    self.forget_health();
+                    return Err(error);
                 }
                 Err(Failure::Answer(error, _)) => return Err(error),
                 Err(Failure::Transport) => {
@@ -367,10 +415,30 @@ impl HttpCompute {
         self.client.call(&self.client.agent, method, path, body, content, None)
     }
 
-    /// [`Self::call`] for a request that makes vectors: with the model this thread checked.
-    fn call_checked(&self, method: &str, path: &str, body: Body, content: bool) -> AppResult<Value> {
-        let model = self.checked_model();
-        self.client.call(&self.client.agent, method, path, body, content, model.as_deref())
+    /// A v2 request for `profile`; the answer must name it too.
+    fn call_v2(&self, profile: &EmbeddingProfile, path: &str, body: Body, content: bool) -> AppResult<Value> {
+        let answer = self.client.call(&self.client.agent, "POST", path, body, content, Some((PROFILE_HEADER, &profile.profile_id)))?;
+        if answer["profile_id"].as_str() != Some(&profile.profile_id) {
+            self.client.forget_health();
+            return Err(AppError::new(codes::PROFILE_CHANGED, "The server changed how it embeds during the work"));
+        }
+        Ok(answer)
+    }
+
+    /// The vectors of a v2 answer, all of them valid.
+    fn vectors_v2(&self, profile: &EmbeddingProfile, count: usize, answer: &Value) -> AppResult<Vec<Vec<f32>>> {
+        if answer["space_id"].as_str() != Some(&profile.space.id) {
+            return Err(invalid_answer("another vector space"));
+        }
+        let data = answer["data"].as_array().ok_or_else(|| invalid_answer("no vectors"))?;
+        let vectors = data
+            .iter()
+            .map(|item| {
+                let index = item["index"].as_u64().and_then(|index| usize::try_from(index).ok()).ok_or_else(|| invalid_answer("a vector without its index"))?;
+                Ok((index, numbers(&item["embedding"])?))
+            })
+            .collect::<AppResult<Vec<_>>>()?;
+        profile.vectors(count, vectors).map_err(invalid_answer)
     }
 
     /// `/health`, from the cache of the last second or from the server.
@@ -397,15 +465,31 @@ impl HttpCompute {
                 return Err(self.client.source.refused(&endpoint, refused()));
             }
         }
+        let mut models: Vec<ComputeModel> =
+            serde_json::from_value(answer["models"].clone()).map_err(|_| AppError::new(codes::INTERNAL, "The compute server returned an unreadable status."))?;
+        let declared = &answer["embedding_profile"];
+        let mut embedding_model = declared["model"].as_str().or_else(|| answer["embedding"]["model"].as_str()).map(str::to_owned);
+        let (embedding, embedding_refused) = match declared {
+            Value::Null => (v1::profile(&answer), None),
+            declared => match serde_json::from_value::<DeclaredProfile>(declared.clone()).map_err(|_| Unusable("unreadable profile")).and_then(DeclaredProfile::accept) {
+                Ok(profile) => (Some(profile), None),
+                Err(Unusable(reason)) => (None, Some(reason)),
+            },
+        };
+        if let Some(profile) = embedding.as_ref().filter(|_| !declared.is_null()) {
+            // The contract asks for no model: its name and its state are for the person. The space stands for one that
+            // is not named, and one that is not listed is as the profile says.
+            let model = embedding_model.get_or_insert_with(|| profile.space.id.clone());
+            if !models.iter().any(|listed| listed.id == *model) {
+                models.push(ComputeModel { id: model.clone(), state: declared["state"].as_str().unwrap_or("ready").to_owned(), ..Default::default() });
+            }
+        }
         let health = ComputeHealth {
             version: answer["version"].as_str().unwrap_or_default().to_owned(),
-            models: serde_json::from_value(answer["models"].clone()).map_err(|_| AppError::new(codes::INTERNAL, "The compute server returned an unreadable status."))?,
-            embedding: serde_json::from_value(serde_json::json!({
-                "model": answer["embedding"]["model"],
-                "dimensions": answer["embedding"]["dimensions"],
-                "quantization": answer["embedding"]["quantization"].as_str().unwrap_or_default(),
-            }))
-            .ok(),
+            models,
+            embedding,
+            embedding_refused,
+            embedding_model,
             transcription: answer["transcription"]["model"].as_str().map(str::to_owned),
             assistant: answer["assistant"]["model"].as_str().map(str::to_owned),
         };
@@ -415,38 +499,22 @@ impl HttpCompute {
         Ok(health)
     }
 
-    /// The model of the last `/health` read on this thread, if it came from this server.
-    fn checked_model(&self) -> Option<String> {
-        let server = self.client.source.identity();
-        CHECKED_MODEL.with(|checked| checked.borrow().as_ref().filter(|(from, _)| *from == server).map(|(_, model)| model.clone()))
-    }
-
-    /// Kept for the batches that follow on this thread. A model the header cannot carry is not
-    /// kept: those requests go as before.
-    fn remember(&self, health: &ComputeHealth) {
-        let checked = health.embedding.as_ref().filter(|embedding| !embedding.model.is_empty() && embedding.model.bytes().all(|b| b.is_ascii_graphic())).map(|embedding| (self.client.source.identity(), embedding.model.clone()));
-        CHECKED_MODEL.with(|cell| *cell.borrow_mut() = checked);
-    }
-
     fn cached_health(&self) -> Option<ComputeHealth> {
         let cached = self.client.health.lock().ok()?;
         cached.as_ref().filter(|(at, _)| at.elapsed() < HEALTH_CACHE).map(|(_, health)| health.clone())
     }
 
-    fn embed_inputs(&self, inputs: Vec<String>) -> AppResult<Vec<Vec<f32>>> {
-        let count = inputs.len();
-        let answer = self.call_checked("POST", "/v1/embeddings", Body::Json(json!({"model": EMBEDDING_MODEL_ID, "input": inputs, "dimensions": EMBEDDING_DIMENSIONS})), false)?;
-        let data = answer["data"].as_array().ok_or_else(|| AppError::new(codes::INTERNAL, "The compute server returned no vectors."))?;
-        if data.len() != count {
-            return Err(AppError::new(codes::INTERNAL, "The compute server returned a different number of vectors."));
-        }
-        let mut ordered: Vec<Option<Vec<f32>>> = vec![None; count];
-        for (position, item) in data.iter().enumerate() {
-            let index = item["index"].as_u64().map_or(position, |i| i as usize);
-            let slot = ordered.get_mut(index).ok_or_else(|| AppError::new(codes::INTERNAL, "The compute server returned a different number of vectors."))?;
-            *slot = Some(vector(&item["embedding"])?);
-        }
-        ordered.into_iter().map(|v| v.ok_or_else(|| AppError::new(codes::INTERNAL, "The compute server returned a different number of vectors."))).collect()
+    fn embed_v1(&self, profile: &EmbeddingProfile, role: Role, items: &[EmbeddingItem]) -> AppResult<Vec<Vec<f32>>> {
+        let inputs: Vec<String> = items.iter().map(|item| v1::prompt(role, item)).collect();
+        let body = Body::Json(json!({"input": inputs, "dimensions": profile.space.dimensions}));
+        let answer = self.client.call(&self.client.agent, "POST", "/v1/embeddings", body, false, Some((v1::MODEL_HEADER, &profile.profile_id)))?;
+        let data = answer["data"].as_array().ok_or_else(|| invalid_answer("no vectors"))?;
+        let vectors = data
+            .iter()
+            .enumerate()
+            .map(|(position, item)| Ok((item["index"].as_u64().map_or(position, |index| index as usize), v1::unit(numbers(&item["embedding"])?))))
+            .collect::<AppResult<Vec<_>>>()?;
+        profile.vectors(items.len(), vectors).map_err(invalid_answer)
     }
 }
 
@@ -494,38 +562,40 @@ fn wav_ms(wav: &[u8]) -> u64 {
     (wav.len().saturating_sub(44) as u64) * 1000 / 32_000
 }
 
-fn document_prompt(title: &str, text: &str) -> String {
-    let t = if title.trim().is_empty() { "none" } else { title.trim() };
-    format!("title: {t} | text: {text}")
-}
-
 impl ComputeGateway for HttpCompute {
-    fn chunk_text(&self, text: &str) -> AppResult<Vec<String>> {
-        let answer = self.call("POST", "/qamille/v1/chunks", Body::Json(json!({"model": EMBEDDING_MODEL_ID, "title": "", "text": text})), false)?;
-        let chunks = answer["chunks"].as_array().ok_or_else(|| AppError::new(codes::INTERNAL, "The compute server returned no passages."))?;
-        Ok(chunks.iter().filter_map(|chunk| chunk.as_str().map(str::to_owned)).collect())
-    }
-
-    fn embed_query(&self, text: &str) -> AppResult<Vec<f32>> {
-        Ok(self.embed_inputs(vec![format!("task: search result | query: {text}")])?.remove(0))
-    }
-
-    fn embed_document(&self, title: &str, text: &str) -> AppResult<Vec<f32>> {
-        Ok(self.embed_inputs(vec![document_prompt(title, text)])?.remove(0))
-    }
-
-    fn embed_documents(&self, title: &str, texts: &[String]) -> AppResult<Vec<Vec<f32>>> {
-        let mut out = Vec::with_capacity(texts.len());
-        // Callers already send batches of this size; a longer list is cut the same way.
-        for batch in texts.chunks(EMBEDDING_BATCH) {
-            out.extend(self.embed_inputs(batch.iter().map(|text| document_prompt(title, text)).collect())?);
+    fn chunk_text(&self, profile: &EmbeddingProfile, text: &str) -> AppResult<Vec<Range<usize>>> {
+        if profile.version == 1 {
+            let answer = self.call("POST", "/qamille/v1/chunks", Body::Json(json!({"text": text})), false)?;
+            let chunks = answer["chunks"].as_array().ok_or_else(|| invalid_answer("no passages"))?;
+            let passages = chunks.iter().map(|chunk| chunk.as_str().ok_or_else(|| invalid_answer("a passage that is not text"))).collect::<AppResult<Vec<_>>>()?;
+            return v1::locate(text, &passages);
         }
-        Ok(out)
+        let answer = self.call_v2(profile, "/qamille/v2/chunks", Body::Json(json!({"profile_id": profile.profile_id, "text": text})), false)?;
+        let found: Vec<(usize, usize)> = serde_json::from_value(answer["ranges"].clone()).map_err(|_| invalid_answer("no passages"))?;
+        embedding::ranges(text, &found).map_err(invalid_answer)
     }
 
-    fn embed_image(&self, bytes: &[u8]) -> AppResult<Vec<f32>> {
-        let answer = self.call_checked("POST", "/qamille/v1/embeddings/image", Body::Bytes { content_type: "application/octet-stream".into(), data: bytes }, true)?;
-        vector(&answer["embedding"])
+    fn embed(&self, profile: &EmbeddingProfile, role: Role, items: &[EmbeddingItem]) -> AppResult<Vec<Vec<f32>>> {
+        if profile.version == 1 {
+            return self.embed_v1(profile, role, items);
+        }
+        let sent: Vec<Value> = items.iter().enumerate().map(|(index, item)| json!({"index": index, "text": item.text, "title": item.title})).collect();
+        let answer = self.call_v2(profile, "/qamille/v2/embeddings", Body::Json(json!({"profile_id": profile.profile_id, "role": role, "items": sent})), false)?;
+        self.vectors_v2(profile, items.len(), &answer)
+    }
+
+    fn embed_image(&self, profile: &EmbeddingProfile, mime: &str, bytes: &[u8]) -> AppResult<Vec<f32>> {
+        // A type the header cannot carry says nothing: the server reads the image itself.
+        let mime = if mime.bytes().all(|byte| byte.is_ascii_graphic()) && mime.starts_with("image/") { mime } else { "application/octet-stream" };
+        let body = Body::Bytes { content_type: mime.into(), data: bytes };
+        let mut vectors = if profile.version == 1 {
+            let answer = self.client.call(&self.client.agent, "POST", "/qamille/v1/embeddings/image", body, true, Some((v1::MODEL_HEADER, &profile.profile_id)))?;
+            profile.vectors(1, vec![(0, v1::unit(numbers(&answer["embedding"])?))]).map_err(invalid_answer)?
+        } else {
+            let answer = self.call_v2(profile, "/qamille/v2/embeddings/image", body, true)?;
+            self.vectors_v2(profile, 1, &answer)?
+        };
+        Ok(vectors.remove(0))
     }
 
     fn extract_document(&self, name: &str, bytes: &[u8]) -> AppResult<String> {
@@ -535,9 +605,7 @@ impl ComputeGateway for HttpCompute {
     }
 
     fn health(&self) -> AppResult<ComputeHealth> {
-        let health = self.read_health()?;
-        self.remember(&health);
-        Ok(health)
+        self.read_health()
     }
 
     fn transcribe_window(&self, wav: &[u8], model: &str, language: &str, cancel: &AtomicBool) -> AppResult<Vec<SpeechSegment>> {
@@ -645,6 +713,24 @@ mod tests {
         HttpCompute::new(Arc::new(FixedEndpoint(Endpoint { base_url, token: "t".repeat(64), identity: "local".into() })))
     }
 
+    /// The profile of a server that knows only the contract v1.
+    fn old_profile() -> EmbeddingProfile {
+        v1::profile(&json!({"embedding": {"model": "a-model", "dimensions": 256}, "capabilities": {"image_embeddings": true}})).unwrap()
+    }
+
+    /// The questions of these tests, asked to an old server.
+    impl HttpCompute {
+        fn embed_query(&self, text: &str) -> AppResult<Vec<f32>> {
+            Ok(self.embed(&old_profile(), Role::Query, &[EmbeddingItem { title: "", text }])?.remove(0))
+        }
+        fn embed_document(&self, title: &str, text: &str) -> AppResult<Vec<f32>> {
+            Ok(self.embed(&old_profile(), Role::Document, &[EmbeddingItem { title, text }])?.remove(0))
+        }
+        fn passages(&self, text: &str) -> AppResult<Vec<String>> {
+            Ok(self.chunk_text(&old_profile(), text)?.into_iter().map(|range| text[range].to_owned()).collect())
+        }
+    }
+
     fn embedding(values: Vec<f32>) -> String {
         json!({"object": "list", "data": [{"object": "embedding", "index": 0, "embedding": values}]}).to_string()
     }
@@ -664,12 +750,12 @@ mod tests {
     }
 
     #[test]
-    fn vectors_are_renormalized_and_must_have_256_values() {
+    fn the_vectors_of_an_old_server_are_renormalized_and_have_its_length() {
         let (url, seen) = script(vec![Some((200, embedding(vec![2.0; 256]))), Some((200, embedding(vec![1.0; 255])))]);
         let compute = compute(url);
         let v = compute.embed_query("città").unwrap();
         assert!((v.iter().map(|x| x * x).sum::<f32>() - 1.0).abs() < 1e-5);
-        assert_eq!(compute.embed_document("t", "x").unwrap_err().code, codes::INTERNAL);
+        assert_eq!(compute.embed_document("t", "x").unwrap_err().code, codes::INVALID_ANSWER);
         assert_eq!(seen.lock().unwrap().as_slice(), ["/v1/embeddings", "/v1/embeddings"]);
     }
 
@@ -682,7 +768,7 @@ mod tests {
         let error = compute(url).embed_query("q").unwrap_err();
         assert_eq!(error.code, codes::UNREACHABLE);
         assert!(crate::application::compute::is_transient(error.code));
-        let refused = compute("http://127.0.0.1:9".into()).chunk_text("x").unwrap_err();
+        let refused = compute("http://127.0.0.1:9".into()).passages("x").unwrap_err();
         assert_eq!(refused.code, codes::UNREACHABLE);
     }
 
@@ -697,18 +783,18 @@ mod tests {
         assert_eq!(compute(url).extract_document("a.pdf", b"%PDF").unwrap(), "ok");
         // The server stays silent: a pause, not the document's fault.
         let (url, _) = script(vec![None, None]);
-        assert_eq!(compute(url).embed_image(b"png").unwrap_err().code, codes::UNREACHABLE);
+        assert_eq!(compute(url).embed_image(&old_profile(), "image/png", b"png").unwrap_err().code, codes::UNREACHABLE);
     }
 
     #[test]
     fn a_server_from_before_the_rebranding_is_asked_with_the_old_route_name() {
         let missing = json!({"error": {"code": "not_found", "message": "no route"}}).to_string();
         let (url, seen) = script(vec![Some((404, missing.clone())), Some((200, json!({"chunks": ["a"]}).to_string()))]);
-        assert_eq!(compute(url).chunk_text("a").unwrap(), vec!["a"]);
+        assert_eq!(compute(url).passages("a").unwrap(), vec!["a"]);
         assert_eq!(seen.lock().unwrap().as_slice(), ["/qamille/v1/chunks", "/sparklone/v1/chunks"]);
         // Missing under both names: one retry, then the 404 is the answer.
         let (url, seen) = script(vec![Some((404, missing.clone())), Some((404, missing))]);
-        assert!(compute(url).chunk_text("a").is_err());
+        assert!(compute(url).passages("a").is_err());
         assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
@@ -738,7 +824,7 @@ mod tests {
     fn a_full_queue_is_waited_for() {
         let busy = json!({"error": {"code": "rate_limited", "message": "busy", "retry_after_s": 1}}).to_string();
         let (url, seen) = script(vec![Some((429, busy)), Some((200, json!({"chunks": ["a", "b"]}).to_string()))]);
-        assert_eq!(compute(url).chunk_text("a. b").unwrap(), vec!["a", "b"]);
+        assert_eq!(compute(url).passages("a. b").unwrap(), vec!["a", "b"]);
         assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
@@ -777,7 +863,7 @@ mod tests {
         let endpoint = |base_url: String, token: &str| Endpoint { base_url, token: token.repeat(64), identity: "local".into() };
         let source = Arc::new(Rotating { first: endpoint(old, "o"), second: endpoint(new, "n"), invalidated: Default::default() });
         let compute = HttpCompute::new(source.clone());
-        assert_eq!(compute.chunk_text("a").unwrap(), vec!["a"]);
+        assert_eq!(compute.passages("a").unwrap(), vec!["a"]);
         assert_eq!(source.invalidated.load(Ordering::SeqCst), 1);
         assert_eq!((old_seen.lock().unwrap().len(), new_seen.lock().unwrap().len()), (1, 1));
     }
@@ -787,7 +873,7 @@ mod tests {
         // Dropped twice, while the restarted server answers `/health` in between: the request
         // is at fault, and a pause would retry it for ever.
         let (url, seen) = script(vec![None, None, Some((200, HEALTH.into()))]);
-        let error = compute(url).chunk_text("a huge passage").unwrap_err();
+        let error = compute(url).passages("a huge passage").unwrap_err();
         assert_eq!(error.code, codes::INTERNAL);
         assert!(!crate::application::compute::is_transient(error.code));
         assert_eq!(error.message, REQUEST_CRASHED_MESSAGE);
@@ -875,21 +961,18 @@ mod tests {
     }
 
     #[test]
-    fn the_batches_carry_the_model_this_thread_checked() {
+    fn an_old_server_is_told_the_model_the_job_started_with() {
         let health = json!({"status": "ok", "version": "1.2.0", "models": [], "embedding": {"model": "bge-m3#1", "dimensions": 256, "quantization": ""}}).to_string();
-        let (url, seen, _, headers) = script_with_headers(vec![Some((200, embedding(vec![1.0; 256]))), Some((200, health)), Some((200, embedding(vec![1.0; 256])))]);
-        let compute = compute(url);
-        // Before any check of `/health` nothing is sent: as the apps released before.
-        compute.embed_query("prima").unwrap();
-        compute.health().unwrap();
-        compute.embed_query("dopo").unwrap();
-        assert_eq!(seen.lock().unwrap().as_slice(), ["/v1/embeddings", "/health", "/v1/embeddings"]);
-        let headers = headers.lock().unwrap().clone();
-        assert!(!headers[0].contains("x-qamille-embedding-model"), "{}", headers[0]);
-        assert!(headers[2].contains("x-qamille-embedding-model: bge-m3#1"), "{}", headers[2]);
-        // Another thread has not checked anything: its batches go as before.
-        let other = std::thread::scope(|scope| scope.spawn(|| compute.checked_model()).join().unwrap());
-        assert_eq!(other, None);
+        let (url, seen, bodies, headers) = script_with_headers(vec![Some((200, health)), Some((200, embedding(vec![1.0; 256])))]);
+        let compute = Arc::new(compute(url));
+        let profile = compute.embedding_profile().unwrap();
+        assert_eq!((profile.version, profile.space.id.as_str(), profile.images), (1, "bge-m3#1@256", false));
+        // The job goes on in another thread: the profile travels with it.
+        let worker = compute.clone();
+        std::thread::spawn(move || worker.embed(&profile, Role::Document, &[EmbeddingItem { title: "Oggetto", text: "corpo" }]).unwrap()).join().unwrap();
+        assert_eq!(seen.lock().unwrap().as_slice(), ["/health", "/v1/embeddings"]);
+        assert!(headers.lock().unwrap()[1].contains("x-qamille-embedding-model: bge-m3#1"));
+        assert!(bodies.lock().unwrap()[1].contains("title: Oggetto | text: corpo"), "the prompts of v1 are the client's");
     }
 
     #[test]
@@ -898,7 +981,7 @@ mod tests {
         // seconds waited in the same call, so the message stops (no attempt lost) and starts again.
         let changed = json!({"error": {"code": "rate_limited", "message": "busy", "retry_after_s": 10}}).to_string();
         let (url, seen) = script(vec![Some((429, changed))]);
-        let error = compute(url).embed_documents("t", &["a".into()]).unwrap_err();
+        let error = compute(url).embed_document("t", "a").unwrap_err();
         assert_eq!(error.code, "rate_limited");
         assert!(crate::application::compute::is_transient(error.code));
         assert_eq!(seen.lock().unwrap().len(), 1, "not asked again in the same call");

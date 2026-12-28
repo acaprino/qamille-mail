@@ -32,7 +32,9 @@ import ComputeSettings, { computeTitle } from './ComputeSettings';
 import DesktopSettings from './DesktopSettings';
 import VaultSettings from './VaultSettings';
 import { Input } from '../ui/Input';
+import RuleSettings from './RuleSettings';
 import SignatureSettings from './SignatureSettings';
+import SummarySettings from './SummarySettings';
 import UnsavedDialog from './UnsavedDialog';
 
 export type SettingsHandle = {
@@ -63,6 +65,8 @@ export type SettingsProps = {
   lookChanged: (look: Look) => void;
   /** Whether the form or the open section holds unsaved edits: the component reports it through `onDirtyChange`. */
   dirty?: boolean;
+  /** Moves when a rule changed, or what became of the messages it acts on. */
+  rulesVersion: number;
   onDirtyChange?: (value: boolean) => void;
   ref?: Ref<SettingsHandle>;
 };
@@ -78,6 +82,7 @@ const SECTION_NAMES: Record<string, [string, string]> = {
   Assistant: ['Assistente', 'Assistant'],
   Signatures: ['Firme e alias', 'Signatures and aliases'],
   Search: ['Ricerca', 'Search'],
+  Rules: ['Regole', 'Rules'],
   Compute: ['Calcolo', 'Compute'],
   Contacts: ['Rubrica', 'Contacts'],
   Meetings: ['Riunioni', 'Meetings'],
@@ -86,7 +91,7 @@ const SECTION_NAMES: Record<string, [string, string]> = {
 // The sections as the sidebar shows them while the settings are in sight: four groups, each row with its icon.
 const SECTION_GROUPS: { id: string; label: [string, string]; sections: [string, string][] }[] = [
   { id: 'general', label: ['Generale', 'General'], sections: [['General', 'settings'], ['Look', 'sun']] },
-  { id: 'mail', label: ['Posta', 'Mail'], sections: [['Accounts', 'mail'], ['Signatures', 'edit'], ['Local storage', 'archive'], ['Search', 'search']] },
+  { id: 'mail', label: ['Posta', 'Mail'], sections: [['Accounts', 'mail'], ['Signatures', 'edit'], ['Local storage', 'archive'], ['Search', 'search'], ['Rules', 'filter']] },
   { id: 'ai', label: ['Intelligenza', 'Intelligence'], sections: [['Assistant', 'spark'], ['Compute', 'play'], ['Agent access', 'link']] },
   { id: 'modules', label: ['Moduli', 'Modules'], sections: [['Contacts', 'contacts'], ['Meetings', 'mic']] },
 ];
@@ -132,6 +137,7 @@ export default function Settings({
   scheme,
   look,
   lookChanged,
+  rulesVersion,
   onDirtyChange,
   ref,
 }: SettingsProps) {
@@ -540,6 +546,26 @@ export default function Settings({
                       <Switch checked={singleKeyShortcuts} onChange={singleKeyShortcutsChanged} />
                     </FieldRow>}
                   </FieldGroup>
+                  <FieldGroup label={tr('Lettura', 'Reading')} variant="quiet">
+                    <FieldRow
+                      label={tr('Blocca immagini remote', 'Block remote images')}
+                      help={tr(
+                        'Il mittente può usarle per sapere quando apri un messaggio. Con «Carica immagini» le vedi in quel messaggio, finché resta aperto.',
+                        'The sender can use them to know when you open a message. “Load images” shows them in that message, while it stays open.',
+                      )}
+                    >
+                      <Switch checked={settings.block_remote_images} onChange={(on) => (form.settings.block_remote_images = on)} />
+                    </FieldRow>
+                    <FieldRow
+                      label={tr('Rimuovi parametri pubblicitari', 'Remove advertising parameters')}
+                      help={tr(
+                        'Quando apri o copi un link di un messaggio, toglie ciò che serve solo a misurare la pubblicità. I link di accesso, pagamento o disiscrizione restano interi.',
+                        'When you open or copy a link of a message, leaves out what only measures advertising. Sign-in, payment and unsubscribe links stay whole.',
+                      )}
+                    >
+                      <Switch checked={settings.strip_link_tracking} onChange={(on) => (form.settings.strip_link_tracking = on)} />
+                    </FieldRow>
+                  </FieldGroup>
                   {desktop && <DesktopSettings />}
                 </Column>
               </>
@@ -734,6 +760,7 @@ export default function Settings({
                     )}
                   </FieldGroup>
                 </Column>
+                <SummarySettings workspace={workspace} />
               </>
             ) : section === 'Signatures' ? (
               <SignatureSettings workspace={workspace} changed={changed} notify={notify} />
@@ -748,6 +775,8 @@ export default function Settings({
               />
             ) : section === 'Search' ? (
               <IndexingSettings professional={professional} />
+            ) : section === 'Rules' ? (
+              <RuleSettings workspace={workspace} version={rulesVersion} notify={notify} />
             ) : section === 'Contacts' ? (
               <ContactsSettings notify={notify} onDraft={reportDraft} />
             ) : section === 'Meetings' ? (

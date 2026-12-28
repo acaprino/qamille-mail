@@ -1025,7 +1025,7 @@ impl SyncService {
             a.smtp_host = item.account.smtp_host.clone();
             a.smtp_port = item.account.smtp_port;
             a.username = item.account.username.clone();
-            a.oauth_client_id = item.account.oauth_client_id.clone();
+            crate::domain::remote_sync::sign_in_with(a, item.account.oauth_client_id.clone());
             a.archive_folder = item.account.archive_folder.clone();
             a.trash_folder = item.account.trash_folder.clone();
             let a_after = (a.name.clone(), a.color, a.imap_host.clone(), a.imap_port, a.smtp_host.clone(), a.smtp_port, a.username.clone(), a.oauth_client_id.clone(), a.archive_folder.clone(), a.trash_folder.clone());

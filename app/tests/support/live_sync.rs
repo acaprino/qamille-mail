@@ -4,8 +4,10 @@ use crate::application::{
     account_worker::{CommitOutcome, WorkerRegistry},
     drafts::DraftService,
     mail::MailService,
+    mailbox_ports::{Changes, Headers, MailboxSource, Pace, Page, Start},
     ports::*,
 };
+use crate::domain::remote_sync::{RemoteLabel, Transport};
 use crate::infrastructure::repository::MemoryRepository;
 use crate::model::{Account, AccountKind, Attachment, Email, sample_store};
 use std::collections::{HashMap, VecDeque};
@@ -49,6 +51,8 @@ struct Mail {
     watched: Mutex<Vec<(u32, String)>>,
     fail_sync: Mutex<Vec<u32>>,
     downloads: AtomicUsize,
+    /// How many times what changed was asked for.
+    looks: AtomicUsize,
     active: Arc<AtomicUsize>,
 }
 struct Watch {
@@ -128,6 +132,43 @@ impl MailGateway for Mail {
     fn check_login(&self, _: &Account) -> AppResult<()> {
         Ok(())
     }
+    fn mailbox(&self, _: &Account) -> Option<&dyn MailboxSource> {
+        Some(self)
+    }
+}
+/// An empty mailbox whose provider knows its messages by identity.
+impl MailboxSource for Mail {
+    fn start(&self, _: &Account) -> AppResult<Start> {
+        Ok(Start { cursor: "1".into(), total: 0, labels: Vec::new() })
+    }
+    fn labels(&self, _: &Account) -> AppResult<Vec<RemoteLabel>> {
+        Ok(Vec::new())
+    }
+    fn changes(&self, _: &Account, _: &str) -> AppResult<Changes> {
+        self.looks.fetch_add(1, Ordering::SeqCst);
+        Ok(Changes { cursor: "1".into(), changes: Vec::new() })
+    }
+    fn page(&self, _: &Account, _: Option<&str>, _: &str, _: usize, _: Pace) -> AppResult<Page> {
+        Ok(Page { messages: Vec::new(), next: String::new() })
+    }
+    fn search(&self, _: &Account, _: &str, _: bool, _: &str, _: usize) -> AppResult<Page> {
+        panic!("Notifications must not search")
+    }
+    fn headers(&self, _: &Account, _: &[u64], _: &str, _: Pace) -> Headers {
+        Headers::default()
+    }
+    fn download(&self, _: &Account, _: &Email) -> AppResult<Email> {
+        panic!("Notifications must not download")
+    }
+    fn change(&self, _: &Account, _: u64, _: &[String], _: &[String]) -> AppResult<Vec<String>> {
+        panic!("Notifications must not change mail")
+    }
+    fn change_all(&self, _: &Account, _: &[u64], _: &[String], _: &[String], _: Pace) -> AppResult<()> {
+        panic!("Notifications must not change mail")
+    }
+    fn add_label(&self, _: &Account, _: &str) -> AppResult<RemoteLabel> {
+        panic!("Notifications must not change mail")
+    }
 }
 fn setup(mail: Arc<Mail>) -> Arc<ServiceContext> {
     let mut store = sample_store();
@@ -167,6 +208,7 @@ fn coordinator(context: Arc<ServiceContext>) -> MailSyncService {
         Timing {
             refresh_accounts: Duration::from_millis(10),
             fallback: Duration::from_secs(60),
+            look: Duration::from_secs(60),
             wait: Duration::from_millis(5),
             retry_min: Duration::from_millis(10),
             retry_max: Duration::from_millis(40),
@@ -490,4 +532,48 @@ fn a_lasting_outage_raises_one_notice() {
     // No stream: every reconnect fails ("Offline") for longer than `report_after`.
     let seen = notices(&mut sync, Duration::from_millis(800));
     assert_eq!(seen.len(), 1, "{seen:?}");
+}
+
+/// G12: a mailbox read by the identity of its messages has no folder to compare. Without notifications it is asked what
+/// changed at every look; with them, and its inventory over, only when the provider says so.
+#[test]
+fn what_changed_is_asked_for_by_the_timer_only_when_nobody_would_tell() {
+    for notified in [false, true] {
+        let gateway = Arc::new(Mail::default());
+        let context = setup(gateway.clone());
+        let id = context
+            .update(|store| {
+                store.accounts.truncate(1);
+                let account = &mut store.accounts[0];
+                account.oauth_client_id = "client".into();
+                account.remote.transport = Transport::Identities;
+                Ok(account.id)
+            })
+            .unwrap();
+        let events = notified.then(|| gateway.stream(id));
+        let mut sync = coordinator(context.clone());
+        sync.timing.look = Duration::from_millis(40);
+        sync.next_look = Instant::now();
+        let whole = || context.read().unwrap().account(id).unwrap().remote.inventory.complete;
+        until(&mut sync, || whole() && gateway.looks.load(Ordering::SeqCst) >= 2);
+        // What was already on its way ends.
+        let pass = |sync: &mut MailSyncService| {
+            let end = Instant::now() + Duration::from_millis(400);
+            while Instant::now() < end {
+                sync.step(Duration::from_millis(5)).unwrap();
+            }
+            gateway.looks.load(Ordering::SeqCst)
+        };
+        let before = pass(&mut sync);
+        let after = pass(&mut sync);
+        match events {
+            None => assert!(after >= before + 4, "{before} looks, then {after}"),
+            Some(events) => {
+                assert_eq!(after, before, "nothing is asked while nothing happens");
+                events.send(Ok(true)).unwrap();
+                until(&mut sync, || gateway.looks.load(Ordering::SeqCst) > after);
+            }
+        }
+        assert_eq!(gateway.downloads.load(Ordering::SeqCst), 0, "no folder is listed");
+    }
 }

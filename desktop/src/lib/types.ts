@@ -252,6 +252,10 @@ export interface Settings {
   ai_model: string;
   auto_classify: boolean;
   auto_tag: boolean;
+  /** Remote images of a message wait for «Load images» (lib/remote-images.ts). */
+  block_remote_images: boolean;
+  /** A web link of a message is opened and copied without its advertising parameters (lib/clean-link.ts). */
+  strip_link_tracking: boolean;
   mcp_access: 'ReadOnly' | 'Triage' | 'Send';
   dark: boolean;
   push_labels: boolean;
@@ -274,6 +278,70 @@ export interface Settings {
   /** Keep a meeting's audio once it is transcribed, to listen to it beside the transcript. */
   meeting_keep_audio: boolean;
 }
+/** A period computed again on the day the search is opened; '' when its dates, if any, are fixed in the text. */
+export type SavedPeriod = '' | 'today' | 'yesterday' | 'week' | 'month';
+/** A search the person keeps (app/src/domain/saved_search.rs): its criteria, never its results. */
+export interface SavedSearch {
+  id: number;
+  revision: number;
+  name: string;
+  query: string;
+  period: SavedPeriod;
+  /** The mailboxes by number; null: all, those added later too. */
+  accounts: number[] | null;
+  sort: string;
+  /** Why it cannot run as it was kept: it opens in the editor, to be corrected. */
+  problem?: string | null;
+}
+/** What a rule asks of a message (`Condition` in app/src/domain/message_rule.rs): exact addresses, words of the subject, the files. */
+export type RuleCondition =
+  | { kind: 'from' | 'to' | 'subject' | 'attachment_name'; value: string }
+  | { kind: 'attachment' };
+export type RuleAction = { kind: 'label'; label: string } | { kind: 'seen' } | { kind: 'archive' };
+/** A rule on the mail that arrives (`Rule`, same file). `revision` moves at every change; the backend writes the rest. */
+export interface MailRule {
+  id: number;
+  revision: number;
+  account_id: number;
+  /** Every condition, or at least one. */
+  all: boolean;
+  conditions: RuleCondition[];
+  action: RuleAction;
+  enabled: boolean;
+}
+/** How the decisions of a rule ended: about the mail that arrived (`run` 0) or in its applications to earlier mail. */
+export interface RuleTally {
+  run: number;
+  total: number;
+  done: number;
+  /** Of those done, the ones the rule did before the person gave it another action. */
+  former: number;
+  already: number;
+  pending: number;
+  failed: number;
+  cancelled: number;
+  undone: number;
+  error: string | null;
+}
+export interface RuleEntry extends MailRule {
+  /** Why it cannot act, until it is corrected. */
+  problem: string | null;
+  arrivals: RuleTally;
+  /** Its applications to earlier mail. */
+  run: RuleTally | null;
+}
+/** What a rule would do to a message (`Effect`), and how many messages of this computer it would do it to. */
+export type RuleEffect = 'change' | 'already' | 'excluded' | 'unknown' | 'preempted';
+export type RulePreview = { token: number } & Record<RuleEffect, number>;
+export interface RulePreviewRow {
+  id: number;
+  from: string;
+  subject: string;
+  date: number;
+  folder: string;
+  /** The rule that decides it instead. */
+  by: number | null;
+}
 export interface Workspace {
   regional?: { time_zone: string; locale: string; warning: string | null };
   undo_actions: UndoAction[];
@@ -284,6 +352,7 @@ export interface Workspace {
   has_ai_key: boolean;
   has_google_secret: boolean;
   signatures: Signature[];
+  saved_searches: SavedSearch[];
   drafts: Draft[];
   /** Phase 3, Task 7: the folder of data a sign-in set the credentials of another computer aside in. */
   credentials_set_aside?: string | null;
@@ -299,6 +368,8 @@ export interface MailPage {
   items: EmailSummary[];
   total: number;
   next_offset: number | null;
+  /** Where the next page of a folder starts, to be sent with `next_offset`; a search has none. */
+  cursor?: string | null;
   /** Unread messages of the whole Inbox view, not of this page; null for other folders and searches. */
   unread_total?: number | null;
   /** Rows of the Priority group in the whole Inbox view; null where `unread_total` is. */
@@ -339,8 +410,39 @@ export interface SearchHit {
 }
 export interface Answer {
   text: string;
+  /** The messages that answer, the oldest first. */
   sources: SearchHit[];
+  /** Messages of the same conversations that the assistant read with them. */
+  around?: SearchHit[];
+  /** Messages that it did not read: no room for them, or their text could not be downloaded. */
+  left_out?: SearchHit[];
+  /** How many messages the filters let in, and how many of them were looked at by words and by meaning. */
+  coverage?: { messages: number; words: number; meaning: number | null };
   meeting_sources?: import('./meetings').MeetingHit[];
+}
+/** `summaries_status`: the automatic summaries of the conversations of one account. */
+export interface SummaryStatus {
+  account_id: number;
+  account: string;
+  state: 'off' | 'needs_service' | 'service_changed' | 'paused' | 'retrying' | 'daily_limit' | 'writing' | 'ready';
+  /** Who would write them now; null when no service is set. */
+  generator: { service: string; model: string } | null;
+  /** The service that the person agreed to. */
+  agreed: string | null;
+  ready: number;
+  waiting: number;
+  failed: number;
+  today: number;
+  notice: string | null;
+  conversations: number;
+  /** At most: requests in a day, and characters sent with each. */
+  daily: number;
+  characters: number;
+}
+/** `conversation_summary`: each line with the messages it comes from. */
+export interface ConversationSummary {
+  lines: { text: string; messages: { id: number; from_name: string; date: number }[] }[];
+  written_at: number;
 }
 export interface Store {
   undo_actions: UndoAction[];
@@ -351,6 +453,7 @@ export interface Store {
   meetings: Meeting[];
   settings: Settings;
   signatures: Signature[];
+  saved_searches?: SavedSearch[];
   next_id: number;
 }
 
@@ -410,7 +513,8 @@ export type AppEvent =
   | { kind: 'drafts-changed'; ids: number[] }
   | { kind: 'sync-progress'; account_id: number; phase: SyncPhase; added: number }
   | { kind: 'index-progress'; account_id: number; percent: number }
-  | { kind: 'index-waiting'; account_id: number; waiting: boolean }
+  /** `provider`: the mail provider asked to wait, not the compute server. */
+  | { kind: 'index-waiting'; account_id: number; waiting: boolean; provider: boolean }
   /** Nothing more to index for now, whatever percent was reached: the activity closes. */
   | { kind: 'index-idle'; account_id: number }
   /** History backfill (W3.1): messages brought into the list of those in All Mail. */
@@ -423,6 +527,8 @@ export type AppEvent =
   | { kind: 'notice'; text: string }
   /** The synchronization added, changed or removed mailboxes. */
   | { kind: 'accounts-changed' }
+  /** A rule changed, or what became of the messages it acts on. */
+  | { kind: 'rules-changed' }
   /** Rows of the activity log were added or corrected; `ids` are their `seq` (centro attività). */
   | { kind: 'activity-changed'; ids: number[] };
 

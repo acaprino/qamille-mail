@@ -5,10 +5,11 @@ import { copiedDraft, senderChoices, senderKey } from './composer';
 import { addressOf } from './people';
 import { tr } from './i18n';
 import { ownAddresses } from './reply-all';
-import { downloadSample, sampleThread } from './preview-export';
+import { downloadSample, sampleEml, sampleThread } from './preview-export';
 import { REPLY_CAP, conversationIds, groupConversations, replyRows } from './conversations';
 import { sampleSearch, sampleSnippet } from './preview-search';
 import { previewContacts } from './preview-contacts';
+import { previewRules } from './preview-rules';
 import { meetingEngine } from './meeting-engine';
 import type { SendWarning } from './send-review';
 import { previewPresets, previewStamp, previewWhen, type ScheduleKind } from './schedule';
@@ -30,8 +31,11 @@ import type {
   Email,
   Draft,
   CalendarEvent,
+  ConversationSummary,
+  SavedSearch,
   Signature,
   SenderSettings,
+  SummaryStatus,
   UndoAction,
   UndoOperation,
   AccountStoragePolicy,
@@ -163,6 +167,13 @@ const section = (e: Email) =>
     : { Priority: 'Priority', Notification: 'Notifications', Newsletter: 'Newsletters' }[
         e.category
       ] || 'New';
+// The accounts whose conversations are summarised. A browser has no service: the first words of each message stand for a line.
+const summaryConsents = new Map<number, { service: string; paused: boolean }>();
+const PREVIEW_SUMMARIES = { service: 'Anteprima · https://ia.example', model: '' };
+const summarisedWith = (e: Email) => {
+  const ids = conversationIds(store.emails);
+  return store.emails.filter((other) => ids.get(other.id) === ids.get(e.id) && !['Trash', 'Spam', 'Drafts'].includes(other.folder)).sort((a, b) => a.date - b.date);
+};
 // What the message says now, like `content_revision` in the backend: reading or moving it changes nothing.
 const revision = (e: Email) => `${e.id}:${e.subject.length}:${e.body.length}`;
 const summary = (e: Email) => ({
@@ -466,12 +477,35 @@ window.__previewSeed = (count) => {
   }
   window.dispatchEvent(new Event('preview-workspace-changed'));
 };
+const searchesChanged = { message: 'The saved searches changed elsewhere. Reload them and try again.', code: 'revision_conflict' };
+/** Why a kept search cannot run: `SavedSearch::problem` of the backend, for the sample mail. */
+function searchProblem(from: Store, search: SavedSearch): string | null {
+  if (search.accounts && !search.accounts.length) return 'Choose at least one mailbox, or all of them';
+  if (search.accounts?.some((id) => !from.accounts.some((account) => account.id === id)))
+    return 'A mailbox of this search is no longer connected. Choose its mailboxes again.';
+  try {
+    if (search.query) sampleSearch(from, search.query, null, 'date');
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
 // The server search of the preview: which query it answered and how many results came in.
 const remoteSearch = { query: '', shown: 0 };
 window.__previewEdit = (id, fields) => {
   const email = store.emails.find((e) => e.id === id);
   if (email) Object.assign(email, fields);
 };
+
+/** The original on show: the sample mail has none, so an export stands for it, and mail written here is without one. */
+let original: { token: string; text: string } | null = null;
+/** It is read in parts as long as the backend's (domain/original.rs), here cut by characters. */
+const ORIGINAL_PART = 64 * 1024;
+function openedOriginal(args: Record<string, unknown>): string {
+  if (original?.token !== args.token) throw { message: 'The original is no longer open', code: 'original_closed' };
+  const text = original!.text.replaceAll('\r\n', '\n');
+  return args.headers ? text.slice(0, text.indexOf('\n\n') + 1) : text;
+}
 
 export async function previewCommand(
   command: string,
@@ -489,6 +523,9 @@ export async function previewCommand(
   configureRegional(view.settings);
   const contacts = previewContacts(command, args, view.accounts, view.emails);
   if (contacts.handled) return contacts.value;
+  const rules = previewRules(command, args, store, (account_id, ids) =>
+    announce({ kind: 'rules-changed' }, { kind: 'email-changed', account_id, ids }, { kind: 'counts-changed', account_id }));
+  if (rules.handled) return rules.value;
   switch (command) {
     case 'get_account_storage':
       return previewStorageStatus(store, Number(args.accountId));
@@ -500,6 +537,7 @@ export async function previewCommand(
     case 'workspace_snapshot':
       return structuredClone({
         ...view,
+        saved_searches: (view.saved_searches ?? []).map((search) => ({ ...search, problem: searchProblem(view, search) })),
         regional: {
           time_zone: regionalTimeZone(),
           locale: regionalLocale(),
@@ -526,6 +564,7 @@ export async function previewCommand(
         account_id: number | null;
         offset: number;
         limit: number;
+        cursor?: string | null;
         threads?: boolean;
         sort?: string;
       };
@@ -564,6 +603,12 @@ export async function previewCommand(
         .map((email) => listRow(email, searching, terms))
         .map((row) => (pinnedConversations.has(ofConversation.get(row.id) ?? row.id) ? { ...row, pinned: true, section: 'Pins' } : row));
       const items = q.threads ? groupConversations(summaries, view.emails) : summaries;
+      // The rows up to the place of the cursor are as many as the page on screen has, or the list changed.
+      if (q.cursor) {
+        const [date, id] = q.cursor.split('.').map(Number);
+        if (items.filter((row) => row.date > date || (row.date === date && row.id >= id)).length !== q.offset)
+          throw { message: 'The list changed meanwhile. Read it again from the beginning.', code: 'list_changed' };
+      }
       // Like the Rust backend (mail.rs): 0 means 60, anything else is clamped to 1..=100.
       const end = q.offset + (q.limit ? Math.min(Math.max(q.limit, 1), 100) : 60);
       // The Inbox headline, like the backend: counted over the whole view (the account filter
@@ -587,6 +632,7 @@ export async function previewCommand(
         items: q.threads && !searching ? shown.map(withReplies) : shown,
         total: items.length,
         next_offset: end < items.length ? end : null,
+        cursor: !searching && end < items.length ? `${items[end - 1].date}.${items[end - 1].id}` : null,
         unread_total: counted ? emails.filter((e) => !e.read).length : null,
         priority_total: counted ? items.filter((item) => !item.read && item.section === 'Priority').length : null,
         search: searching
@@ -598,6 +644,15 @@ export async function previewCommand(
           : null,
       };
     }
+    case 'count_unread':
+      return (args.searches as { search: string; account_id: number | null }[]).map(({ search, account_id }) => {
+        try {
+          const { emails } = sampleSearch(view, `(${search}) is:unread`, account_id, 'date');
+          return { count: emails.length, partial: previewCoverage(search).coverage !== 'complete' };
+        } catch {
+          return null;
+        }
+      });
     case 'read_rows': {
       const ids = args.ids as number[];
       (window.__previewReadRows ??= []).push([...ids]);
@@ -725,6 +780,34 @@ export async function previewCommand(
       }
       return structuredClone(emails);
     }
+    case 'open_original': {
+      original = null;
+      const email = view.emails.find((e) => e.id === args.id);
+      if (!email) throw { message: 'Message not found', code: 'not_found' };
+      if (email.folder === 'Sent') throw { message: 'This message has no original, neither here nor on its server', code: 'original_missing' };
+      original = { token: String(args.token), text: sampleEml(email) };
+      return [{ kind: 'message', section: '', name: '', size: original.text.length }];
+    }
+    case 'read_original': {
+      const text = openedOriginal(args);
+      const pages = Math.ceil(text.length / ORIGINAL_PART);
+      const from = Math.min(Number(args.page), pages - 1) * ORIGINAL_PART;
+      const part = text.slice(from, from + ORIGINAL_PART);
+      return { text: part, page: from / ORIGINAL_PART, pages, from, to: from + part.length, total: text.length };
+    }
+    case 'find_in_original': {
+      const text = openedOriginal(args).toLowerCase();
+      const wanted = String(args.text).toLowerCase();
+      const next = text.indexOf(wanted, Number(args.page) * ORIGINAL_PART + Number(args.from));
+      const at = next < 0 ? text.indexOf(wanted) : next;
+      const start = at % ORIGINAL_PART;
+      return at < 0 ? null : { page: (at - start) / ORIGINAL_PART, start, end: start + wanted.length };
+    }
+    case 'save_original':
+      throw { message: 'The browser preview cannot save attachments. Open the desktop app.', code: 'preview_unsupported' };
+    case 'close_original':
+      if (original?.token === args.token) original = null;
+      return;
     case 'queue_mail_action': {
       const action = String(args.action);
       let value = args.value ? String(args.value) : null;
@@ -885,8 +968,6 @@ export async function previewCommand(
     case 'discard_draft':
       store.drafts = store.drafts.filter((d) => d.id !== args.id);
       return;
-    case 'send_draft':
-      throw new Error('Browser preview cannot send mail. Open the desktop app to send.');
     case 'sync_mail':
       return { added: 0, errors: [] };
     case 'save_settings': {
@@ -943,6 +1024,35 @@ export async function previewCommand(
       if (store.drafts.some((d) => d.account_id === account.id && removed?.some((a) => addressOf(a.email) === addressOf(d.from_alias ?? ''))))
         throw new Error('Change the sender of drafts using this alias before removing it');
       Object.assign(account, settings);
+      return;
+    }
+    case 'save_search': {
+      const search = structuredClone(args.search) as SavedSearch;
+      const kept = (store.saved_searches ??= []);
+      search.name = search.name.trim();
+      search.query = search.query.trim();
+      if (!search.query && !search.period) throw new Error('Enter a word or a filter value');
+      const problem = searchProblem(store, search);
+      if (problem) throw new Error(problem);
+      if (kept.some((other) => other.id !== search.id && other.name.toLowerCase() === search.name.toLowerCase()))
+        throw new Error('Another saved search has this name');
+      const at = kept.findIndex((other) => other.id === search.id);
+      if (search.id && kept[at]?.revision !== search.revision) throw searchesChanged;
+      search.id ||= ++store.next_id;
+      search.revision++;
+      if (at < 0) kept.push(search);
+      else kept[at] = search;
+      return structuredClone(search);
+    }
+    case 'delete_search': {
+      const kept = store.saved_searches ?? [];
+      if (!kept.some((search) => search.id === args.id && search.revision === args.revision)) throw searchesChanged;
+      store.saved_searches = kept.filter((search) => search.id !== args.id);
+      return;
+    }
+    case 'order_searches': {
+      const ids = args.ids as number[];
+      store.saved_searches?.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
       return;
     }
     case 'delete_signature': {
@@ -1050,10 +1160,33 @@ export async function previewCommand(
     case 'vault_start_over':
     case 'vault_dismiss_set_aside':
       return (await import('./preview-vault')).previewVault(command, args);
+    case 'summaries_status':
+      return store.accounts.map((account): SummaryStatus => {
+        const consent = summaryConsents.get(account.id);
+        const conversations = store.emails.filter((email) => email.account_id === account.id && summarisedWith(email).findIndex((other) => other.id === email.id) === 1).length;
+        return {
+          account_id: account.id, account: account.email, state: !consent ? 'off' : consent.paused ? 'paused' : 'ready',
+          generator: PREVIEW_SUMMARIES, agreed: consent?.service ?? null, ready: consent ? conversations : 0, waiting: 0, failed: 0,
+          today: 0, notice: null, conversations, daily: 50, characters: 12_000,
+        };
+      });
+    case 'configure_summaries':
+      if (args.service) summaryConsents.set(Number(args.accountId), { service: String(args.service), paused: Boolean(args.paused) });
+      else summaryConsents.delete(Number(args.accountId));
+      return;
+    case 'conversation_summary': {
+      const open = store.emails.find((email) => email.id === args.id);
+      if (!open || !summaryConsents.has(open.account_id) || summarisedWith(open).length < 2) return null;
+      return {
+        written_at: now(),
+        lines: summarisedWith(open).map(({ id, from_name, date, body }) => ({ text: body.split('\n')[0].slice(0, 120), messages: [{ id, from_name, date }] })),
+      } satisfies ConversationSummary;
+    }
     case 'search_model_status':
       return { installed: false, running: false, done_bytes: 0, total_bytes: 0, error: null };
     case 'indexing_status': {
       const walk = window.__previewHistory;
+      const mail = (account: { id: number }) => store.emails.filter((email) => email.account_id === account.id).length;
       return store.accounts.map((account) => ({
         account_id: account.id, account: account.email, indexed_present: 0,
         progress: {
@@ -1065,7 +1198,8 @@ export async function previewCommand(
           notice: null,
           folders: [],
         },
-        listed: store.emails.filter((email) => email.account_id === account.id).length,
+        listed: mail(account),
+        vectors: { ready: server.session ? mail(account) : 0, other_space: 0, unreadable: false },
         include_spam_trash: !!account.storage_policy?.include_spam_trash,
         history: walk
           ? {

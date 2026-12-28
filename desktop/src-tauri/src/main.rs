@@ -43,7 +43,7 @@ mod updates;
 #[cfg(all(test, windows))]
 mod test_registry;
 
-use commands::{accounts::*, activity::*, assistant::*, document_preview::*, drafts::*, mail::*, undo::*, workspace::*};
+use commands::{accounts::*, activity::*, assistant::*, document_preview::*, drafts::*, mail::*, rules::*, undo::*, workspace::*};
 use tauri::{Emitter, Manager};
 use commands::meetings::*;
 use commands::calendar_mcp::calendar_mcp;
@@ -188,6 +188,7 @@ fn main() {
             meeting_audio_cleanup_preview, meeting_audio_cleanup,
             workspace_snapshot,
             list_mail,
+            count_unread,
             runtime::read_rows,
             search_suggestions,
             search_remote_mail,
@@ -248,6 +249,11 @@ fn main() {
             read_replies,
             prepare_print,
             export_mail,
+            open_original,
+            read_original,
+            find_in_original,
+            save_original,
+            close_original,
             print_mail,
             mail_action,
             schedule_presets,
@@ -274,7 +280,6 @@ fn main() {
             create_draft,
             save_draft,
             discard_draft,
-            send_draft,
             pick_attachments,
             attach_mail_to_draft,
             attach_files_to_draft,
@@ -286,12 +291,29 @@ fn main() {
             delete_event,
             save_signature,
             delete_signature,
+            save_search,
+            delete_search,
+            order_searches,
+            list_rules,
+            save_rule,
+            enable_rule,
+            delete_rule,
+            order_rules,
+            preview_rule,
+            preview_rule_rows,
+            apply_rule,
+            retry_rule,
+            stop_rule,
+            undo_rule,
             import_sender_aliases,
             save_sender_settings,
             open_link,
             launch_args::take_launch_mailto, notices::take_background_notices, mail_handler::mail_handler_status, mail_handler::mail_handler_register, mail_handler::mail_handler_unregister,
             summarize_mail,
             ask_assistant,
+            summaries_status,
+            configure_summaries,
+            conversation_summary,
             indexing_status,
             notifications::notifications_get, notifications::notifications_set,
             configure_indexing,
@@ -472,8 +494,11 @@ fn setup_app(
         .name("qamille-maintenance".into())
         .spawn(move || loop {
             maintenance.wait_until_due();
-            if let Err(error) = maintenance.run_once() {
-                notices::say(&maintenance_handle, error.message);
+            // As for the index: whatever happens inside one pass, the thread survives.
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| maintenance.run_once())) {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => notices::say(&maintenance_handle, error.message),
+                Err(_) => notices::say(&maintenance_handle, "Maintenance of the mail archive hit an unexpected error and will continue."),
             }
             if let Err(error) = qamille::mcp::server::prune_managed_files(maintenance_repository.as_ref()) {
                 native_feel::report(&format!("MCP file cleanup: {}", error.code));
@@ -509,6 +534,28 @@ fn setup_app(
         }
     })?;
     if !demo {
+        // The summaries of the conversations: nothing is asked for an account whose owner did not agree.
+        let summaries = state.summaries.clone();
+        let summary_handle = handle.clone();
+        std::thread::Builder::new().name("qamille-summaries".into()).spawn(move || {
+            loop {
+                let worked = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| summaries.step())) {
+                    Ok(Ok(worked)) => worked,
+                    Ok(Err(error)) => {
+                        native_feel::report(&format!("Conversation summaries: {}", error.code));
+                        false
+                    }
+                    Err(_) => {
+                        native_feel::report("Conversation summaries: unexpected error");
+                        false
+                    }
+                };
+                if worked {
+                    let _ = summary_handle.emit("summaries-changed", ());
+                }
+                std::thread::sleep(std::time::Duration::from_secs(if worked { 1 } else { 10 }));
+            }
+        })?;
         // Recordings stopped with no server wait flagged (`transcription_waiting`): once a
         // server is connected they are transcribed. Only flagged ones, never the old ones.
         let waiting = state.meetings.clone();

@@ -19,6 +19,7 @@ mod uploads;
 pub use gate::Gate;
 pub mod engine;
 pub mod parser;
+pub mod profile;
 #[cfg(target_os = "linux")]
 pub(crate) mod parser_sandbox;
 pub mod llm_models;
@@ -143,6 +144,8 @@ pub enum ComputeError {
     LlmConsentRequired,
     /// The conversation does not fit the model's context (`400 llm_context_exceeded`).
     LlmContextExceeded,
+    /// The embedding profile the client checked is no longer the one in use (`409`).
+    EmbeddingProfileChanged,
     /// The message reaches the client (it never carries the user's content) and is not logged.
     Internal(String),
 }
@@ -164,6 +167,9 @@ pub const LLM_NOT_ENOUGH_MEMORY: &str = "The assistant model needs more free mem
 pub const LLM_PREPARING: &str = "The assistant model is being prepared on the server; try again in a few minutes.";
 pub const LLM_CONSENT_REQUIRED: &str = "The assistant provider has changed: the consent must be given again.";
 pub const LLM_CONTEXT_EXCEEDED: &str = "The conversation is too long for the assistant.";
+pub const EMBEDDING_PROFILE_CHANGED: &str = "The embedding model of the server changed during the work.";
+/// The answer of the v1 routes when the model in use needs the contract v2 ([`profile`]).
+pub const EMBEDDING_NEEDS_V2: &str = "The embedding model of this server needs a newer version of the app.";
 
 impl ComputeError {
     pub fn code(&self) -> &'static str {
@@ -185,6 +191,7 @@ impl ComputeError {
             ComputeError::LlmUnavailable { .. } | ComputeError::LlmNotEnoughMemory { .. } | ComputeError::LlmPreparing { .. } => "llm_unavailable",
             ComputeError::LlmConsentRequired => "llm_consent_required",
             ComputeError::LlmContextExceeded => "llm_context_exceeded",
+            ComputeError::EmbeddingProfileChanged => "embedding_profile_changed",
             ComputeError::Internal(_) => "internal",
         }
     }
@@ -198,7 +205,7 @@ impl ComputeError {
             | ComputeError::LlmUnavailable { .. }
             | ComputeError::LlmNotEnoughMemory { .. }
             | ComputeError::LlmPreparing { .. } => StatusCode::SERVICE_UNAVAILABLE,
-            ComputeError::LlmConsentRequired => StatusCode::CONFLICT,
+            ComputeError::LlmConsentRequired | ComputeError::EmbeddingProfileChanged => StatusCode::CONFLICT,
             ComputeError::LlmContextExceeded => StatusCode::BAD_REQUEST,
             ComputeError::DocumentUnreadable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             ComputeError::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
@@ -235,6 +242,7 @@ impl ComputeError {
             ComputeError::LlmPreparing { .. } => LLM_PREPARING.to_owned(),
             ComputeError::LlmConsentRequired => LLM_CONSENT_REQUIRED.to_owned(),
             ComputeError::LlmContextExceeded => LLM_CONTEXT_EXCEEDED.to_owned(),
+            ComputeError::EmbeddingProfileChanged => EMBEDDING_PROFILE_CHANGED.to_owned(),
         }
     }
 
@@ -322,6 +330,10 @@ pub enum PreparedImage {
 pub trait ComputeBackend: Send + Sync + 'static {
     /// Passages of at most 256 tokens sharing 20 (D2), with the model's tokenizer.
     fn chunk(&self, text: &str) -> Result<Vec<String>, ComputeError>;
+    /// [`Self::chunk`] as byte ranges of `text` (contract v2).
+    fn chunk_spans(&self, text: &str) -> Result<Vec<(usize, usize)>, ComputeError> {
+        profile::locate(text, &self.chunk(text)?)
+    }
     /// One normalized vector of `DIM` values per already prompted input.
     fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, ComputeError>;
     /// [`Self::embed`] and the model tokens of the inputs (the per-user counters, the OpenAI
@@ -363,6 +375,21 @@ pub trait ComputeBackend: Send + Sync + 'static {
         let identity = self.embedding_identity().0;
         expected_model(expected, &identity)?;
         Ok((self.embed_image(bytes)?, identity))
+    }
+    /// What the vectors made now are, and how to ask for them (contract v2).
+    fn embedding_profile(&self) -> profile::EmbeddingProfile {
+        profile::EmbeddingProfile::builtin()
+    }
+    /// One vector per item, which this backend prepares as its model wants, and the tokens. Only
+    /// while `profile_id` is the profile in use.
+    fn embed_items(&self, profile_id: &str, role: profile::Role, items: &[profile::Item]) -> Result<(Vec<Vec<f32>>, u64), ComputeError> {
+        self.embedding_profile().expect(profile_id)?;
+        self.embed_counted(&profile::Prompts::default().inputs(role, items))
+    }
+    /// The vector of an image, in the space of the texts. Only while `profile_id` is the profile in use.
+    fn embed_image_item(&self, profile_id: &str, image: PreparedImage) -> Result<Vec<f32>, ComputeError> {
+        self.embedding_profile().expect(profile_id)?;
+        self.embed_prepared_image(image, None).map(|(vector, _)| vector)
     }
     fn extract(&self, name: &str, bytes: &[u8]) -> Result<String, ComputeError>;
     fn models(&self) -> Vec<ModelStatus>;
@@ -845,6 +872,9 @@ fn routes(state: ComputeState) -> Router<ComputeState> {
         .route("/qamille/v1/embeddings/image", post(embed_image).layer(upload_limit))
         .route("/qamille/v1/extract", post(extract).layer(upload_limit))
         .route("/qamille/v1/models/{id}", get(model_status))
+        .route("/qamille/v2/chunks", post(chunks_v2).layer(json_limit))
+        .route("/qamille/v2/embeddings", post(embeddings_v2).layer(json_limit))
+        .route("/qamille/v2/embeddings/image", post(embed_image_v2).layer(upload_limit))
         // The same routes under the names used before the rebrandings, for apps not yet updated.
         .route("/qemille/v1/chunks", post(chunks).layer(json_limit))
         .route("/qemille/v1/embeddings/image", post(embed_image).layer(upload_limit))
@@ -966,7 +996,7 @@ async fn require_auth(State(state): State<ComputeState>, mut request: Request, n
         }
     }
     let path = request.uri().path();
-    let _json = if path == "/v1/embeddings" || path.ends_with("/chunks") {
+    let _json = if matches!(path, "/v1/embeddings" | "/qamille/v2/embeddings") || path.ends_with("/chunks") {
         let Ok(permit) = state.json_bodies.try_acquire() else {
             return ComputeError::RateLimited { retry_after_s: QUEUE_RETRY_S }.into_response();
         };
@@ -1125,13 +1155,23 @@ async fn health(State(state): State<ComputeState>, request: Request) -> Response
         let (models, speech_model) = tokio::task::spawn_blocking(move || (all.all_models(), all.speech.active())).await.unwrap_or_default();
         let speech_ready = models.iter().any(|model| model.kind == "speech" && model.state == "ready");
         let (embedding_model, quantization) = state.backend.embedding_identity();
+        let profile = state.backend.embedding_profile();
         body["mode"] = serde_json::json!(state.mode);
         body["models"] = serde_json::json!(models);
-        body["embedding"] = serde_json::json!({
-            "model": embedding_model,
-            "dimensions": DIM,
-            "quantization": quantization,
-        });
+        // Contract v1, only when its clients get from this server the vectors it promises.
+        if profile.space_id == profile::Prompts::default().space_id(&embedding_model, DIM) {
+            body["embedding"] = serde_json::json!({
+                "model": embedding_model,
+                "dimensions": DIM,
+                "quantization": quantization,
+            });
+        }
+        // Contract v2. The name and the state of the model are for the person who reads them: they
+        // are not part of the profile.
+        body["embedding_profile"] = serde_json::json!(profile);
+        body["embedding_profile"]["model"] = serde_json::json!(embedding_model);
+        body["embedding_profile"]["state"] =
+            serde_json::json!(models.iter().find(|model| model.id == embedding_model).map_or("missing", |model| model.state.as_str()));
         // The model each function uses: the apps show and use these, not a list to choose from.
         body["transcription"] = serde_json::json!({"model": speech_model});
         body["assistant"] = serde_json::json!({"model": state.llm.get().map(|gateway| gateway.info().model)});
@@ -1145,7 +1185,7 @@ async fn health(State(state): State<ComputeState>, request: Request) -> Response
         body["capabilities"] = serde_json::json!({
             "embeddings": true,
             "chunks": true,
-            "image_embeddings": embedding_model == MODEL_ID,
+            "image_embeddings": profile.images(),
             "extract": true,
             "transcriptions": speech_ready,
         });
@@ -1264,7 +1304,20 @@ async fn embed_image(State(state): State<ComputeState>, caller: Option<axum::Ext
     // another embedding model.
     let expected = expected_of(&headers);
     state.backend.check_image(expected.as_deref())?;
-    if declared_length(&headers).is_some_and(|length| length > MAX_FILE_BYTES as u64) {
+    let (vector, model) =
+        image_vector(&state, caller, &headers, body, move |backend, image| backend.embed_prepared_image(image, expected.as_deref())).await?;
+    Ok(Json(serde_json::json!({"model": model, "embedding": vector})).into_response())
+}
+
+/// An uploaded image, read, decoded and given to `embed`, each step under its own permit.
+async fn image_vector<T: Send + 'static>(
+    state: &ComputeState,
+    caller: Option<axum::Extension<Caller>>,
+    headers: &HeaderMap,
+    body: axum::body::Body,
+    embed: impl FnOnce(&dyn ComputeBackend, PreparedImage) -> Result<T, ComputeError> + Send + 'static,
+) -> Result<T, ComputeError> {
+    if declared_length(headers).is_some_and(|length| length > MAX_FILE_BYTES as u64) {
         return Err(ComputeError::PayloadTooLarge);
     }
     // The body is read (capped, within its deadline) before the model's permit, so a slow
@@ -1275,23 +1328,113 @@ async fn embed_image(State(state): State<ComputeState>, caller: Option<axum::Ext
     if body.is_empty() {
         return Err(ComputeError::InvalidRequest("The image is empty.".to_owned()));
     }
-    let parser = admitted(&state, caller.as_ref().map(|c| &c.0), &state.parser_gate).await?;
+    let parser = admitted(state, caller.as_ref().map(|c| &c.0), &state.parser_gate).await?;
     let backend = Arc::clone(&state.backend);
     let (image, upload) = blocking(move || {
         let _parser = parser;
         backend.prepare_image(body).map(|image| (image, upload))
     })
     .await?;
-    let permit = admitted(&state, caller.as_ref().map(|c| &c.0), &state.model_gate).await?;
+    let permit = admitted(state, caller.as_ref().map(|c| &c.0), &state.model_gate).await?;
     let backend = Arc::clone(&state.backend);
-    let (vector, model) = blocking(move || {
+    blocking(move || {
         let _permit = permit;
         let _upload = upload;
-        backend.embed_prepared_image(image, expected.as_deref())
+        embed(backend.as_ref(), image)
+    })
+    .await
+}
+
+// --- Contract v2 -------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct ChunksV2Request {
+    profile_id: String,
+    text: String,
+}
+
+/// `POST /qamille/v2/chunks`: where the passages of a text are, as byte ranges of what was sent.
+/// The title that the contract sends along does not change where this chunker cuts.
+async fn chunks_v2(State(state): State<ComputeState>, caller: Option<axum::Extension<Caller>>, body: Bytes) -> Result<Response, ComputeError> {
+    let request: ChunksV2Request = parse_json(&body)?;
+    drop(body);
+    let profile = state.backend.embedding_profile();
+    profile.expect(&request.profile_id)?;
+    let permit = admitted(&state, caller.as_ref().map(|c| &c.0), &state.model_gate).await?;
+    let backend = Arc::clone(&state.backend);
+    let ranges = blocking(move || {
+        let _permit = permit;
+        backend.chunk_spans(&request.text)
     })
     .await?;
-    Ok(Json(serde_json::json!({"model": model, "embedding": vector})).into_response())
+    state.backend.embedding_profile().expect(&profile.profile_id)?;
+    Ok(Json(serde_json::json!({"profile_id": profile.profile_id, "chunker_id": profile.chunker_id, "ranges": ranges})).into_response())
 }
+
+#[derive(Deserialize)]
+struct EmbeddingsV2Request {
+    profile_id: String,
+    role: profile::Role,
+    items: Vec<profile::Item>,
+}
+
+/// The vectors of a v2 answer, if the profile the client checked is still the one in use.
+fn vectors_v2(state: &ComputeState, profile: &profile::EmbeddingProfile, vectors: impl IntoIterator<Item = (usize, Vec<f32>)>) -> Result<Response, ComputeError> {
+    state.backend.embedding_profile().expect(&profile.profile_id)?;
+    let data: Vec<_> = vectors.into_iter().map(|(index, embedding)| serde_json::json!({"index": index, "embedding": embedding})).collect();
+    Ok(Json(serde_json::json!({"profile_id": profile.profile_id, "space_id": profile.space_id, "data": data})).into_response())
+}
+
+/// `POST /qamille/v2/embeddings`: one vector per item, prepared here for the model in use.
+async fn embeddings_v2(State(state): State<ComputeState>, caller: Option<axum::Extension<Caller>>, ticket: Option<axum::Extension<Arc<UsageTicket>>>, body: Bytes) -> Result<Response, ComputeError> {
+    let request: EmbeddingsV2Request = parse_json(&body)?;
+    drop(body);
+    let profile = state.backend.embedding_profile();
+    profile.expect(&request.profile_id)?;
+    let count = request.items.len();
+    if count == 0 || count > profile.limits.batch {
+        return Err(ComputeError::InvalidRequest(format!("Send between 1 and {} items.", profile.limits.batch)));
+    }
+    let mut seen = vec![false; count];
+    for item in &request.items {
+        match seen.get_mut(item.index) {
+            Some(seen) if !*seen => *seen = true,
+            _ => return Err(ComputeError::InvalidRequest("The indexes of the items must be 0, 1, 2… without repetitions.".to_owned())),
+        }
+    }
+    if request.items.iter().any(|item| item.text.len() + item.title.as_ref().map_or(0, String::len) > profile.limits.input_bytes) {
+        return Err(ComputeError::PayloadTooLarge);
+    }
+    let permit = admitted(&state, caller.as_ref().map(|c| &c.0), &state.model_gate).await?;
+    let backend = Arc::clone(&state.backend);
+    let vectors = blocking(move || {
+        let _permit = permit;
+        let (vectors, tokens) = backend.embed_items(&request.profile_id, request.role, &request.items)?;
+        if let Some(axum::Extension(ticket)) = ticket {
+            ticket.add(|usage| usage.embedded_tokens += tokens);
+        }
+        Ok(request.items.into_iter().map(|item| item.index).zip(vectors).collect::<Vec<_>>())
+    })
+    .await?;
+    vectors_v2(&state, &profile, vectors)
+}
+
+/// `POST /qamille/v2/embeddings/image`: the vector of an image, when the profile has them.
+async fn embed_image_v2(State(state): State<ComputeState>, caller: Option<axum::Extension<Caller>>, headers: HeaderMap, body: axum::body::Body) -> Result<Response, ComputeError> {
+    let asked = headers
+        .get(profile::HEADER)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| ComputeError::InvalidRequest(format!("Send the profile in the header {}.", profile::HEADER)))?
+        .to_owned();
+    let profile = state.backend.embedding_profile();
+    profile.expect(&asked)?;
+    if !profile.images() {
+        return Err(ComputeError::DocumentUnreadable(crate::embedding::IMAGES_UNAVAILABLE.to_owned()));
+    }
+    let vector = image_vector(&state, caller, &headers, body, move |backend, image| backend.embed_image_item(&asked, image)).await?;
+    vectors_v2(&state, &profile, [(0, vector)])
+}
+
 
 async fn extract(State(state): State<ComputeState>, caller: Option<axum::Extension<Caller>>, headers: HeaderMap, mut multipart: Multipart) -> Result<Response, ComputeError> {
     let invalid = || ComputeError::InvalidRequest("Send a multipart body with `name` and `file`.".to_owned());

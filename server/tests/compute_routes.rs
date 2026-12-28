@@ -338,3 +338,74 @@ async fn a_slow_upload_holds_no_model_permit_and_ends_at_its_deadline() {
     assert!(answer.contains("The upload did not arrive in time."), "{answer}");
     assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
 }
+
+// --- Contract v2 ---------------------------------------------------------------------------
+
+async fn profile(router: &Router) -> Value {
+    let auth = bearer(TOKEN);
+    call(router, "GET", "/health", None, &[("authorization", &auth)]).await.body["embedding_profile"].clone()
+}
+
+#[tokio::test]
+async fn v2_requests_name_the_profile_of_health() {
+    let fake = Arc::new(Fake::default());
+    let router = router(Arc::clone(&fake));
+    let profile = profile(&router).await;
+    let id = profile["profile_id"].as_str().unwrap().to_owned();
+    assert_eq!((&profile["metric"], &profile["normalization"], &profile["encoding"]), (&json!("cosine"), &json!("l2"), &json!("float32")));
+    assert_eq!((&profile["limits"], &profile["roles"]), (&json!({"batch": 64, "input_bytes": 32768}), &json!(["query", "document"])));
+    assert_eq!(profile["state"], "missing", "the state of the model travels with it");
+
+    // The ranges are byte ranges of the text that was sent.
+    let text = "La città è qui. E poi c'è Cefalù";
+    let chunks = post_json(&router, "/qamille/v2/chunks", json!({"profile_id": id, "title": "t", "text": text})).await;
+    assert_eq!(chunks.status, 200, "{}", chunks.text);
+    let ranges: Vec<(usize, usize)> = serde_json::from_value(chunks.body["ranges"].clone()).unwrap();
+    assert_eq!(ranges.iter().map(|(start, end)| &text[*start..*end]).collect::<Vec<_>>(), ["La città è qui", "E poi c'è Cefalù"]);
+
+    // The prompts are added here: the fake's vectors follow the length of what it received.
+    let items = json!([{"index": 1, "text": "abc"}, {"index": 0, "text": "abcd", "title": "T"}]);
+    let answer = post_json(&router, "/qamille/v2/embeddings", json!({"profile_id": id, "role": "document", "items": items})).await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+    assert_eq!((&answer.body["profile_id"], &answer.body["space_id"]), (&profile["profile_id"], &profile["space_id"]));
+    let data = answer.body["data"].as_array().unwrap();
+    // Read back as `f32`: the JSON of a double can differ in its last digit.
+    let embedding = |item: &Value| serde_json::from_value::<Vec<f32>>(item["embedding"].clone()).unwrap();
+    let as_sent = |input: &str| vector(input.len());
+    assert_eq!((&data[0]["index"], embedding(&data[0])), (&json!(1), as_sent("title: none | text: abc")));
+    assert_eq!((&data[1]["index"], embedding(&data[1])), (&json!(0), as_sent("title: T | text: abcd")));
+    let query = post_json(&router, "/qamille/v2/embeddings", json!({"profile_id": id, "role": "query", "items": [{"index": 0, "text": "abc"}]})).await;
+    assert_eq!(embedding(&query.body["data"][0]), as_sent("task: search result | query: abc"));
+
+    let auth = bearer(TOKEN);
+    let image = call(&router, "POST", "/qamille/v2/embeddings/image", Some(vec![1, 2, 3]), &[("authorization", &auth), ("x-qamille-embedding-profile", &id)]).await;
+    assert_eq!((image.status.as_u16(), embedding(&image.body["data"][0])), (200, vector(3)), "{}", image.text);
+}
+
+#[tokio::test]
+async fn v2_refuses_another_profile_a_bad_batch_and_no_credential_before_the_model() {
+    let fake = Arc::new(Fake::default());
+    let router = router(Arc::clone(&fake));
+    let id = profile(&router).await["profile_id"].as_str().unwrap().to_owned();
+    let auth = bearer(TOKEN);
+    let item = json!([{"index": 0, "text": "a"}]);
+    let too_many: Vec<Value> = (0..65).map(|index| json!({"index": index, "text": "a"})).collect();
+    for (path, body, status, code) in [
+        ("/qamille/v2/embeddings", json!({"profile_id": "altro", "role": "query", "items": item}), 409, "embedding_profile_changed"),
+        ("/qamille/v2/chunks", json!({"profile_id": "altro", "text": "a"}), 409, "embedding_profile_changed"),
+        ("/qamille/v2/embeddings", json!({"profile_id": id, "role": "altro", "items": item}), 400, "invalid_request"),
+        ("/qamille/v2/embeddings", json!({"profile_id": id, "role": "query", "items": []}), 400, "invalid_request"),
+        ("/qamille/v2/embeddings", json!({"profile_id": id, "role": "query", "items": too_many}), 400, "invalid_request"),
+        ("/qamille/v2/embeddings", json!({"profile_id": id, "role": "query", "items": [{"index": 0, "text": "a"}, {"index": 0, "text": "b"}]}), 400, "invalid_request"),
+        ("/qamille/v2/embeddings", json!({"profile_id": id, "role": "query", "items": [{"index": 0, "text": "a".repeat(32 * 1024), "title": "b"}]}), 413, "payload_too_large"),
+        ("/qamille/v2/embeddings/image", json!("x"), 400, "invalid_request"),
+    ] {
+        let refused = post_json(&router, path, body).await;
+        assert_eq!((refused.status.as_u16(), refused.code()), (status, Some(code)), "{path}: {}", refused.text);
+        let anonymous = call(&router, "POST", path, Some(b"{}".to_vec()), &[]).await;
+        assert_eq!(anonymous.status, 401, "{path}");
+    }
+    let image = call(&router, "POST", "/qamille/v2/embeddings/image", Some(vec![1]), &[("authorization", &auth), ("x-qamille-embedding-profile", "altro")]).await;
+    assert_eq!((image.status.as_u16(), image.code()), (409, Some("embedding_profile_changed")));
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0, "nothing reached the model");
+}

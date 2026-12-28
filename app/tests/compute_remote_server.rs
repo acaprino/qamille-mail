@@ -22,6 +22,7 @@ use qamille::application::server_account::{ConnectOutcome, Credentials, ServerAc
 use qamille::application::{AppResult, ServiceContext};
 use qamille::domain::indexing::{FolderProgress, VERSION};
 use qamille::domain::model::{Account, AccountKind, ComputeMode, Email, Store};
+use qamille::domain::search::ParsedQuery;
 use qamille::edition::Edition;
 use qamille::infrastructure::compute_factory::ComputeFactory;
 use qamille::infrastructure::gateways::{KeyringSecrets, LocalSearch};
@@ -208,7 +209,7 @@ fn sign_in_index_remotely_search_and_revoke_the_device() {
     assert_eq!(gateway.identity(), url, "the server of the session");
     let health = gateway.health().unwrap();
     assert!(health.embedding_ready(), "{:?}", health.models);
-    assert_eq!(health.embedding_identity(), compute::EmbeddingIdentity::local(), "D4: the same model as the local mode");
+    let profile = gateway.embedding_profile().unwrap();
 
     // 4. Remote indexing with the real model.
     let search = Arc::new(LocalSearch::with_notices(context.compute.clone(), factory.notices()));
@@ -218,15 +219,14 @@ fn sign_in_index_remotely_search_and_revoke_the_device() {
     let after = repository.read().unwrap();
     println!("4 messages indexed remotely in {:?}", started.elapsed());
     assert!(after.emails.iter().all(|e| e.search_index.version == VERSION && !e.search_index.semantic_pending), "{:?}", after.emails.iter().map(|e| (e.id, e.search_index.version, e.search_index.notice.clone())).collect::<Vec<_>>());
-    let identity = qamille::infrastructure::rag_segments::index_identity(&app_dir).unwrap();
-    assert_eq!(identity, compute::EmbeddingIdentity::local());
+    assert_eq!(qamille::infrastructure::vector_index::confirmed_spaces(&app_dir).unwrap(), [profile.space]);
 
     // 5. Search by meaning: no word of the query is in the invoice.
     let started = Instant::now();
-    let hits = search.search(&after, "pagamento ricevuto", 10).unwrap();
+    let hits = search.search(&after, &ParsedQuery::parse(&after, "pagamento ricevuto", 0).unwrap(), 10).unwrap().hits;
     println!("semantic search in {:?}: {:?}", started.elapsed(), hits.iter().map(|h| (h.email_id, h.score)).collect::<Vec<_>>());
     assert_eq!(hits.first().map(|h| h.email_id), Some(1));
-    let hits = search.search(&after, "viaggio in ferrovia", 10).unwrap();
+    let hits = search.search(&after, &ParsedQuery::parse(&after, "viaggio in ferrovia", 0).unwrap(), 10).unwrap().hits;
     assert_eq!(hits.first().map(|h| h.email_id), Some(2));
     assert_eq!(events.notices(compute::SEMANTIC_UNAVAILABLE_MESSAGE), 0);
 
@@ -260,7 +260,7 @@ fn sign_in_index_remotely_search_and_revoke_the_device() {
     assert!(factory.status().unlinked, "Settings → Compute offers «Sign in again»");
     assert!(account_service.session().unwrap().is_some(), "the session stays");
     // Search stays lexical, with the notice of D8.
-    let hits = search.search(&after, "Cefalù", 10).unwrap();
+    let hits = search.search(&after, &ParsedQuery::parse(&after, "Cefalù", 0).unwrap(), 10).unwrap().hits;
     assert_eq!(hits.first().map(|h| h.email_id), Some(2));
     assert_eq!(events.notices(compute::SEMANTIC_UNAVAILABLE_MESSAGE), 1);
 

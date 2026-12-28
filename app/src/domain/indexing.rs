@@ -1,4 +1,5 @@
 //! Durable progress contains identifiers and counters, never message contents.
+use super::{glance::Glance, model::Account, summary::SummaryConsent};
 use serde::{Deserialize, Serialize};
 
 pub const VERSION: u32 = 3;
@@ -41,6 +42,12 @@ fn scan_rank(folder: &FolderProgress) -> u8 {
         "Trash" => 3,
         _ => 4,
     }
+}
+
+/// Whether the contents of a message stay out of the index: a mailbox read by identity lists Spam and Trash with
+/// everything else, and the search covers them only when the person asks for it.
+pub fn left_out(account: &Account, email: &Glance) -> bool {
+    account.by_identity() && !account.storage_policy.include_spam_trash && matches!(email.folder, "Spam" | "Trash")
 }
 
 /// Prepares the folders of an account for a scan. With a Gmail All Mail folder
@@ -219,6 +226,8 @@ pub struct IndexProgress {
     pub notice: Option<String>,
     pub inventory_total: Option<u64>,
     pub inventory_attempted: bool,
+    /// Whether an AI service may summarise the conversations of the account.
+    pub summaries: SummaryConsent,
 }
 impl Default for IndexProgress {
     fn default() -> Self {
@@ -236,6 +245,7 @@ impl Default for IndexProgress {
             notice: None,
             inventory_total: None,
             inventory_attempted: false,
+            summaries: SummaryConsent::default(),
         }
     }
 }
@@ -266,6 +276,19 @@ pub struct MessageIndexState {
     pub semantic_pending: bool,
 }
 
+/// The vectors of an account: what the search by meaning covers, and what a new index would redo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct VectorCoverage {
+    /// Messages with vectors of the space in use.
+    pub ready: u64,
+    /// Messages whose vectors are of another space: found by their words until they are made again.
+    pub other_space: u64,
+    /// Messages with images that wait for a service that embeds them.
+    pub images_waiting: u64,
+    /// Some vectors could not be read and were set aside.
+    pub unreadable: bool,
+}
+
 #[derive(Clone, Serialize)]
 pub struct AccountIndexStatus {
     pub account_id: u32,
@@ -278,8 +301,11 @@ pub struct AccountIndexStatus {
     pub listed: usize,
     /// The history walk of a Gmail account; `None` for other providers.
     pub history: Option<crate::domain::history::HistoryProgress>,
+    /// When the account was last brought up to date with its provider.
+    pub last_sync: Option<i64>,
     /// Spam and Trash are listed with the history.
     pub include_spam_trash: bool,
+    pub vectors: VectorCoverage,
 }
 
 #[cfg(test)]

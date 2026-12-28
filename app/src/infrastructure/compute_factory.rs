@@ -18,16 +18,18 @@
 //! unlinked and `AppEvent::Notice` «This device is no longer connected to the server» is said
 //! once per session (A8, EX-15).
 use super::http_compute::{Endpoint, EndpointSource, HttpCompute};
-use crate::application::compute::{self, ComputeGateway, ComputeHealth, SpeechSegment, codes};
+use crate::application::compute::{self, ComputeGateway, ComputeHealth, EmbeddingItem, SpeechSegment, codes};
 use crate::application::events::AppEvent;
 use crate::application::ports::{EventSink, SecretStore, StoreRepository};
 use crate::application::server_account::SERVER_SESSION;
 use crate::application::{AppError, AppResult};
+use crate::domain::embedding::{EmbeddingProfile, Role};
 use crate::domain::model::ComputeMode;
 use crate::domain::server_account::ServerSession;
 use crate::model::Store;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -385,16 +387,13 @@ impl Unavailable {
 }
 
 impl ComputeGateway for Unavailable {
-    fn chunk_text(&self, _: &str) -> AppResult<Vec<String>> {
+    fn chunk_text(&self, _: &EmbeddingProfile, _: &str) -> AppResult<Vec<Range<usize>>> {
         self.fail()
     }
-    fn embed_query(&self, _: &str) -> AppResult<Vec<f32>> {
+    fn embed(&self, _: &EmbeddingProfile, _: Role, _: &[EmbeddingItem]) -> AppResult<Vec<Vec<f32>>> {
         self.fail()
     }
-    fn embed_document(&self, _: &str, _: &str) -> AppResult<Vec<f32>> {
-        self.fail()
-    }
-    fn embed_image(&self, _: &[u8]) -> AppResult<Vec<f32>> {
+    fn embed_image(&self, _: &EmbeddingProfile, _: &str, _: &[u8]) -> AppResult<Vec<f32>> {
         self.fail()
     }
     fn extract_document(&self, _: &str, _: &[u8]) -> AppResult<String> {
@@ -429,20 +428,14 @@ impl RoutedCompute {
 }
 
 impl ComputeGateway for RoutedCompute {
-    fn chunk_text(&self, text: &str) -> AppResult<Vec<String>> {
-        self.now().chunk_text(text)
+    fn chunk_text(&self, profile: &EmbeddingProfile, text: &str) -> AppResult<Vec<Range<usize>>> {
+        self.now().chunk_text(profile, text)
     }
-    fn embed_query(&self, text: &str) -> AppResult<Vec<f32>> {
-        self.now().embed_query(text)
+    fn embed(&self, profile: &EmbeddingProfile, role: Role, items: &[EmbeddingItem]) -> AppResult<Vec<Vec<f32>>> {
+        self.now().embed(profile, role, items)
     }
-    fn embed_document(&self, title: &str, text: &str) -> AppResult<Vec<f32>> {
-        self.now().embed_document(title, text)
-    }
-    fn embed_documents(&self, title: &str, texts: &[String]) -> AppResult<Vec<Vec<f32>>> {
-        self.now().embed_documents(title, texts)
-    }
-    fn embed_image(&self, bytes: &[u8]) -> AppResult<Vec<f32>> {
-        self.now().embed_image(bytes)
+    fn embed_image(&self, profile: &EmbeddingProfile, mime: &str, bytes: &[u8]) -> AppResult<Vec<f32>> {
+        self.now().embed_image(profile, mime, bytes)
     }
     fn extract_document(&self, name: &str, bytes: &[u8]) -> AppResult<String> {
         self.now().extract_document(name, bytes)
@@ -502,14 +495,14 @@ pub struct ComputeStatus {
     pub search: Option<crate::application::compute::ComputeModel>,
     pub transcription: Option<crate::application::compute::ComputeModel>,
     pub assistant: Option<crate::application::compute::ComputeModel>,
-    /// D4: the server's embedding model and the index's, when they differ.
+    /// D4: the vector spaces of the server and of the index, when they differ.
     pub model_mismatch: Option<ModelMismatch>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct ModelMismatch {
-    pub server: crate::application::compute::EmbeddingIdentity,
-    pub index: crate::application::compute::EmbeddingIdentity,
+    pub server: String,
+    pub index: String,
 }
 
 impl ComputeFactory {
@@ -535,13 +528,11 @@ impl ComputeFactory {
             Ok(health) => {
                 status.reachable = true;
                 status.version = Some(health.version.clone());
-                let server = health.embedding_identity();
-                if let Some(index) = super::rag_segments::index_identity(&Store::data_dir())
-                    && !index.same_vectors(&server)
-                {
-                    status.model_mismatch = Some(ModelMismatch { server: server.clone(), index });
+                if let Some(profile) = &health.embedding {
+                    let other = super::vector_index::confirmed_spaces(&Store::data_dir()).unwrap_or_default().into_iter().find(|space| *space != profile.space);
+                    status.model_mismatch = other.map(|index| ModelMismatch { server: profile.space.id.clone(), index: index.id });
                 }
-                status.search = health.model(&server.model).cloned();
+                status.search = health.search_model().cloned();
                 status.transcription = health.speech_model().cloned();
                 status.assistant = health.assistant_model().cloned();
                 status.models = health.models;

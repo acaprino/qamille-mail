@@ -248,7 +248,7 @@ impl AccountService {
             let account_id = if let Some(old) = store.accounts.iter_mut().find(|a| {
                 a.email.eq_ignore_ascii_case(&email) && a.resolved_provider_id() == account.resolved_provider_id()
             }) {
-                old.oauth_client_id = account.oauth_client_id;
+                crate::domain::remote_sync::sign_in_with(old, account.oauth_client_id);
                 old.provider_id = "gmail".into();
                 if rename {
                     old.name = account.name;

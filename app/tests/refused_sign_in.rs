@@ -133,6 +133,7 @@ fn alone(gateway: &dyn MailGateway, account: &Account) -> Vec<(&'static str, App
         html: None,
         in_reply_to: None,
         references: vec![],
+        thread: None,
         attachments: vec![],
     };
     let mut tried = vec![

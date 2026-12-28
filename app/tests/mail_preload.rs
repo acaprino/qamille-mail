@@ -7,7 +7,9 @@ use qamille::{
         ports::*,
     },
     domain::pec::{ORIGINAL_NAME, PROVIDER, PecInfo},
-    infrastructure::{pec::PecGateway, provider_registry::ProviderRegistry, repository::MemoryRepository},
+    infrastructure::{
+        pec::PecGateway, provider_registry::ProviderRegistry, repository::MemoryRepository, sqlite_store::SqliteStoreRepository,
+    },
     model::*,
 };
 use sha2::{Digest, Sha256};
@@ -18,6 +20,9 @@ use std::{
     sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering::SeqCst}, mpsc},
     time::{Duration, Instant},
 };
+
+#[path = "support/saved_conversations.rs"]
+mod saved_conversations;
 
 struct Now;
 impl Clock for Now {
@@ -117,6 +122,8 @@ fn online(id: u64) -> Email {
 }
 
 struct App {
+    /// The folder of its archive, when it has one.
+    _archive: Option<saved_conversations::Scratch>,
     provider: Arc<Provider>,
     secrets: Arc<Secrets>,
     context: Arc<ServiceContext>,
@@ -124,11 +131,13 @@ struct App {
     generation: AtomicU64,
 }
 fn context(store: Store, mail: Arc<dyn MailGateway>, secrets: Arc<Secrets>) -> Arc<ServiceContext> {
+    context_of(Arc::new(MemoryRepository::new(store)), mail, secrets)
+}
+fn context_of(repository: Arc<dyn StoreRepository>, mail: Arc<dyn MailGateway>, secrets: Arc<Secrets>) -> Arc<ServiceContext> {
     Arc::new(ServiceContext {
         compute: Arc::new(qamille::infrastructure::fake_compute::FakeCompute::default()),
         events: Arc::new(NullSink),
-        repository: Arc::new(MemoryRepository::new(store)),
-        mail, secrets, clock: Arc::new(Now), attachments: Arc::new(Files),
+        repository, mail, secrets, clock: Arc::new(Now), attachments: Arc::new(Files),
     })
 }
 fn account(id: u32) -> Account {
@@ -136,10 +145,24 @@ fn account(id: u32) -> Account {
 }
 impl App {
     fn new(emails: Vec<Email>) -> Self {
-        let store = Store { accounts: vec![account(1)], emails: emails.into_iter().collect(), ..Default::default() };
+        Self::with(Arc::new(MemoryRepository::new(Self::store(emails))), None)
+    }
+    /// The same with the archive of the app, its lists ready.
+    fn saved(emails: Vec<Email>) -> Self {
+        let scratch = saved_conversations::Scratch::new();
+        let repository = Arc::new(SqliteStoreRepository::open(scratch.db()).unwrap());
+        saved_conversations::save(repository.as_ref(), &Self::store(emails));
+        saved_conversations::build(&repository, Now.now(), 100);
+        Self::with(repository, Some(scratch))
+    }
+    fn store(emails: Vec<Email>) -> Store {
+        Store { accounts: vec![account(1)], emails: emails.into_iter().collect(), ..Default::default() }
+    }
+    fn with(repository: Arc<dyn StoreRepository>, archive: Option<saved_conversations::Scratch>) -> Self {
         let (provider, secrets) = (Arc::new(Provider::default()), Arc::new(Secrets::default()));
-        let context = context(store, provider.clone(), secrets.clone());
-        Self { provider, secrets, mail: MailService::new(context.clone()), context, generation: AtomicU64::new(0) }
+        let context = context_of(repository, provider.clone(), secrets.clone());
+        let mail = MailService::new(context.clone());
+        Self { _archive: archive, provider, secrets, mail, context, generation: AtomicU64::new(0) }
     }
     fn rows(&self, threads: bool) -> Vec<PreloadRow> {
         rows(&self.mail, threads)
@@ -210,8 +233,12 @@ fn pu01_the_two_neighbours_are_prepared_and_opening_one_does_not_read_it_again()
 
 #[test]
 fn pu01_a_conversation_is_prepared_only_while_its_messages_are_the_ones_of_the_list() {
+    a_conversation_is_prepared_while_it_is_the_one_of_the_list(App::new);
+    a_conversation_is_prepared_while_it_is_the_one_of_the_list(App::saved);
+}
+fn a_conversation_is_prepared_while_it_is_the_one_of_the_list(app: fn(Vec<Email>) -> App) {
     let answer = Email { id: 9, date: 1_900_000_100, message_id: "m9@pec.example".into(), thread_id: "m1@pec.example".into(), ..certified(9) };
-    let app = App::new(vec![certified(1), certified(2), answer]);
+    let app = app(vec![certified(1), certified(2), answer]);
     let rows = app.rows(true);
     assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [9, 2]);
     assert!(rows.iter().all(|row| !row.members_revision.is_empty()));
@@ -343,6 +370,26 @@ fn pu03_the_click_on_a_text_being_prepared_waits_for_it_instead_of_reading_it_tw
 }
 
 #[test]
+fn pu03_the_click_still_gets_that_text_when_the_page_already_asks_for_other_neighbours() {
+    let app = App::new((1..=3).map(certified).collect());
+    let (started, reading) = mpsc::channel();
+    let (go_on, slow) = mpsc::channel::<()>();
+    *app.provider.meanwhile.lock().unwrap() = Some(Box::new(move || { started.send(()).unwrap(); slow.recv().unwrap(); }));
+    app.beside(&[2]);
+    reading.recv_timeout(Duration::from_secs(10)).unwrap();
+    std::thread::scope(|scope| {
+        let opening = scope.spawn(|| app.mail.read(2).unwrap().body_html);
+        a_moment();
+        // The message is on show before its text: the page wants the rows beside it.
+        app.beside(&[1, 3]);
+        go_on.send(()).unwrap();
+        assert_eq!(opening.join().unwrap(), app.provider.html(2));
+    });
+    assert_eq!((app.provider.opened.load(SeqCst), app.mail.preload_stats().reused), (0, 1), "read once");
+    app.prepared(3);
+}
+
+#[test]
 fn pu03_a_row_asked_again_while_it_is_read_is_kept_without_reading_it_twice() {
     let app = App::new((1..=3).map(certified).collect());
     let (started, reading) = mpsc::channel();
@@ -357,6 +404,17 @@ fn pu03_a_row_asked_again_while_it_is_read_is_kept_without_reading_it_twice() {
     app.prepared(2);
     assert_eq!((app.provider.prepared.load(SeqCst), app.mail.preload_stats().discarded), (2, 0));
     app.nothing_on_the_server();
+}
+
+#[test]
+fn pu03_a_text_that_breaks_its_reader_takes_no_room_and_stops_nothing_else() {
+    let app = App::new((1..=3).map(certified).collect());
+    *app.provider.meanwhile.lock().unwrap() = Some(Box::new(|| panic!("a text no reader expected")));
+    app.beside(&[2, 3]);
+    app.prepared(1);
+    let stats = app.mail.preload_stats();
+    assert!(stats.skipped == 1 && stats.bytes < 4096, "{stats:?}");
+    assert_eq!(app.mail.read(2).unwrap().body_html, app.provider.html(2), "opening it reads it as always");
 }
 
 /// The names of the versions are for the list of the app: indexing changes them, and the pages of an assistant go on.
@@ -446,7 +504,7 @@ fn pu03_the_tray_and_a_shortage_of_memory_free_the_neighbours_until_both_are_ove
 
 #[test]
 fn c4_five_messages_in_a_row_never_prepare_more_than_two_small_local_ones() {
-    let app = App::new([certified(1), certified(2), certified(3), certified(4), online(5)].into());
+    let app = App::saved([certified(1), certified(2), certified(3), certified(4), online(5)].into());
     app.provider.sizes.lock().unwrap().insert(3, PRELOAD_ENTRY_BYTES * 2);
     let unread: Vec<_> = app.context.read().unwrap().emails.iter().map(|email| (email.id, email.read)).collect();
     let rows = app.rows(false);

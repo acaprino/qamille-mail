@@ -12,6 +12,14 @@ export async function queueSelection(ids: number[], enqueue: (id: number) => Pro
   return null;
 }
 
+/** How the backend begins what it says of a message that may have left (`mcp_outbox`, `undo`). */
+const NOBODY_KNOWS = /^(?:Delivery (?:result is uncertain|is uncertain|claim expired)|The app closed before this action was confirmed)/;
+
+/** A failed send that nobody can tell the end of: the person checks it, and it is never sent again by itself. */
+export function mayHaveLeft(action: UndoAction): boolean {
+  return action.status === 'failed' && action.operation.kind === 'send_draft' && NOBODY_KNOWS.test(action.error ?? '');
+}
+
 export function canUndo(action: UndoAction, now: number): boolean {
   return action.status === 'pending' && action.expires_at_ms > now;
 }

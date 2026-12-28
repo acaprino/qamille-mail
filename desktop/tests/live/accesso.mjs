@@ -17,9 +17,13 @@ const arrives = (app, subject) => app.box.add(compose({ from: BRUNO, to: ALBA, s
 async function appPassword(app, name, email, password) {
   const box = withPassword(app);
   if (!(await box.isVisible())) await app.addAccount('Password per le app di Google');
-  await box.getByLabel(/^Email/).fill(email);
-  await box.getByLabel(/^Password per le app/).fill(password);
-  await app.field('Nome dell\'account', box).fill(name);
+  const form = [[box.getByLabel(/^Email/), email], [box.getByLabel(/^Password per le app/), password], [app.field('Nome dell\'account', box), name]];
+  // The window puts the focus on its first field a frame after it opens: what is being typed elsewhere at that moment lands there.
+  await until('the form holds what was typed', async () => {
+    for (const [field, value] of form) await field.fill(value);
+    for (const [field, value] of form) if ((await field.inputValue()) !== value) return false;
+    return true;
+  });
   await app.button('Collega account', box).click();
 }
 const askToRemove = async (app, email) => (await app.mailboxMenu(email, 'Rimuovi la casella…')).click();

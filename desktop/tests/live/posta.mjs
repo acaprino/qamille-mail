@@ -438,8 +438,8 @@ const steps = [
     const menu = () => windowsOf(app).then((all) => all.find((w) => w.cls === '#32768'));
     const { hwnd } = await until('the menu of Windows', menu);
     try {
-      // WM_KEYDOWN: Up goes to the last entry, «Fissa», and Enter chooses it.
-      await windows('post', hwnd, 0x100, 0x26);
+      // WM_KEYDOWN: Up goes to the last entry, «Mostra originale», then to «Crea regola…» and to «Fissa», and Enter chooses it.
+      for (let up = 0; up < 3; up++) await windows('post', hwnd, 0x100, 0x26);
       await windows('post', hwnd, 0x100, 0x0d);
       await on(app, 'Menu di Windows', 'has the star', starred);
     } finally {
@@ -719,8 +719,102 @@ const steps = [
     await panel('rovinata.png').getByText('Il file dell’immagine è danneggiato o non è leggibile.').waitFor();
     await close('rovinata.png');
   }],
-  ['Una newsletter HTML si legge, le immagini si chiedono subito e i collegamenti vanno al posto giusto', async (app) => {
-    await fresh(app, ['Listino'], { html: '<h1>Novità</h1><p><a href="https://example.invalid/listino">Il listino</a>, oppure <a href="mailto:carla.blu@example.invalid?subject=Una%20domanda">scrivi</a>.</p><img src="https://example.invalid/foto.png" width="10" height="10">' });
+  ['«Mostra originale»: intestazioni, sorgente, ricerca, il messaggio allegato e il suo file, con il fuoco che torna', async (app) => {
+    const inner = compose({ from: BRUNO, to: ALBA, subject: 'Offerta interna', body: 'Prezzo riservato.' });
+    const [id] = await fresh(app, ['Con originale'], { files: [{ name: 'offerta.eml', bytes: inner }] });
+    const panel = app.page.getByRole('dialog', { name: 'Originale del messaggio' });
+    // From the row, without opening the message: it stays unread on Gmail.
+    await answering(app, 'show_row_menu', 'original', async () => {
+      await app.row('Con originale').locator('[data-mail-open]').click({ button: 'right' });
+      await panel.waitFor();
+    });
+    await panel.getByText('Subject: Con originale').waitFor();
+    await app.button('Chiudi', panel).last().click();
+    await panel.waitFor({ state: 'hidden' });
+    await until('the row has the focus back', () => app.page.evaluate((row) => !!document.activeElement?.closest(`[data-row-id="${row}"]`), id));
+    assert.ok(!seen(app.box.one('Con originale')));
+
+    await app.open('Con originale');
+    await app.command('Mostra originale');
+    await panel.getByText('Message-ID:').waitFor();
+    assert.equal(await panel.getByText('Content-Transfer-Encoding').count(), 0, 'the headers alone');
+    await toggle('Sorgente', panel).click();
+    await panel.getByText('Content-Transfer-Encoding').waitFor();
+    await panel.getByRole('searchbox', { name: 'Cerca nell’originale' }).fill('content-transfer');
+    await app.button('Trova successivo', panel).click();
+    await panel.locator('mark').filter({ hasText: 'Content-Transfer' }).waitFor();
+    await panel.getByRole('combobox', { name: 'Quale messaggio' }).click();
+    await app.page.getByRole('option', { name: /offerta\.eml/ }).click();
+    await panel.getByText('Subject: Offerta interna').waitFor();
+    await answering(app, 'save_original', null, async (asked) => {
+      await app.button('Scarica originale .eml', panel).click();
+      assert.equal((await first(asked)).source, 1);
+    });
+    await app.page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'hidden' });
+    await until('«Altre azioni» has the focus back', () => app.button('Altre azioni sul messaggio', app.reader).evaluate((button) => button === document.activeElement));
+    await answering(app, 'open_original', { code: 'original_missing', message: 'This message has no original, neither here nor on its server' }, async () => {
+      await app.command('Mostra originale');
+      await panel.getByText('Originale non disponibile').waitFor();
+    }, { error: true });
+    await answering(app, 'export_mail', null, async (asked) => {
+      await app.button('Esporta copia ricostruita', panel).click();
+      assert.deepEqual((await first(asked)).ids, [id]);
+    });
+  }],
+  ['«Crea regola…»: l’anteprima non cambia nulla, la regola vale per la posta che arriva e per quella precedente solo dopo conferma', async (app) => {
+    const from = 'Ordini Prova <ordini.prova@example.invalid>';
+    const dialog = (name) => app.page.getByRole('dialog', { name, exact: true });
+    const rules = () => app.invoke('list_rules');
+    const inInbox = (m) => m.labels.has(inbox);
+    await fresh(app, ['Offerta di ieri'], { from });
+    await app.open('Offerta di ieri');
+    await app.command('Crea regola…');
+    const editor = dialog('Crea regola');
+    assert.equal(await app.field('Mittente', editor).inputValue(), 'ordini.prova@example.invalid');
+    await app.choose('Azione', 'Archivia', editor);
+    await app.button('Anteprima', editor).click();
+    await editor.getByText('Cambierebbero: 1.').waitFor();
+    assert.deepEqual(await rules(), [], 'a preview keeps no rule');
+    await app.button('Salva regola', editor).click();
+    const earlier = dialog('Applica alla posta precedente');
+    await earlier.getByText('Cambierebbero: 1.').waitFor();
+    await app.button('Chiudi', earlier).last().click();
+    await earlier.waitFor({ state: 'hidden' });
+    try {
+      arrives(app, 'Offerta di oggi', { from });
+      await on(app, 'Offerta di oggi', 'archived by the rule', archived, { timeout: 60000 });
+      assert.ok(inInbox(app.box.one('Offerta di ieri')), 'saving a rule leaves the earlier mail alone');
+      // The earlier mail, after a confirmation that says how many, and back again.
+      await app.section('Regole');
+      const row = app.page.getByRole('list', { name: 'Regole', exact: true });
+      await row.getByText(/Posta arrivata: riusciti 1/).waitFor();
+      const menu = async (entry) => {
+        await app.button('Azioni per la regola 1').click();
+        await app.page.getByRole('menuitem', { name: entry, exact: true }).click();
+      };
+      await menu('Applica alla posta precedente…');
+      await app.button('Applica ai messaggi in anteprima', earlier).click();
+      const question = app.page.getByRole('alertdialog').or(app.page.getByRole('dialog', { name: /^Applicare la regola/ })).last();
+      await question.getByText('Applicare la regola a 1 messaggio?').waitFor();
+      await app.button('Applica', question).click();
+      await on(app, 'Offerta di ieri', 'archived after the confirmation', archived);
+      await row.getByText(/Posta precedente: riusciti 1/).waitFor();
+      await menu('Annulla sulla posta precedente…');
+      await app.button('Annulla le modifiche').click();
+      await on(app, 'Offerta di ieri', 'back in the inbox', inInbox);
+      await row.getByText(/Posta precedente: annullati 1/).waitFor();
+      // Off, it leaves the mail that arrives alone.
+      await app.page.getByRole('switch', { name: 'Regola 1 attiva' }).press('Space');
+      await until('the rule is off', async () => !(await rules())[0].enabled);
+      await app.folder('Posta in arrivo');
+      await fresh(app, ['Offerta a regola spenta'], { from });
+    } finally {
+      for (const { id, revision } of await rules()) await app.invoke('delete_rule', { id, revision });
+    }
+  }],
+  ['Una newsletter HTML si legge, le immagini aspettano «Carica immagini» e i collegamenti vanno al posto giusto', async (app) => {
+    await fresh(app, ['Listino'], { html: '<h1>Novità</h1><p><a href="https://example.invalid/listino?id=1&amp;utm_source=x&amp;id=2#prezzi">Il listino</a>, oppure <a href="mailto:carla.blu@example.invalid?subject=Una%20domanda">scrivi</a>.</p><img src="https://example.invalid/foto.png" width="10" height="10">' });
     const pictures = [];
     const spy = (request) => { if (request.url() === 'https://example.invalid/foto.png') pictures.push(request); };
     // A picture the message's own policy stops is announced by DevTools all the same.
@@ -731,11 +825,32 @@ const steps = [
       const body = app.page.frameLocator('iframe[title="Contenuto del messaggio"]');
       await body.getByRole('heading', { name: 'Novità' }).waitFor();
       // The name does not exist: a picture that was let out fails for that.
-      await until('the picture is asked without a click', () => pictures.some((request) => request.failure() && !stopped(request)));
+      const letOut = () => pictures.some((request) => request.failure() && !stopped(request));
+      const load = app.button('Carica immagini', app.reader);
+      await load.waitFor();
+      await app.page.waitForTimeout(1500);
+      assert.equal(letOut(), false, 'a new profile asks nothing of the web before the person does');
+      await load.click();
+      await until('the picture is asked with «Carica immagini»', letOut);
+      await load.waitFor({ state: 'hidden' });
+      // The next opening is protected again.
+      await app.open('Benvenuta in studio');
+      pictures.length = 0;
+      await app.open('Listino');
+      await load.waitFor();
+      assert.equal(letOut(), false, 'the permission ended with the first opening');
       await answering(app, 'open_link', null, async (asked) => {
         await body.getByRole('link', { name: 'Il listino' }).click();
-        assert.equal((await first(asked)).url, 'https://example.invalid/listino');
+        assert.equal((await first(asked)).url, 'https://example.invalid/listino?id=1&id=2#prezzi');
       });
+      // The menu is Windows': the answer stands for the entry chosen.
+      for (const [choice, address] of [['copy', 'https://example.invalid/listino?id=1&id=2#prezzi'], ['copy-original', 'https://example.invalid/listino?id=1&utm_source=x&id=2#prezzi']]) {
+        await answering(app, 'show_row_menu', choice, async (asked) => {
+          await body.getByRole('link', { name: 'Il listino' }).click({ button: 'right' });
+          assert.deepEqual((await first(asked)).items.map((item) => item.value), ['open', 'copy', null, 'open-original', 'copy-original']);
+          await until(`${choice} in the clipboard`, async () => (await app.clipboard()) === address);
+        });
+      }
       await body.getByRole('link', { name: 'scrivi' }).click();
       await until('a message about the question', async () => await app.field('Oggetto', app.composer).inputValue() === 'Una domanda');
       await app.composer.getByText(/carla\.blu@example\.invalid|Carla Blu/).first().waitFor();

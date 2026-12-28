@@ -70,6 +70,12 @@ impl From<std::io::Error> for AppError {
     }
 }
 
+impl From<crate::domain::emails::Unreadable> for AppError {
+    fn from(error: crate::domain::emails::Unreadable) -> Self {
+        Self::storage(error.0)
+    }
+}
+
 impl From<serde_json::Error> for AppError {
     fn from(error: serde_json::Error) -> Self {
         Self::storage(error.to_string())

@@ -1,15 +1,20 @@
 //! One mailbox seen through IMAP and through the Gmail API at once (G01), beside mailboxes of other kinds (G02) and
-//! without a second notice (G03). IMAP and SMTP are the app's own, with TLS, against the Google of the tests; every
-//! message is made up. On Windows the same connections would trust only certificates of the computer, so this is for
-//! Linux, where a certificate made here can be trusted by one process.
+//! without a second notice (G03), and the measures of G01 again once the mailbox has moved (G24). IMAP and SMTP are the
+//! app's own, with TLS, against the Google of the tests; every message is made up. For Linux only: see support/alone.rs.
 #![cfg(target_os = "linux")]
+#[path = "support/alone.rs"]
+mod process;
 #[path = "support/google.rs"]
 mod google;
 
 use google::Google;
 use qamille::{
-    application::{AppResult, ServiceContext, drafts::DraftService, events::AppEvent, history, indexing_ports::IndexSource, mail::MailService, ports::*},
-    domain::pec::{PecKind, PecState},
+    application::{
+        AppResult, ServiceContext,
+        account_worker::{CommitOutcome, WorkerRegistry},
+        drafts::DraftService, events::AppEvent, history, indexing_ports::IndexSource, mail::MailService, mail_sync::MailSyncService, ports::*,
+    },
+    domain::{pec::{PecKind, PecState}, remote_sync::Transport},
     infrastructure::{
         mail,
         provider_registry::ProviderRegistry,
@@ -22,55 +27,18 @@ use qamille::{
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
-    io::Write,
-    path::{Path, PathBuf},
-    process::Command,
+    path::PathBuf,
     sync::{Arc, Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
-const ALONE: &str = "QAMILLE_GMAIL_SHARED_ALONE";
 const CLIENT: &str = "300-test.apps.googleusercontent.com";
 const FULL: &str = "https://mail.google.com/";
 const PASSWORD: &str = "abcdefghijklmnop";
 
-/// Runs `test` in a process of its own, that trusts the certificate of the Google it talks to and has its own data.
+/// `test` in a process of its own, with a mailbox that both protocols open.
 fn alone(name: &str, test: fn(&Bench)) {
-    if std::env::var(ALONE).is_ok_and(|running| running == name) {
-        return test(&Bench::new());
-    }
-    let root = std::env::temp_dir().join(format!("qamille-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    certificates(&root);
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--nocapture"])
-        .env(ALONE, name)
-        .env("QAMILLE_DATA", &root)
-        .env("SSL_CERT_FILE", root.join("ca.pem"))
-        .env_remove("SSL_CERT_DIR")
-        .output()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(&root);
-    let said = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{}\n{said}", String::from_utf8_lossy(&output.stdout));
-    // Written straight to the console: the figures are the point of G01, and a test that passes hides its output.
-    for line in said.lines().filter(|line| line.starts_with("G0")) {
-        let _ = writeln!(std::io::stderr(), "{line}");
-    }
-}
-
-/// An authority nobody else trusts, and a certificate of this computer signed by it.
-fn certificates(root: &Path) {
-    std::fs::write(root.join("leaf.cnf"), "subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n").unwrap();
-    let key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"];
-    let run = |arguments: &[&str]| {
-        let output = Command::new("openssl").args(arguments).current_dir(root).output().expect("openssl makes the certificate of the tests");
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    };
-    run(&[&["req", "-x509"], &key[..], &["-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj", "/CN=Qamille tests", "-addext", "keyUsage=critical,keyCertSign"]].concat());
-    run(&[&["req"], &key[..], &["-keyout", "leaf.key", "-out", "leaf.csr", "-subj", "/CN=localhost"]].concat());
-    run(&["x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2", "-extfile", "leaf.cnf", "-out", "leaf.pem"]);
+    process::alone(name, || test(&Bench::new()));
 }
 
 struct Bench {
@@ -80,8 +48,8 @@ struct Bench {
 impl Bench {
     fn new() -> Self {
         let root = PathBuf::from(std::env::var_os("QAMILLE_DATA").unwrap());
-        let file = |name: &str| root.join(name).to_str().unwrap().to_owned();
-        let google = Google::start(&["--key", &file("leaf.key"), "--cert", &file("leaf.pem")]);
+        let [key, certificate] = process::certificate().unwrap().map(|file| file.to_str().unwrap().to_owned());
+        let google = Google::start(&["--key", &key, "--cert", &certificate]);
         oauth::use_test_google(&format!("https://localhost:{}", google.port("https")));
         google.order(json!({"do": "client", "id": CLIENT, "secret": "", "project": "300"}));
         Self { root, google }
@@ -311,6 +279,47 @@ fn fifty_thousand_messages_are_the_same_through_imap_and_the_api() {
         let fatture: Vec<_> = folders.iter().filter(|folder| folder.name == "Fatture").cloned().collect();
         assert_eq!(registry.inventory_total(&account, &fatture, &going).unwrap(), Some(1000));
         assert!(changes(&bench.state()).is_empty());
+
+        // G24: the same mailbox moves to the API, and the same measures are taken again.
+        let known = |app: &App| app.emails(&account).iter().map(|email| (email.id, email.remote_global_id, email.read, email.starred)).collect::<BTreeSet<_>>();
+        let before = known(&app);
+        let cost = |state: &Value| {
+            let requests = state["requests"].as_array().unwrap();
+            (requests.len(), requests.iter().map(|request| request["units"].as_u64().unwrap()).sum::<u64>())
+        };
+        // The first page of a computer that has nothing yet.
+        let mut moved = account.clone();
+        moved.remote.transport = Transport::Identities;
+        let cold = App::new(bench, vec![moved.clone()]);
+        let (bytes_before, started) = (bench.api_bytes(), Instant::now());
+        assert_eq!(cold.sync(&moved), 25);
+        let (took, state) = (started.elapsed(), bench.state());
+        eprintln!("G24 first page over the API: 25 messages, {} ms, {:?} requests and units, {} bytes counted", took.as_millis(), cost(&state), bench.api_bytes() - bytes_before);
+        assert!(commands(&state).is_empty());
+
+        let started = Instant::now();
+        app.mail.move_to(account.id, Transport::Identities).unwrap();
+        let (took, state) = (started.elapsed(), bench.state());
+        eprintln!("G24 the passage: {} ms, {:?} requests and units, {} IMAP commands", took.as_millis(), cost(&state), commands(&state).len());
+        assert!(changes(&state).is_empty());
+        let (imap_before, bytes_before, started) = (bench.imap_bytes(), bench.api_bytes(), Instant::now());
+        assert_eq!(app.sync(&account), 0);
+        let (took, state) = (started.elapsed(), bench.state());
+        eprintln!("G24 first look over the API: {} ms, {:?} requests and units, {} bytes counted", took.as_millis(), cost(&state), bench.api_bytes() - bytes_before);
+        assert_eq!(known(&app), before, "the same rows, with what they had");
+        bench.google.order(json!({"do": "arrive", "email": account.email, "subject": "Arrivato dopo"}));
+        let started = Instant::now();
+        assert_eq!(app.sync(&account), 1);
+        app.email(&account, "Arrivato dopo");
+        eprintln!("G24 arrival over the API: in the list {} ms after the notice, {:?} requests and units", started.elapsed().as_millis(), cost(&bench.state()));
+        // The labels of what is here first, then the headers of the others, until the share of a minute is spent.
+        let started = Instant::now();
+        while app.mail.backfill(account.id).unwrap() {}
+        let own = app.context.read().unwrap().account(account.id).unwrap().clone();
+        eprintln!("G24 older mail, the share of a minute: {} of {} messages, {} ms, {:?} requests and units, {} MB at most", own.history.fetched, own.history.total, started.elapsed().as_millis(), cost(&bench.state()), memory());
+        assert!(own.history.fetched > 26 && !own.remote.inventory.complete && app.emails(&account).len() > 27);
+        assert!(app.emails(&account).iter().all(|email| ids.contains(&email.remote_global_id.unwrap()) || email.subject == "Arrivato dopo"));
+        assert_eq!(bench.imap_bytes(), imap_before, "IMAP is not asked any more");
     });
 }
 
@@ -412,9 +421,9 @@ fn comparing_over_the_api_announces_and_changes_nothing() {
         // What the comparison sees of every message: identifier, unread, starred.
         let compared = || -> BTreeSet<(u64, bool, bool)> {
             let ids: Vec<String> = listed(&api, &account, "").iter().map(|id| format!("{id:x}")).collect();
-            let found = api.headers(&Call::long(&account), &ids, &["Subject"]).unwrap();
-            ids.iter().zip(found).map(|(id, message)| {
-                let message = message.unwrap();
+            let mut found = Vec::new();
+            api.headers(&Call::long(&account), &ids, &["Subject"], &mut |at, message| found.push((&ids[at], message.unwrap()))).unwrap();
+            found.into_iter().map(|(id, message)| {
                 let has = |label: &str| message["labelIds"].as_array().into_iter().flatten().any(|one| one == label);
                 (u64::from_str_radix(id, 16).unwrap(), has("UNREAD"), has("STARRED"))
             }).collect()
@@ -485,5 +494,103 @@ fn a_message_the_history_reads_first_is_announced_by_the_next_sync() {
         assert_eq!(arrivals(), [vec![email.id]]);
         app.sync(&account);
         assert!(arrivals().is_empty(), "announced once");
+    });
+}
+
+// ---- G12 ----
+
+struct NoOutcome;
+impl CommitOutcome for NoOutcome {
+    fn commit_finished(&self, _: &[u64], _: &AppResult<()>) {}
+}
+
+/// Qamille while it is open, and what the Google of the tests has seen of it.
+struct Live<'a> {
+    bench: &'a Bench,
+    sync: MailSyncService,
+    requests: usize,
+    history: usize,
+    held: u64,
+    imap: Vec<String>,
+}
+impl Live<'_> {
+    fn step(&mut self) {
+        self.sync.step(Duration::from_millis(20)).unwrap();
+        let state = self.bench.state();
+        let requests = state["requests"].as_array().unwrap();
+        self.requests += requests.len();
+        self.history += requests.iter().filter(|request| request["method"] == "history.list").count();
+        self.imap.extend(commands(&state));
+        self.held = state["held"].as_u64().unwrap();
+    }
+    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let started = Instant::now();
+        while !done(self) {
+            assert!(started.elapsed() < Duration::from_secs(20), "{what}");
+            self.step();
+        }
+    }
+    /// Until nothing has been asked of the Gmail API for half a second.
+    fn settle(&mut self) {
+        let (mut last, mut since) = (self.requests, Instant::now());
+        while since.elapsed() < Duration::from_millis(500) {
+            self.step();
+            if self.requests != last {
+                (last, since) = (self.requests, Instant::now());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_burst_of_notices_is_one_reading_at_a_time_and_imap_only_rings() {
+    alone("a_burst_of_notices_is_one_reading_at_a_time_and_imap_only_rings", |bench| {
+        let mut account = bench.with_google(1, "alba@example.invalid");
+        account.remote.transport = Transport::Identities;
+        let arrive = |subject: &str, labels: &[&str]| bench.google.order(json!({"do": "arrive", "email": account.email, "subject": subject, "labels": labels}));
+        arrive("Primo", &["\\Inbox"]);
+        arrive("Archiviato", &[]);
+        let app = App::new(bench, vec![account.clone()]);
+        let workers = WorkerRegistry::new(app.mail.clone(), DraftService::new(app.context.clone()), app.context.clone(), app.events.clone(), Arc::new(NoOutcome));
+        let sync = MailSyncService::new(app.context.clone(), Arc::new(workers));
+        let mut live = Live { bench, sync, requests: 0, history: 0, held: 0, imap: Vec::new() };
+        let here = || app.emails(&account).len();
+        live.until("IDLE is open", |live| live.imap.iter().any(|line| line.contains("IDLE")));
+        live.until("the inventory ends", |_| app.context.read().unwrap().account(account.id).unwrap().remote.inventory.complete);
+        live.settle();
+        assert_eq!(here(), 2);
+        app.events.take();
+
+        // Ten messages at once, and one more while the first reading is on its way.
+        live.history = 0;
+        bench.google.order(json!({"do": "fail", "method": "history.list", "email": account.email, "hold": true}));
+        (0..10).for_each(|number| drop(arrive(&format!("Insieme {number}"), &["\\Inbox"])));
+        live.until("the first notice is heard", |live| live.held == 1);
+        arrive("Durante", &["\\Inbox"]);
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(300) {
+            live.step();
+        }
+        assert_eq!(live.history, 1, "one reading at a time");
+        bench.google.order(json!({"do": "release"}));
+        live.until("everything is here", |_| here() == 13);
+        live.settle();
+        assert!(live.history <= 3, "{} readings", live.history);
+        let mut announced: Vec<u64> = app.events.take().into_iter().filter_map(|event| if let AppEvent::MailArrived { ids, .. } = event { Some(ids) } else { None }).flatten().collect();
+        let count = announced.len();
+        announced.sort_unstable();
+        announced.dedup();
+        assert_eq!((count, announced.len()), (11, 11), "each one is announced once");
+
+        // IDLE listens to the Inbox alone: what happens elsewhere comes with the next look.
+        live.history = 0;
+        bench.google.order(json!({"do": "relabel", "email": account.email, "subject": "Archiviato", "add": ["STARRED"]}));
+        live.settle();
+        assert_eq!(live.history, 0);
+        app.sync(&account);
+        assert!(app.email(&account, "Archiviato").starred);
+
+        assert!(!live.imap.iter().any(|line| [" FETCH", " SEARCH", " STORE ", " COPY ", " MOVE ", " APPEND "].iter().any(|command| line.contains(command))), "{:?}", live.imap);
+        assert!(bench.state()["problems"].as_array().unwrap().is_empty());
     });
 }

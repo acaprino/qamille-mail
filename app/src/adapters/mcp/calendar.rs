@@ -2017,7 +2017,7 @@ fn stage_projection(
     let mut reserved = if needed == 0 {
         Vec::new()
     } else {
-        context.update_emails(&[], |store| {
+        context.update(|store| {
             Ok((0..needed).map(|_| store.new_id()).collect::<Vec<_>>())
         })?
     }.into_iter();
@@ -2051,7 +2051,7 @@ fn finish_projection(file: &mut StateFile, context: &ServiceContext) -> AppResul
     let removed: HashSet<u64> = batch.removals.iter()
         .filter_map(|key| file.state.remote.get(key).map(|p| p.local_id)).collect();
     let mut changed: BTreeMap<u64, Event> = batch.events.into_iter().map(|e| (e.id, e)).collect();
-    context.update_emails(&[], |store| {
+    context.update(|store| {
         store.events.retain_mut(|event| {
             if removed.contains(&event.id) {
                 return false;

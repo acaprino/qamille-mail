@@ -2,8 +2,8 @@
 // state, and how the results are ordered; and, behind «Altri filtri», the subject, the text, who is in Cc, the account, the
 // label and the category. Every field is there at once; Enter or «Applica» writes them all into the query (the operators
 // from:, to:, on:, between:, around:, has:, filename:, type:, in:, is:, subject:, body:, cc:, account:, label:, category:),
-// and an empty field takes its operator out. Several people in «Da» or «A», separated by commas, become one OR group. The
-// query stays the one source: this only reads it when it opens and writes it when it applies.
+// and an emptied field takes its operator out. Several people in «Da» or «A», separated by commas, become one OR group. The
+// query stays the one source: this only reads it when it opens and writes what changed when it applies.
 import { useEffect, useRef, useState } from 'react';
 import { tr } from '../lib/i18n';
 import {
@@ -84,27 +84,33 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
   const radiusOk = Number.isInteger(Number(radius)) && Number(radius) >= 0 && Number(radius) <= 365;
   const valid = (when !== 'between' || (!!day && !!end && day <= end)) && (when !== 'around' || radiusOk) && (attachment !== 'type' || !!attachmentValue);
 
-  // The people as they were when the form opened: a field left alone leaves its filter (an OR group of it included) as it is.
-  const fromAtOpen = useRef(from);
-  const toAtOpen = useRef(to);
+  // The fields as they were when the form opened: one left alone leaves its filter as it is, also where the form shows only a
+  // part of it (an OR, two filters of the same name, «has:document»).
+  const fields = { from, to, when, day, end, radius, attachment, attachmentValue, folder, state, subject, body, cc, account, label, category };
+  const atOpen = useRef(fields);
+  const changed = (...names: (keyof typeof fields)[]) => names.some((name) => fields[name] !== atOpen.current[name]);
 
   function compose() {
     let result = query;
-    if (from !== fromAtOpen.current) result = withPeople(result, 'from', from.split(','));
-    if (to !== toAtOpen.current) result = withPeople(result, 'to', to.split(','));
-    result = withSearchDates(result, { when, day, end, radius }, todayISO(zone));
-    for (const op of ['has', 'filename', 'type']) result = withSearchFilter(result, op, '');
-    if (attachment === 'has') result = withSearchFilter(result, 'has', 'attachment');
-    else if (attachment === 'filename') result = withSearchFilter(result, 'filename', attachmentValue);
-    else if (attachment === 'type') result = withSearchFilter(result, 'type', attachmentValue);
-    result = withSearchFilter(result, 'in', folder === ANY ? '' : folder);
-    result = withSearchFilter(result, 'is', state === ANY ? '' : state);
-    result = withSearchFilter(result, 'subject', subject);
-    result = withSearchFilter(result, 'body', body);
-    result = withSearchFilter(result, 'cc', cc);
-    result = withSearchFilter(result, 'account', account === ANY ? '' : account);
-    result = withSearchFilter(result, 'label', label);
-    result = withSearchFilter(result, 'category', category === ANY ? '' : category);
+    const write = (name: keyof typeof fields, operator: string, value: string) => {
+      if (changed(name)) result = withSearchFilter(result, operator, value);
+    };
+    const chosen = (value: string) => (value === ANY ? '' : value);
+    if (changed('from')) result = withPeople(result, 'from', from.split(','));
+    if (changed('to')) result = withPeople(result, 'to', to.split(','));
+    if (changed('when', 'day', 'end', 'radius')) result = withSearchDates(result, { when, day, end, radius }, todayISO(zone));
+    if (changed('attachment', 'attachmentValue')) {
+      for (const op of ['has', 'filename', 'type']) result = withSearchFilter(result, op, '');
+      if (attachment !== ANY) result = withSearchFilter(result, attachment, attachment === 'has' ? 'attachment' : attachmentValue);
+    }
+    write('folder', 'in', chosen(folder));
+    write('state', 'is', chosen(state));
+    write('subject', 'subject', subject);
+    write('body', 'body', body);
+    write('cc', 'cc', cc);
+    write('account', 'account', chosen(account));
+    write('label', 'label', label);
+    write('category', 'category', chosen(category));
     return result;
   }
 

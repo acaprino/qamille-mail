@@ -165,6 +165,7 @@ fn next_deadline_is_the_earliest_across_snooze_reminder_send_and_outbox() {
                 owner_pid: None,
                 requires_mcp_send: false,
                 source_profile: None,
+                attempt: None,
             });
             Ok(())
         })
@@ -201,6 +202,7 @@ fn an_interrupted_send_owns_a_recovery_deadline_in_an_idle_workspace() {
             owner_pid: Some(1),
             requires_mcp_send: false,
             source_profile: None,
+            attempt: None,
         });
         Ok(())
     }).unwrap();

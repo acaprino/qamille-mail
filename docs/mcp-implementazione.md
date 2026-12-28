@@ -19,7 +19,7 @@ Per usare lo stesso archivio da un `qamille-mcp.exe` installato altrove, imposta
 | Area | Implementazione |
 | --- | --- |
 | Protocollo e accesso | Trasporto stdio limitato a 1 MiB per richiesta, negoziazione legacy e richieste moderne, catalogo paginato, validazione input, risultati strutturati, profili, isolamento account, risorse con handle, registro metadati e job oltre 10 secondi. |
-| Posta e bozze | Ricerca locale/remota/semantica con copertura, lettura e thread, allegati, export EML/MBOX, etichette reali Gmail, firme, risposte/inoltri, Ccn, revisioni, bozze cloud e rilevamento dei conflitti. |
+| Posta e bozze | Ricerca locale/remota/semantica con copertura (`meta.searched` conta i messaggi entro il perimetro, quelli cercati per parole e quelli confrontati per significato), lettura e thread, allegati, export EML/MBOX, etichette reali Gmail, firme, risposte/inoltri, Ccn, revisioni, bozze cloud e rilevamento dei conflitti. |
 | Invio | Outbox durevole comune a desktop e MCP, messaggio e allegati congelati all'accodamento, chiavi di idempotenza, claim tra processi, programmazione, annullamento, controllo delle revoche, invio della bozza Gmail tramite il provider e stati incerti distinti dagli invii riusciti. |
 | Calendario | Calendari locali e Google, lo stesso consenso della posta, cache/sync e proiezione desktop, eventi con ETag, invitati/RSVP/Meet, disponibilità con orari lavorativi e margini, ricorrenze Google, import/export ICS con file gestiti. |
 | Meeting e attività | Lettura/ricerca di fonti e trascrizioni versionate, note con revisioni, elaborazione/import/export di audio salvato, job, attività locali da fonti e preferenze con recupero delle modifiche interrotte. Nessuna inizializzazione del microfono nel runtime MCP. |

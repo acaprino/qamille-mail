@@ -12,11 +12,12 @@ export function MessageBody({ email, dark, notify }: {
   dark: boolean;
   notify: (message: string, error?: boolean) => void;
 }) {
-  return email.body_html ? (
-    <MessageHtml key={`${email.account_id}:${email.id}`} html={email.body_html} source={{ emailId: email.id }} notify={notify} dark={dark} />
-  ) : (
+  const text = (
     <article className="message-body selectable">{email.body}</article>
   );
+  return email.body_html ? (
+    <MessageHtml key={`${email.account_id}:${email.id}`} html={email.body_html} text={text} source={{ emailId: email.id }} notify={notify} dark={dark} />
+  ) : text;
 }
 
 export function MessageAttachments({ files, currentId, onOpen }: {

@@ -208,8 +208,8 @@
       </div>
       <p id="embedding-last-error" class="note note-warn" role="status" hidden></p>
       <ul class="callout facts">
-        <li><strong><span id="embedding-dim">256</span> valori per vettore, sempre.</strong> È la misura dell'indice di ogni app.</li>
-        <li><strong>Il server prova il modello prima di salvare.</strong> Se restituisce un altro numero di valori lo rifiuta, e non cambia nulla.</li>
+        <li><strong><span id="embedding-dim">256</span> valori per vettore.</strong> <span id="embedding-v1">Va bene per tutte le app, anche quelle non aggiornate.</span></li>
+        <li><strong>Il server prova il modello prima di salvare.</strong> Se restituisce un numero di valori diverso da quello scritto lo rifiuta, e non cambia nulla.</li>
         <li><strong>Cambiare modello fa reindicizzare ogni app.</strong> Lo propone l'app stessa, e intanto cerca solo per parole.</li>
       </ul>
       <form id="embedding-form" class="sheet" autocomplete="off">
@@ -230,6 +230,15 @@
           <label class="field">Modello
             <input id="embedding-model" type="text" maxlength="40" spellcheck="false" autocapitalize="none" placeholder="embeddinggemma">
           </label>
+          <label class="field">Valori per vettore <span class="optional">quelli che il modello restituisce</span>
+            <input id="embedding-dimensions" type="number" min="1" max="4096" step="1" inputmode="numeric" placeholder="256">
+          </label>
+          <label class="field">Prompt della domanda <span class="optional">facoltativo, con {text}</span>
+            <input id="embedding-query-template" type="text" maxlength="500" spellcheck="false" autocapitalize="none" placeholder="task: search result | query: {text}">
+          </label>
+          <label class="field">Prompt del documento <span class="optional">facoltativo, con {title} e {text}</span>
+            <input id="embedding-document-template" type="text" maxlength="500" spellcheck="false" autocapitalize="none" placeholder="title: {title} | text: {text}">
+          </label>
           <div class="field-group">
             <label class="field">Chiave API <span class="optional">facoltativa</span>
               <input id="embedding-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="embedding-key-hint">
@@ -243,6 +252,7 @@
         <div id="embedding-warning" class="callout callout-warn" role="status" hidden>
           <p><strong>Stai per cambiare modello o indirizzo: se i vettori cambiano, ogni app chiederà di reindicizzare la posta.</strong></p>
           <p>Finché non lo fa, in quell'app la ricerca per significato resta ferma; quella per parole continua. Con un modello di solo testo le immagini non si cercano per significato.</p>
+          <p>Le app non aggiornate leggono solo vettori da 256 valori con i prompt predefiniti: con altre scelte cercano per parole.</p>
         </div>
         <div class="form-foot">
           <div class="actions">

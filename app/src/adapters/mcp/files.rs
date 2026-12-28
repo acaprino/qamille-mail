@@ -327,8 +327,8 @@ pub(super) fn cleanup(repository: &dyn crate::application::ports::StoreRepositor
 }
 
 fn cleanup_at(managed: &Path, store: &Store, now: i64) -> AppResult<()> {
-    let references = store.emails.iter()
-        .flat_map(|email| email.attachments.iter().filter_map(|file| file.path.as_deref()))
+    let files = store.emails.files(None)?;
+    let references = files.iter().map(|file| file.path.as_str())
         .chain(store.drafts.iter().flat_map(|draft| draft.attachments.iter().map(String::as_str)))
         .chain(store.outbox.iter().flat_map(|item| item.draft.attachments.iter().map(String::as_str)))
         .chain(store.meetings.iter().filter_map(|meeting| meeting.audio_path.as_deref()));

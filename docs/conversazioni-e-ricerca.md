@@ -46,18 +46,28 @@ dell’account.
   la posta è organizzata per conversazioni. Per un allegato mostra il nome del file.
   Puoi poi espandere lo scambio. Le risposte aggiunte per contesto restano distinte
   dai risultati della ricerca.
+- **Guarda da dove viene una risposta.** Il menu **Fonti** dell'assistente elenca i
+  messaggi trovati. Sotto «Stessa conversazione» ci sono quelli letti per capire lo
+  scambio. Sotto «Non letta» quelli rimasti fuori per limiti di spazio del servizio.
+  Se una parte della posta non era ricercabile, la risposta lo dice.
 - **Salva i filtri.** Per ritrovare le PEC da leggere, scegli le caselle PEC e
   cerca `in:inbox is:unread`. Usa [Salva ricerca](posta-uso-quotidiano.md#4-salvare-una-ricerca)
   per riaprire la vista aggiornata dalla barra laterale.
 - **Controlla la data.** L'assistente mostra le fonti in ordine cronologico e distingue
   proposta, modifica e conferma. Se due fonti si contraddicono, puoi aprirle entrambe.
   Una mail successiva sulla data dei lavori, da sola, non cambia l'importo.
-- **Decidi se usare le sintesi.** Le sintesi automatiche delle conversazioni sono
-  facoltative e disattivate all'inizio. Attivandole autorizzi un'elaborazione in
-  background con il servizio AI configurato, che può consumare credito. Aiutano a
-  ritrovare un argomento. Le citazioni rimandano sempre agli originali. Se disattivi
-  la funzione, Qamille elimina le sintesi automatiche e i loro vettori e conserva
-  gli indici dei messaggi.
+- **Confronta posta e riunioni.** Nella domanda nomina la riunione, per esempio
+  «Quale sconto abbiamo proposto in riunione per il preventivo PRV-418?». L'assistente
+  legge anche appunti, trascrizioni e verbali delle riunioni incluse nella ricerca.
+  Se una fonte viene corretta o esclusa mentre scrive, ricomincia da ciò che resta.
+- **Decidi se usare i riassunti.** Si accendono per ogni account in **Impostazioni →
+  Assistente → Riassunti delle conversazioni** e all'inizio sono spenti. La pagina
+  dice quale servizio riceve il testo e quante richieste può fare al giorno, perché
+  possono consumare credito. Di una conversazione lunga il servizio legge gli ultimi
+  40 messaggi. I riassunti aiutano l'assistente a ritrovare un argomento e si leggono
+  sopra il messaggio aperto. Le citazioni rimandano sempre agli originali. Puoi
+  metterli in pausa. Se li spegni, Qamille li elimina con i loro vettori e conserva
+  gli indici dei messaggi. Se cambi servizio, chiede di nuovo prima di inviare altro.
 
 ## Che cosa funziona senza server
 
@@ -81,9 +91,12 @@ i due vettori devono appartenere allo stesso spazio.
 
 - Cambiare etichetta, leggere, archiviare o riunire due conversazioni conserva gli
   embedding validi. Una nuova risposta richiede di indicizzare solo i contenuti nuovi.
-- Quando cambia la rappresentazione numerica, Qamille avvisa e propone di ricostruire
-  la parte interessata dell'indice. Puoi continuare a cercare per parole. Cambiare
-  soltanto il modello che scrive le risposte lascia intatti i vettori della posta.
+- Quando cambia la rappresentazione numerica, Qamille avvisa in **Impostazioni →
+  Ricerca** e dice quante email sono da rifare. Decidi tu quando premere
+  **Reindicizza**. Fino ad allora cerchi per parole. Cambiare soltanto il modello che
+  scrive le risposte lascia intatti i vettori della posta.
+- Se una parte dell'indice non è leggibile, la stessa pagina lo segnala.
+  **Reindicizza** rifà solo le email interessate.
 - Trasferendo Qamille, conserva [tutta la cartella dei dati](portable.md).
   Un cambio di computer con lo stesso servizio compatibile mantiene gli indici validi.
 
@@ -101,10 +114,11 @@ aspetta che si chiuda e riparte al primo avvio di Qamille successivo.
 
 ## Dove vanno i dati
 
-Archivio, indici, collegamenti e sintesi salvate rimangono sul dispositivo. Trattali
+Archivio, indici, collegamenti e riassunti salvati rimangono sul dispositivo. Trattali
 come la posta stessa. Per calcolare i vettori, il server configurato riceve le parti
 da elaborare e il testo delle ricerche per significato. Per rispondere, il servizio AI
-riceve la domanda e i passaggi selezionati. Un agente collegato tramite MCP può
+riceve la domanda e i passaggi selezionati. Con i riassunti accesi riceve anche il
+testo delle conversazioni degli ultimi 90 giorni, tranne la posta certificata. Un agente collegato tramite MCP può
 consultare soltanto le fonti concesse al suo profilo.
 
 [Indicizzazione e spazio](indicizzazione-completa.md) · [Server sul PC](server-sul-pc.md) ·

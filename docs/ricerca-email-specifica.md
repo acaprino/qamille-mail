@@ -88,7 +88,7 @@ Le parole libere cercano in oggetto, mittente, destinatari, corpo, etichette, no
 
 “Quando” offre **Giorno preciso**, **Intervallo**, **Intorno a una data**, **Periodo recente**. Il selettore recente contiene “Oggi”, “Ieri”, “Ultimi 7 giorni” e “Mese scorso”. “Ultimi 7 giorni” significa oggi e i sei giorni di calendario precedenti; il riepilogo mostra sempre le date risolte. Non viene confuso con la durata mobile di `newer_than:7d`.
 
-La sintassi canonica usa `AAAA-MM-GG`. Resta valida anche `AAAA/MM/GG`, già accettata dal parser. Il formato regionale (sezione 2.8) decide l’ordine della forma breve e la visualizzazione: con `it-IT` si accetta `GG/MM/AAAA` e si visualizza “15 ottobre 2026”. La forma breve diventa canonica prima di salvare o copiare la query, così una ricerca salvata non cambia significato se cambia il formato. Una data senza anno o ambigua non genera un filtro nascosto: il sistema presenta la data completa proposta da selezionare. Un intervallo invertito o impossibile resta evidenziato, con un’azione per correggerlo.
+La sintassi canonica usa `AAAA-MM-GG`. Resta valida anche `AAAA/MM/GG`, già accettata dal parser, con una o due cifre per mese e giorno. Il formato regionale (sezione 2.8) decide l’ordine della forma breve e la visualizzazione: con `it-IT` si accetta `GG/MM/AAAA` e si visualizza “15 ottobre 2026”. Solo con `en-US` la forma breve comincia dal mese. La forma breve diventa canonica prima di salvare o copiare la query, così una ricerca salvata non cambia significato se cambia il formato. Una data senza anno o ambigua non genera un filtro nascosto: il sistema presenta la data completa proposta da selezionare. Un intervallo invertito o impossibile resta evidenziato, con un’azione per correggerlo.
 
 Per compatibilità con il parser esistente, le durate di `newer_than:` e `older_than:` accettano anche `w`, `m`, `y`, rispettivamente 7, 30 e 365 giorni. Il menu distingue “ultimi 30 giorni” da “mese scorso”, che è un mese di calendario.
 
@@ -159,7 +159,7 @@ La nuova grammatica conserva ciò che oggi funziona, salvo i cambiamenti elencat
 | Sintassi attuale | Oggi | Nuova regola |
 | --- | --- | --- |
 | `tag:`, `folder:` | Equivalenti di `label:` e `in:`. | Restano alias. |
-| `in:` con un altro nome di cartella | Confronta il nome della cartella locale. | Resta valido per le cartelle esistenti; un nome inesistente è un errore visibile. |
+| `in:` con un altro nome di cartella | Confronta il nome della cartella locale. | Resta valido per le cartelle esistenti e per quelle che una ricerca salvata nomina, anche se vuote; un altro nome è un errore visibile. |
 | `has:document`, `has:spreadsheet`, `has:presentation`, `has:reminder` | Filtri attivi. | Restano validi. |
 | `is:unreplied`, `is:done`, `is:task` | Filtri attivi. | Restano validi. |
 | `before:` e `after:` con `AAAA/MM/GG` | Accettati. | Restano validi. |
@@ -268,7 +268,7 @@ Il percorso guidato “Aiutami a trovarla” parte da “Che cosa ricordi?” e 
 2. **Vincoli esatti:** nessun risultato viola account, mittente, destinatario, frase esatta, esclusione o periodo, anche con ricerca semantica. Verificare gli indirizzi con sottostringhe simili, `me`, omonimi e conversazioni con corrispondenze distribuite su messaggi diversi.
 3. **Ambito e pagine:** con oltre 20 corrispondenze tutte sono raggiungibili. Un risultato nel solo account selezionato non scompare perché altri account occupano i primi 20 posti. `in:trash`, `in:spam` e `in:anywhere` superano correttamente l’esclusione predefinita. Per la posta mai scaricata conta invece lo stato di copertura della sezione 3.3.
 4. **Errori e incompletezza:** una data invalida non diventa un filtro ignorato; rete assente, sincronizzazione parziale e allegati non indicizzati non diventano “nessun risultato”. Le risposte a richieste superate vengono scartate. Ogni esito di errore delle sezioni 2.3 e 2.7 ha un test dedicato.
-5. **Equivalenza e ripristino:** filtri visuali e query testuale producono risultati identici; conversione avanti e indietro preserva parentesi ed esclusioni. Aprire e chiudere una mail mantiene lo stato; annullare un ampliamento ripristina anche ordine e posizione.
+5. **Equivalenza e ripristino:** filtri visuali e query testuale producono risultati identici; conversione avanti e indietro preserva parentesi ed esclusioni. «Applica» riscrive solo i campi cambiati: un filtro che il modulo mostra in parte, come `subject:preventivo OR subject:fattura`, resta com’è scritto. Aprire e chiudere una mail mantiene lo stato; annullare un ampliamento ripristina anche ordine e posizione.
 6. **Fuso e formato:** con una mail delle 22:30 UTC del 15 ottobre 2026, `on:2026-10-15` la trova con fuso `UTC` e non con `Europe/Rome`, dove è già il 16. La data mostrata coincide sempre con quella usata dal filtro. `on:2026-03-08` in `America/Havana` inizia alle 05:00 UTC. `10/03/2026` vale 10 marzo con `it-IT` e 3 ottobre con `en-US`, e la query salvata non cambia se cambia il formato. Cambiare il fuso non modifica i dati salvati.
 
 ### 4.3 Verifiche d’uso e prestazioni

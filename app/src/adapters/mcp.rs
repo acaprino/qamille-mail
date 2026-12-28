@@ -5,6 +5,7 @@
 use crate::actions;
 use crate::ai;
 use crate::attach;
+use crate::domain::{emails::Parts, glance::mark};
 use crate::model::{Access, Draft, Event, Store, now_ts};
 use crate::rag;
 use crate::rules;
@@ -55,13 +56,14 @@ pub fn call(store: &mut Store, name: &str, a: &Value) -> Result<(String, bool), 
             for acc in &store.accounts {
                 s.push_str(&format!("  {} <{}> ({:?})\n", acc.name, acc.email, acc.kind));
             }
-            let mut folders: Vec<String> = store.emails.iter().map(|e| e.folder.clone()).collect();
-            folders.sort();
-            folders.dedup();
+            let mut folders = std::collections::BTreeMap::<String, (usize, usize)>::new();
+            store.emails.glances(None, |e| {
+                let (all, unread) = folders.entry(e.folder.to_owned()).or_default();
+                *all += 1;
+                *unread += usize::from(!e.has(mark::READ));
+            }).map_err(|error| error.0)?;
             s.push_str("\nFolders:\n");
-            for f in folders {
-                let n = store.emails.iter().filter(|e| e.folder == f).count();
-                let u = store.emails.iter().filter(|e| e.folder == f && !e.read).count();
+            for (f, (n, u)) in folders {
                 s.push_str(&format!("  {f}: {n} ({u} unread)\n"));
             }
             s.push_str("\nLabels:\n");
@@ -78,23 +80,23 @@ pub fn call(store: &mut Store, name: &str, a: &Value) -> Result<(String, bool), 
             let now = now_ts();
             let scope = format!("in:\"{}\"", folder.replace('"', "\\\""));
             let scoped_filter = if filter.is_empty() { scope } else { format!("({filter}) {scope}") };
-            let mut prepared = store.clone();
-            crate::infrastructure::search_support::prepare(&mut prepared, &scoped_filter, None, now)?;
-            let parsed = crate::domain::search::ParsedQuery::parse(&prepared, &scoped_filter, now)?;
-            let mut v: Vec<&crate::model::Email> = prepared
-                .emails
-                .iter()
-                .filter(|e| match folder.to_lowercase().as_str() {
+            let matching = crate::infrastructure::search_support::execute(store, &scoped_filter, None, now, "date")?;
+            let mut found = Vec::new();
+            for e in store.emails.pick(&matching, Parts::Heads).map_err(|error| error.0)? {
+                let listed = match folder.to_lowercase().as_str() {
                     "tasks" => e.is_task(),
                     "snoozed" => e.is_snoozed(now),
                     f => e.folder.to_lowercase() == f && !e.is_snoozed(now) && !(f == "inbox" && e.done),
-                })
-                .filter(|e| parsed.matches(e, store))
-                .collect();
-            v.sort_by(|x, y| y.inbox_date().cmp(&x.inbox_date()));
-            let total = v.len();
+                };
+                if listed {
+                    found.push((e.inbox_date(), e.id));
+                }
+            }
+            found.sort_by_key(|(date, _)| std::cmp::Reverse(*date));
+            let total = found.len();
+            let ids: Vec<u64> = found.into_iter().skip(page.saturating_sub(1).saturating_mul(size)).take(size).map(|(_, id)| id).collect();
             let mut s = format!("{total} local emails in {folder} (page {page}, {size} per page). Server coverage is not verified.\n\nID | From | Date | Subject | Flags\n");
-            for e in v.into_iter().skip(page.saturating_sub(1).saturating_mul(size)).take(size) {
+            for e in store.emails.pick(&ids, Parts::Heads).map_err(|error| error.0)? {
                 s.push_str(&format!(
                     "{} | {} | {} | {} | {}{}{}\n",
                     e.id, e.from_name, crate::infrastructure::timezone::format_timestamp(&store.settings, e.date), e.subject,
@@ -124,12 +126,12 @@ pub fn call(store: &mut Store, name: &str, a: &Value) -> Result<(String, bool), 
         }
         "semantic_search" => {
             let q = arg_str(a, "query").ok_or("query is required")?;
-            crate::infrastructure::search_support::parse(store, q, None, now_ts())?;
             let limit = a["limit"].as_u64().unwrap_or(rules::SEARCH_LIMIT as u64).clamp(1, 100) as usize;
             let compute = crate::infrastructure::compute_factory::current();
-            let (hits, unavailable) = rag::search_disk_reported(store, q, limit, &*compute)?;
+            let query = crate::infrastructure::search_support::parse(store, q, None, now_ts())?;
+            let rag::Report { hits, missing, .. } = rag::search_disk_reported(store, &query, limit, &*compute)?;
             let mut s = format!("{} results for \"{q}\"\n", hits.len());
-            if let Some(error) = unavailable {
+            if let Some(error) = missing {
                 s.push_str(crate::application::compute::mcp_semantic_notice(error.code));
                 s.push('\n');
             }
@@ -143,6 +145,7 @@ pub fn call(store: &mut Store, name: &str, a: &Value) -> Result<(String, bool), 
             crate::infrastructure::search_support::resolve_region(&mut display);
             let e = display.email(id).ok_or("No such email")?;
             let thread: Vec<String> = crate::domain::conversation::thread(&display, e)
+                .map_err(|error| error.0)?
                 .iter()
                 .filter(|o| o.id != e.id)
                 .map(|o| actions::email_text(&display, o, true))

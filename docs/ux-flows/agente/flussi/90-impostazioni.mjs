@@ -402,8 +402,9 @@ flowchart TD
       'Se la destinazione resta la stessa, lascia il campo vuoto per mantenere la chiave. Salvando una nuova destinazione rimuovi la precedente. Non inserire chiavi vere nell’anteprima.',
       'Con un server collegato che offre un assistente compare il provider «Server Qamille», senza chiave.',
       'Se il server cambia il provider a cui inoltra, la sezione lo dice e chiede «Conferma» prima di continuare.',
+      'Sotto, «Riassunti delle conversazioni» si accende per ogni account dopo avere letto quale servizio riceve il testo e i limiti giornalieri. Nell’anteprima il servizio è di prova.',
     ],
-    sources: [...base, 'desktop/src/lib/assistant-server.ts', 'desktop/tests/assistant-server-ui.mjs'],
+    sources: [...base, 'desktop/src/components/SummarySettings.tsx', 'desktop/src/lib/assistant-server.ts', 'desktop/tests/assistant-server-ui.mjs'],
   },
   {
     id: 'impostazioni-calcolo',

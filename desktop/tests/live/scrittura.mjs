@@ -677,7 +677,7 @@ export default [
     google.deliver = (_, raw) => { for (const socket of google.sockets) socket.destroy(); return { mime: parseMime(raw) }; };
     try {
       await app.send();
-      await app.notices.getByText(/Impossibile confermare/).waitFor({ timeout: 40000 });
+      await app.notices.getByText('Invio da verificare').waitFor({ timeout: 40000 });
       assert.equal(times(app, 'Consegna incerta'), 1, 'an uncertain message is not sent again without asking');
     } finally {
       delete google.deliver;

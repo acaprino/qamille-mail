@@ -4,6 +4,7 @@ pub mod assistant;
 pub mod document_preview;
 pub mod drafts;
 pub mod mail;
+pub mod rules;
 pub mod undo;
 pub mod workspace;
 pub mod meetings;

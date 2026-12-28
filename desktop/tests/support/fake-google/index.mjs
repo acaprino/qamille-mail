@@ -14,7 +14,7 @@ import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import { Calendars } from './calendar.mjs';
-import { GmailApi } from './gmail-api.mjs';
+import { GmailApi, related } from './gmail-api.mjs';
 import { serveImap } from './imap.mjs';
 import { compose, Mailbox } from './mailbox.mjs';
 import { parseMime } from './mime.mjs';
@@ -115,6 +115,7 @@ export class FakeGoogle {
     this.shownAddress = new Map(); // the address the profile shows, when it is not the one of the sign-in
     this.held = []; // answers that wait for release()
     this.denyMail = false; // the ports of IMAP and SMTP are closed
+    this.holdMail = null; // the next IMAP command like this waits for release(), with those after it on its connection
     this.connections = { imap: 0, smtp: 0 };
     this.calendars = new Calendars(this);
     this.people = new People();
@@ -156,10 +157,11 @@ export class FakeGoogle {
     const box = this.mailbox(sender);
     if (box.certified) return certify(this, sender, raw, recipients);
     const same = box.byMessageId.get(mime.get('message-id')); // none without a Message-ID: `add` keeps no empty one
-    const sent = same ?? box.add(raw, { labels: recipients.includes(sender) ? ['\\Sent', '\\Inbox'] : ['\\Sent'], flags: recipients.includes(sender) ? [] : ['\\Seen'] });
+    const date = new Date(this.now());
+    const sent = same ?? box.add(raw, { date, labels: recipients.includes(sender) ? ['\\Sent', '\\Inbox'] : ['\\Sent'], flags: recipients.includes(sender) ? [] : ['\\Seen'] });
     const parent = box.messages.find((m) => m !== sent && mime.get('in-reply-to') && m.mime.get('message-id') === mime.get('in-reply-to'));
     parent?.flags.add('\\Answered');
-    for (const email of new Set(recipients)) if (email !== sender) this.mailbox(email)?.add(raw);
+    for (const email of new Set(recipients)) if (email !== sender) this.mailbox(email)?.add(raw, { date });
     return sent;
   }
 
@@ -254,11 +256,14 @@ export class FakeGoogle {
         if (!scopes.some((s) => person.scopes.includes(norm(s)))) throw Object.assign(new Error('scope'), { status: 403, body: { error: { code: 403, message: 'Request had insufficient authentication scopes.', status: 'PERMISSION_DENIED', errors: [{ reason: 'insufficientPermissions', message: 'Insufficient Permission' }] } } });
       };
       if (host === 'gmail.googleapis.com' && url.pathname === '/batch' && request.method === 'POST') {
-        const { type, body } = this.gmail.batch(person, request.headers['content-type'], bytes);
-        return reply(200, body, { 'content-type': type });
+        const { type, body, hold } = this.gmail.batch(person, request.headers['content-type'], bytes);
+        return deliver({ hold }, () => reply(200, body, { 'content-type': type }));
       }
       const auth = 'https://www.googleapis.com/auth/';
-      const body = bytes.length ? JSON.parse(bytes) : {};
+      // What carries a file goes to an address of its own.
+      const upload = host === 'gmail.googleapis.com' && url.pathname.startsWith('/upload/') && url.searchParams.get('uploadType') === 'multipart';
+      const gmailPath = upload ? url.pathname.slice('/upload'.length) : url.pathname;
+      const body = upload ? related(request.headers['content-type'], bytes) : bytes.length ? JSON.parse(bytes) : {};
       const call = { method: request.method, query: url.searchParams, body, email: person.email, headers: request.headers };
       let result;
       if (host === 'www.googleapis.com' && url.pathname === '/oauth2/v3/userinfo') { needs(`${auth}userinfo.email`); result = { sub: '1', email: person.email, email_verified: true }; }
@@ -272,8 +277,8 @@ export class FakeGoogle {
         else if (request.method === 'GET') needs(`${auth}contacts`, `${auth}contacts.readonly`);
         else needs(`${auth}contacts`);
         result = this.people.handle({ ...call, path });
-      } else if (host === 'gmail.googleapis.com' && url.pathname.startsWith('/gmail/v1/users/me/')) {
-        const { status, body: answer, headers, failure } = this.gmail.request(person, { ...call, path: url.pathname.slice('/gmail/v1/users/me'.length) });
+      } else if (host === 'gmail.googleapis.com' && gmailPath.startsWith('/gmail/v1/users/me/')) {
+        const { status, body: answer, headers, failure } = this.gmail.request(person, { ...call, path: gmailPath.slice('/gmail/v1/users/me'.length) });
         return deliver(failure, () => reply(status, answer, headers));
       }
       if (result === undefined) {

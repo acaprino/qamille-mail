@@ -6,12 +6,16 @@ use super::{
 };
 use crate::domain::{
     activity::{ActivityKind, NewActivity, code},
+    emails::Parts,
+    glance::mark,
     indexing::*,
-    model::{Account, Email},
+    mail_identity::known as known_message,
+    model::{Account, Email, Store},
+    remote_sync::Transport,
 };
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering},
 };
 
 /// Whether an announcement is the moment an account's indexing finished: its
@@ -69,6 +73,28 @@ struct Announced {
     at: i64,
 }
 
+/// An account with nothing to index, as the last look at its messages found it.
+#[derive(Clone, Copy)]
+struct Quiet {
+    /// The archive it saw (`StoreRepository::version`), and whether vectors could be made.
+    of: (Option<i64>, bool),
+    /// When a message that failed is due again.
+    until: i64,
+    /// Some message has only its words in the index.
+    words_only: bool,
+    /// Some message is not whole in the index.
+    partial: bool,
+}
+
+/// For whom an indexing waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wait {
+    /// The compute server, for the vectors.
+    Server,
+    /// The provider of the mail, for the contents.
+    Provider,
+}
+
 #[derive(Clone)]
 pub struct MailIndexService {
     context: Arc<ServiceContext>,
@@ -78,15 +104,21 @@ pub struct MailIndexService {
     cancel: Arc<AtomicBool>,
     last_account: Arc<AtomicU32>,
     progress: Arc<Mutex<IndexProgressState>>,
-    /// One open provider session per account, reused across batches.
-    sessions: Arc<Mutex<std::collections::HashMap<u32, Box<dyn IndexSession>>>>,
+    /// One open provider session per account, reused across batches while the account is read the same way.
+    sessions: Arc<Mutex<std::collections::HashMap<u32, (Transport, Box<dyn IndexSession>)>>>,
     sessions_opened: Arc<std::sync::atomic::AtomicU64>,
     batch: usize,
-    /// Accounts whose indexing activity waits for the compute server (INV-6).
-    waiting: Arc<Mutex<std::collections::HashSet<u32>>>,
+    /// Accounts whose indexing activity waits, and for whom (INV-6).
+    waiting: Arc<Mutex<std::collections::HashMap<u32, Wait>>>,
     /// No server is connected (read by every pass): the index is the words one, and a message
     /// whose words are in is done. Its vectors count again once there is a server to make them.
     words_only: Arc<AtomicBool>,
+    /// When to move again the vectors that an older version saved; `i64::MAX` once none is left.
+    adoption_at: Arc<AtomicI64>,
+    /// After vectors against the contract, words only until this moment.
+    vectors_at: Arc<AtomicI64>,
+    /// The accounts with nothing to index: their messages are not read again until something changes.
+    quiet: Arc<Mutex<std::collections::HashMap<u32, Quiet>>>,
 }
 impl MailIndexService {
     pub fn new(
@@ -107,6 +139,9 @@ impl MailIndexService {
             batch: BATCH,
             waiting: Arc::default(),
             words_only: Arc::default(),
+            adoption_at: Arc::default(),
+            vectors_at: Arc::default(),
+            quiet: Arc::default(),
         }
     }
     /// Messages per batch; `BATCH` unless a test needs single steps.
@@ -124,60 +159,54 @@ impl MailIndexService {
         // index artifacts remain available. Recovery can invalidate it here.
         self.context.repository.reconcile_storage()?;
         let store = self.context.read_shared()?;
-        Ok(store
+        let accounts = store
             .accounts
             .iter()
             // Certified mail is whole on this computer: the search reads it without an index.
             .filter(|account| !account.is_pec())
-            .map(|account| self.account_status(&store, account, self.words_only.load(Ordering::Relaxed)))
-            .collect())
+            .map(|account| AccountIndexStatus {
+                vectors: self.search.vector_coverage(account.id),
+                ..self.account_status(&store, account, self.words_only.load(Ordering::Relaxed))
+            })
+            .collect();
+        // Mail that could not be read would count as an empty mailbox.
+        store.emails.check()?;
+        Ok(accounts)
     }
     /// One account's status, from the store alone. `status()` and the
     /// `IndexProgress` emission share it, so an announced percent can never
     /// disagree with a polled one.
     fn account_status(&self, store: &crate::model::Store, account: &Account, words_only: bool) -> AccountIndexStatus {
-        let identity = |email: &Email| {
-            (
-                email.remote_global_id,
-                if email.remote_global_id.is_some() {
-                    0
-                } else {
-                    email.id
-                },
-            )
-        };
-        let messages: Vec<_> = store
-            .emails
-            .iter()
-            .filter(|email| email.account_id == account.id)
-            .collect();
-        let known: std::collections::HashSet<_> =
-            messages.iter().map(|email| identity(email)).collect();
-        let finished: std::collections::HashSet<_> = messages
-            .iter()
-            .filter(|email| {
-                !email.storage_evicted
-                    && email.search_index.version == VERSION
-                    // Without a server a document cannot be read: its message is done with the words it has.
-                    && (!email.search_index.partial || (words_only && email.search_index.semantic_pending))
-                    && (words_only || !email.search_index.semantic_pending)
-                    && email.search_index.content_hash == email.remote_content_hash
-            })
-            .map(|email| identity(email))
-            .collect();
+        let mut known = std::collections::HashSet::new();
+        let mut finished = std::collections::HashSet::new();
+        let mut partial = std::collections::HashSet::new();
+        let mut apart = 0;
+        let read = store.emails.glances(Some(account.id), |email| {
+            if left_out(account, email) {
+                apart += 1;
+                return;
+            }
+            known.insert(email.identity());
+            let words_only_yet = email.has(mark::INDEX_WORDS_ONLY);
+            if !email.has(mark::EVICTED)
+                && email.index_version == VERSION
+                // Without a server a document cannot be read: its message is done with the words it has.
+                && (!email.has(mark::INDEX_PARTIAL) || (words_only && words_only_yet))
+                && (words_only || !words_only_yet)
+                && email.has(mark::INDEX_CURRENT)
+            {
+                finished.insert(email.identity());
+            }
+            if email.has(mark::INDEX_PARTIAL) || email.has(mark::EVICTED) {
+                partial.insert(email.identity());
+            }
+        });
+        store.emails.note(read);
         let mut progress = account.search_index.clone();
-        progress.partial = messages
-            .iter()
-            .filter(|email| {
-                (email.search_index.partial || email.storage_evicted)
-                    && !finished.contains(&identity(email))
-            })
-            .map(|email| identity(email))
-            .collect::<std::collections::HashSet<_>>()
-            .len() as u64;
+        progress.partial = partial.difference(&finished).count() as u64;
         // All Mail is a view while the history walks it (W3.1): the folders are not all
         // listed until the walk is complete, whatever their cursors say.
-        let history_running = self.context.mail.capabilities(account).history && !account.history.folder.is_empty() && !account.history.complete;
+        let history_running = self.context.mail.capabilities(account).history && (account.by_identity() || !account.history.folder.is_empty()) && !account.history.complete;
         let scanned_all = !progress.folders.is_empty()
             && progress.folders.iter().all(|folder| folder.complete)
             && !history_running;
@@ -210,9 +239,11 @@ impl MailIndexService {
             indexed_present: finished.len(),
             total,
             percent,
-            listed: known.len(),
+            listed: known.len() + apart,
             history: (self.context.mail.capabilities(account).history).then(|| account.history.clone()),
+            last_sync: account.last_sync,
             include_spam_trash: account.storage_policy.include_spam_trash,
+            vectors: Default::default(),
         }
     }
     /// Announce one account's indexing progress (`IndexProgress`) when its
@@ -235,8 +266,8 @@ impl MailIndexService {
             .and_then(|account| self.account_status(&store, account, words_only).percent);
         let now = self.context.clock.now();
         // A pass that only met a pause of the server did no work.
-        let waits = self.waiting.lock().unwrap_or_else(|e| e.into_inner()).contains(&account_id);
-        let worked = worked && !waits;
+        let waits = self.waits(account_id);
+        let worked = worked && waits.is_none();
         let previous = {
             let mut state = self.progress.lock().unwrap_or_else(|e| e.into_inner());
             // A removed account never announces again. Prune here, where the
@@ -280,8 +311,8 @@ impl MailIndexService {
                 .events
                 .emit(AppEvent::IndexProgress { account_id, percent });
             // A percent alone says that the indexing moves: the pause is said again after it.
-            if waits && percent < 100 {
-                self.context.events.emit(AppEvent::IndexWaiting { account_id, waiting: true });
+            if let Some(wait) = waits.filter(|_| percent < 100) {
+                self.context.events.emit(AppEvent::IndexWaiting { account_id, waiting: true, provider: wait == Wait::Provider });
             }
             // The activity log (centro attività): the one moment indexing is done. Only the first
             // time per account: after a burst of new mail the percent drops and climbs back to
@@ -308,7 +339,7 @@ impl MailIndexService {
     }
     /// The activity of an account with nothing more to do leaves the indicator (`IndexIdle`) whatever
     /// percent it reached: contents set aside, no server for the vectors, a failure, a pause, an
-    /// account removed. One that waits for the compute server stays, and says so (INV-6).
+    /// account removed. One that waits for a server stays, and says so (INV-6).
     fn close_idle(&self) -> AppResult<()> {
         let open: Vec<u32> = self.progress.lock().unwrap_or_else(|e| e.into_inner()).open.iter().copied().collect();
         if open.is_empty() {
@@ -316,7 +347,7 @@ impl MailIndexService {
         }
         let store = self.context.read_shared()?;
         for account_id in open {
-            let waits = self.waiting.lock().unwrap_or_else(|e| e.into_inner()).contains(&account_id);
+            let waits = self.waits(account_id).is_some();
             let index = store.account(account_id).map(|account| &account.search_index);
             if index.is_some_and(|index| index.in_progress() || (index.enabled && waits)) {
                 continue;
@@ -348,12 +379,18 @@ impl MailIndexService {
                 })
                 .map(|account| account.id)
                 .collect();
-            let readmitted_accounts: std::collections::HashSet<_> = store
-                .emails
-                .iter()
-                .filter(|email| email.storage_evicted && retry_accounts.contains(&email.account_id))
-                .map(|email| email.account_id)
-                .collect();
+            let mut readmitted_accounts = std::collections::HashSet::new();
+            let mut retried = Vec::new();
+            for id in &retry_accounts {
+                store.emails.glances(Some(*id), |email| {
+                    if email.has(mark::EVICTED) {
+                        readmitted_accounts.insert(*id);
+                    }
+                    if email.has(mark::EVICTED) || email.has(mark::INDEX_PARTIAL) {
+                        retried.push(email.id);
+                    }
+                })?;
+            }
             for account in store
                 .accounts
                 .iter_mut()
@@ -382,20 +419,15 @@ impl MailIndexService {
                     }
                 }
             }
-            if retry_partial {
-                for email in store.emails.iter_mut().filter(|email| {
-                    retry_accounts.contains(&email.account_id)
-                        && (email.search_index.partial || email.storage_evicted)
-                }) {
-                    // Readmit only metadata on an explicit retry. Payloads stay
-                    // remote and normal repository/index admission still applies.
-                    email.storage_evicted = false;
-                    email.search_index.version = 0;
-                    email.search_index.partial = true;
-                    email.search_index.retry_at = 0;
-                    email.search_index.attempts = 0;
-                }
-            }
+            store.emails.change_each(&retried, |email| {
+                // Readmit only metadata on an explicit retry. Payloads stay
+                // remote and normal repository/index admission still applies.
+                email.storage_evicted = false;
+                email.search_index.version = 0;
+                email.search_index.partial = true;
+                email.search_index.retry_at = 0;
+                email.search_index.attempts = 0;
+            });
             Ok(())
         })
     }
@@ -412,25 +444,41 @@ impl MailIndexService {
         };
         self.cancel.store(false, Ordering::Relaxed);
         self.close_idle()?;
-        let store = self.context.read_shared()?;
         let now = self.context.clock.now();
+        // The vectors of an older version are moved before anything else, so that no message is
+        // embedded again for want of the ones it has. When they cannot be (no space, a file in
+        // use), the indexing waits a minute.
+        let adoption = self.adoption_at.load(Ordering::Relaxed);
+        if adoption != i64::MAX {
+            if now < adoption {
+                return Ok(false);
+            }
+            let moved = guarded(|| self.search.adopt_vectors());
+            self.adoption_at.store(match moved { Ok(true) => 0, Ok(false) => i64::MAX, Err(_) => now.saturating_add(60) }, Ordering::Relaxed);
+            if moved? {
+                return Ok(true);
+            }
+        }
+        // Before the accounts and their messages: what is written while they are read moves it.
+        let version = self.context.repository.version()?;
+        let store = self.context.read_shared()?;
         let mut accounts: Vec<_> = store
             .accounts
             .iter()
-            .filter(|account| account.search_index.enabled && !account.is_pec())
+            .filter(|account| account.search_index.enabled && !account.is_pec() && !account.suspended())
             .cloned()
             .collect();
         drop(store);
         let last = self.last_account.load(Ordering::Relaxed);
         accounts.sort_by_key(|account| (account.id <= last, account.id));
         for account in accounts {
-            if matches!(account.search_index.state.as_str(), "blocked" | "error" | STATE_UNLINKED | STATE_MODEL_MISMATCH)
+            if matches!(account.search_index.state.as_str(), "blocked" | "error" | STATE_UNLINKED | STATE_MODEL_MISMATCH | STATE_PROVIDER_PAUSED)
                 && now.saturating_sub(account.search_index.last_check) < 60
             {
                 continue;
             }
             self.last_account.store(account.id, Ordering::Relaxed);
-            let result = guarded(|| self.step_account(&account));
+            let result = guarded(|| self.step_account(&account, version));
             if result.is_err() {
                 // A failed connection is not reused.
                 self.close_session(account.id);
@@ -441,10 +489,15 @@ impl MailIndexService {
                 Err(error) if error.code == "index_paused" => return Ok(false),
                 // Not a failure of the account: the compute server refuses this device (A8, its
                 // notice said once per session by the gateway) or serves another model (D4).
-                // Nothing is retried for a minute; no message loses an attempt.
-                Err(error) if matches!(error.code, STOPS_ACCOUNT_UNAUTHORIZED | STOPS_ACCOUNT_MISMATCH) => {
-                    self.set_waiting(account.id, false);
-                    let state = if error.code == STOPS_ACCOUNT_MISMATCH { STATE_MODEL_MISMATCH } else { STATE_UNLINKED };
+                // Nothing is retried for a minute; no message loses an attempt. The same when the
+                // provider of the mail asks to wait: the contents go on from where they are.
+                Err(error) if matches!(error.code, STOPS_ACCOUNT_UNAUTHORIZED | STOPS_ACCOUNT_MISMATCH | PROVIDER_PAUSED) => {
+                    self.set_waiting(account.id, (error.code == PROVIDER_PAUSED).then_some(Wait::Provider));
+                    let state = match error.code {
+                        STOPS_ACCOUNT_MISMATCH => STATE_MODEL_MISMATCH,
+                        PROVIDER_PAUSED => STATE_PROVIDER_PAUSED,
+                        _ => STATE_UNLINKED,
+                    };
                     self.context.update(|store| {
                         if let Some(current) = store.accounts.iter_mut().find(|a| a.id == account.id) {
                             current.search_index.state = state.into();
@@ -494,8 +547,8 @@ impl MailIndexService {
     /// in use and put back by `keep_session` only after a successful batch.
     fn take_session(&self, account: &Account) -> AppResult<Box<dyn IndexSession>> {
         let kept = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&account.id);
-        if let Some(session) = kept {
-            if !session.expired() {
+        if let Some((transport, session)) = kept {
+            if transport == account.transport() && !session.expired() {
                 return Ok(session);
             }
             // Closed here, outside the map's lock.
@@ -515,36 +568,46 @@ impl MailIndexService {
         let kept = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&account_id);
         drop(kept);
     }
-    fn keep_session(&self, account_id: u32, session: Box<dyn IndexSession>) {
+    fn keep_session(&self, account: &Account, session: Box<dyn IndexSession>) {
         if !session.expired() {
-            self.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(account_id, session);
+            self.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(account.id, (account.transport(), session));
         }
     }
-    /// The indexing activity of an account waits for the compute server, or no longer (INV-6):
-    /// announced only when it changes.
-    fn set_waiting(&self, account_id: u32, waiting: bool) {
-        let changed = {
-            let mut set = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
-            if waiting { set.insert(account_id) } else { set.remove(&account_id) }
+    fn waits(&self, account_id: u32) -> Option<Wait> {
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner()).get(&account_id).copied()
+    }
+    /// The indexing activity of an account waits, or no longer (INV-6): announced only when it changes.
+    fn set_waiting(&self, account_id: u32, wait: Option<Wait>) {
+        let before = {
+            let mut waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+            match wait {
+                Some(wait) => waiting.insert(account_id, wait),
+                None => waiting.remove(&account_id),
+            }
         };
-        if changed {
-            if waiting {
+        if before != wait {
+            if wait.is_some() {
                 self.progress.lock().unwrap_or_else(|e| e.into_inner()).open.insert(account_id);
             }
-            self.context.events.emit(AppEvent::IndexWaiting { account_id, waiting });
+            self.context.events.emit(AppEvent::IndexWaiting { account_id, waiting: wait.is_some(), provider: wait == Some(Wait::Provider) });
         }
     }
-    /// D4 «reindex»: every vector goes, every message is embedded again by the next passes
-    /// (with the model the server serves now). The word index and the counters stay.
+    /// D4 «reindex»: the messages without vectors of the server connected now are embedded again by
+    /// the next passes; the others keep theirs, and the old vectors of a message stay until it has
+    /// new ones. The word index and the counters are not touched.
     pub fn reindex_vectors(&self) -> AppResult<()> {
         self.cancel.store(true, Ordering::Relaxed);
         let _run = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        self.search.reset_vectors()?;
+        self.search.rebuild_vectors(&mut |ready| {
+            let mut indexed = Vec::new();
+            self.context.read_shared()?.emails.glances(None, |email| {
+                if email.index_version == VERSION && !ready.contains(&email.id) {
+                    indexed.push(email.id);
+                }
+            })?;
+            self.embed_again(&indexed)
+        })?;
         self.context.update(|store| {
-            for email in store.emails.iter_mut().filter(|email| email.search_index.version == VERSION) {
-                email.search_index.semantic_pending = true;
-                email.search_index.retry_at = 0;
-            }
             for account in store.accounts.iter_mut() {
                 if account.search_index.enabled {
                     account.search_index.state = "queued".into();
@@ -557,17 +620,33 @@ impl MailIndexService {
         self.cancel.store(false, Ordering::Relaxed);
         Ok(())
     }
+    /// The next passes make the vectors of `ids` again; their words stay as they are.
+    fn embed_again(&self, ids: &[u64]) -> AppResult<()> {
+        // A few at a time: the whole mailbox in one write would be the whole mailbox in memory.
+        for ids in ids.chunks(500) {
+            self.context.update(|store| {
+                store.emails.change_each(ids, |email| {
+                    if email.search_index.version == VERSION {
+                        email.search_index.semantic_pending = true;
+                        email.search_index.retry_at = 0;
+                    }
+                });
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
     /// Sessions opened since the service started (tests and measurements).
     pub fn sessions_opened(&self) -> u64 {
         self.sessions_opened.load(Ordering::Relaxed)
     }
-    fn step_account(&self, account: &Account) -> AppResult<bool> {
+    fn step_account(&self, account: &Account, version: Option<i64>) -> AppResult<bool> {
         let store = self.context.read_shared()?;
         let authenticated = self.context.account(&store, account.id)?;
         let now = self.context.clock.now();
         // At the start of every step (D4, A8): a server that refuses this device or serves
         // another model stops the account here, before any content is read.
-        let semantic = self.search.semantic_readiness()?;
+        let semantic = self.search.semantic_readiness(account.id)? && now >= self.vectors_at.load(Ordering::Relaxed);
         self.words_only.store(!semantic && self.search.needs_server(), Ordering::Relaxed);
         if account.is_real()
             && !account.search_index.inventory_attempted
@@ -600,43 +679,17 @@ impl MailIndexService {
             && account.search_index.prefer_history
             && (account.search_index.folders.is_empty()
                 || account.search_index.folders.iter().any(|f| !f.complete && !f.view));
-        let mut pending: Vec<&Email> = store
-            .emails
-            .iter()
-            .filter(|_| !history_due)
-            .filter(|email| {
-                email.account_id == account.id
-                    && !email.storage_evicted
-                    && email.search_index.retry_at <= now
-                    && (email.search_index.version != VERSION
-                        || email.search_index.content_hash != email.remote_content_hash
-                        || (semantic && email.search_index.semantic_pending))
-            })
-            .filter(|email| {
-                !account.is_real()
-                    || (email.uid.is_some() && email.remote_uid_validity.is_some())
-                    || place_in_all_mail(account, email).is_some()
-            })
-            .collect();
-        if !pending.is_empty() {
-            pending.sort_by_key(|email| std::cmp::Reverse((email.date, email.id)));
-            let batch: Vec<Email> = pending
-                .into_iter()
-                .take(self.batch)
-                .map(|email| {
-                    let mut email = email.clone();
-                    if let Some(place) = place_in_all_mail(account, &email).cloned() {
-                        email.uid = Some(place.uid);
-                        email.remote_folder = Some(place.folder);
-                        email.remote_uid_validity = place.uid_validity;
-                    }
-                    email
-                })
-                .collect();
+        let kept = self.quiet.lock().unwrap_or_else(|e| e.into_inner()).get(&account.id).copied();
+        let (batch, quiet) = match kept.filter(|quiet| version.is_some() && quiet.of == (version, semantic) && now < quiet.until) {
+            _ if history_due => (Vec::new(), None),
+            Some(quiet) => (Vec::new(), Some(quiet)),
+            None => self.pending(&store, account, (version, semantic), now)?,
+        };
+        if !batch.is_empty() {
             drop(store);
             let mut session = self.take_session(&authenticated)?;
-            self.process_batch(&authenticated, session.as_mut(), batch, None)?;
-            self.keep_session(account.id, session);
+            self.process_batch(&authenticated, session.as_mut(), batch, None, semantic)?;
+            self.keep_session(account, session);
             self.context.update(|store| {
                 if let Some(account) = store.accounts.iter_mut().find(|a| a.id == account.id) {
                     account.search_index.prefer_history = true;
@@ -648,7 +701,7 @@ impl MailIndexService {
         }
         drop(store);
         if !account.is_real() {
-            return self.set_idle(account.id);
+            return self.set_idle(account.id, quiet);
         }
         if account.search_index.folders.is_empty()
             || now.saturating_sub(account.search_index.last_discovery) >= 300
@@ -693,7 +746,7 @@ impl MailIndexService {
                 // With the history backfill running (W3.1) the rows of All Mail
                 // come from it: the indexer only reads their contents (the
                 // pending batches), never scans the folder again.
-                if self.context.mail.capabilities(current).history && !current.history.folder.is_empty() {
+                if self.context.mail.capabilities(current).history && (current.by_identity() || !current.history.folder.is_empty()) {
                     for folder in current.search_index.folders.iter_mut().filter(|f| f.role == "Archive") {
                         folder.view = true;
                         folder.complete = true;
@@ -712,7 +765,7 @@ impl MailIndexService {
         }
         let Some(folder) = next_folder(&account.search_index.folders).cloned() else {
             if now.saturating_sub(account.search_index.last_check) < 60 {
-                return self.set_idle(account.id);
+                return self.set_idle(account.id, quiet);
             }
             self.context.update(|store| {
                 let current = store
@@ -733,39 +786,111 @@ impl MailIndexService {
         let worked = !batch.emails.is_empty()
             || batch.progress.after_uid != folder.after_uid
             || batch.progress.before_uid != folder.before_uid;
-        self.process_batch(&authenticated, session.as_mut(), batch.emails, Some(batch.progress))?;
-        self.keep_session(account.id, session);
+        self.process_batch(&authenticated, session.as_mut(), batch.emails, Some(batch.progress), semantic)?;
+        self.keep_session(account, session);
         // The batch checkpoint is durable; the announced percent lives in memory
         // and travels when it visibly moved, or as a heartbeat while it holds.
         self.announce_progress(account.id, worked);
         Ok(true)
     }
-    fn set_idle(&self, id: u32) -> AppResult<bool> {
+    /// The next messages to index, the newest first, each with the place to read it from; without any, how
+    /// the account is.
+    fn pending(&self, store: &Store, account: &Account, of: (Option<i64>, bool), now: i64) -> AppResult<(Vec<Email>, Option<Quiet>)> {
+        let mut waiting = Vec::new();
+        let mut quiet = Quiet { of, until: i64::MAX, words_only: false, partial: false };
+        store.emails.glances(Some(account.id), |email| {
+            if left_out(account, email) {
+                return;
+            }
+            let words_only = email.has(mark::INDEX_WORDS_ONLY);
+            quiet.words_only |= words_only;
+            quiet.partial |= email.has(mark::EVICTED) || email.has(mark::INDEX_PARTIAL) || email.index_version != VERSION;
+            let to_do = email.index_version != VERSION || !email.has(mark::INDEX_CURRENT) || (of.1 && words_only);
+            let placed = if account.by_identity() {
+                email.global_id.is_some()
+            } else {
+                !account.is_real()
+                    || (email.uid.is_some() && email.uid_validity.is_some())
+                    || (email.uid.is_none() && email.has(mark::ELSEWHERE))
+            };
+            if !to_do || !placed || email.has(mark::EVICTED) {
+                return;
+            }
+            if email.retry_at <= now {
+                waiting.push((email.date, email.id));
+            } else {
+                quiet.until = quiet.until.min(email.retry_at);
+            }
+        })?;
+        waiting.sort_unstable_by(|a, b| b.cmp(a));
+        let ids: Vec<u64> = waiting.into_iter().map(|(_, id)| id).collect();
+        // Whether its content is still at the provider, in a place that is known.
+        let readable = |email: &Email| {
+            if account.by_identity() {
+                !email.remote_deleted
+            } else {
+                !account.is_real() || email.uid.is_some() || place_in_all_mail(account, email).is_some()
+            }
+        };
+        let mut chosen = Vec::new();
+        for ids in ids.chunks(self.batch) {
+            chosen.extend(store.emails.pick(ids, Parts::Heads)?.iter().filter(|email| readable(email)).map(|email| email.id));
+            if chosen.len() >= self.batch {
+                chosen.truncate(self.batch);
+                break;
+            }
+        }
+        if chosen.is_empty() {
+            self.quiet.lock().unwrap_or_else(|e| e.into_inner()).insert(account.id, quiet);
+            return Ok((Vec::new(), Some(quiet)));
+        }
+        let mut batch: Vec<Email> = store.emails.pick(&chosen, Parts::Whole)?.into_iter().map(Email::from).collect();
+        if !account.by_identity() {
+            for email in &mut batch {
+                if let Some(place) = place_in_all_mail(account, email).cloned() {
+                    email.uid = Some(place.uid);
+                    email.remote_folder = Some(place.folder);
+                    email.remote_uid_validity = place.uid_validity;
+                }
+            }
+        }
+        Ok((batch, None))
+    }
+    /// `quiet`: how `pending` found the account. Without it there is a folder to read first.
+    fn set_idle(&self, id: u32, quiet: Option<Quiet>) -> AppResult<bool> {
+        let Some(quiet) = quiet else { return Ok(false) };
         // A caught-up account keeps its connection for the next rescan until it
         // expires (10 minutes), well before Gmail drops an idle one.
-        let expired = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|s| s.expired());
+        let expired = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|(_, session)| session.expired());
         if expired {
             self.close_session(id);
         }
-        let store = self.context.read_shared()?;
-        let semantic = self.search.installed();
-        let mut waiting = false;
-        let partial = store.emails.iter().any(|email| {
-            if email.account_id != id {
-                return false;
+        // The service embeds images now and did not before: only the messages that have some.
+        let images = self.search.images_to_embed(id, 500)?;
+        if !images.is_empty() {
+            let store = self.context.read_shared()?;
+            let due: Vec<u64> = store.emails.pick(&images, Parts::Heads)?.iter()
+                .filter(|email| email.search_index.version == VERSION && !email.search_index.semantic_pending)
+                .map(|email| email.id).collect();
+            drop(store);
+            if !due.is_empty() {
+                self.embed_again(&due)?;
+                return Ok(true);
             }
-            waiting |= email.search_index.semantic_pending && !semantic;
-            email.storage_evicted
-                || email.search_index.partial
-                || email.search_index.version != VERSION
-        });
+        }
+        let store = self.context.read_shared()?;
+        let semantic = self.search.installed() && self.context.clock.now() >= self.vectors_at.load(Ordering::Relaxed);
+        let waiting = quiet.words_only && !semantic;
+        let partial = quiet.partial;
         let limited = store
             .account(id)
             .is_some_and(|account| account.search_index.storage_limited);
         let needs_server = waiting && self.search.needs_server();
         if waiting {
             // Vectors that a connected server cannot make yet are a wait, never a percent that stands still.
-            self.set_waiting(id, !needs_server);
+            self.set_waiting(id, (!needs_server).then_some(Wait::Server));
+        } else if !partial {
+            self.set_waiting(id, None);
         }
         let target = if needs_server {
             "needs_server"
@@ -801,8 +926,8 @@ impl MailIndexService {
         session: &mut dyn IndexSession,
         emails: Vec<Email>,
         progress: Option<FolderProgress>,
+        mut semantic: bool,
     ) -> AppResult<()> {
-        let semantic = self.search.installed();
         let scanned = progress.as_ref().map_or(0, |_| emails.len() as u64);
         if emails.is_empty() {
             // Nothing to insert or index: only the cursor moves, in one write.
@@ -815,11 +940,8 @@ impl MailIndexService {
             emails
                 .iter()
                 .map(|email| {
-                    let row = if email.id != 0 {
-                        store.email(email.id).filter(|row| row.account_id == account.id)
-                    } else {
-                        store.emails.iter().find(|row| row.account_id == account.id && crate::domain::mail_identity::same_message(row, email))
-                    };
+                    let id = if email.id != 0 { Some(email.id) } else { known_message(&store.emails, account.id, email) };
+                    let row = id.and_then(|id| store.email(id)).filter(|row| row.account_id == account.id);
                     let duplicate = email.id == 0 && known.iter().any(|seen| crate::domain::mail_identity::same_message(seen, email));
                     known.push(email);
                     !duplicate
@@ -854,20 +976,17 @@ impl MailIndexService {
             for (email, content) in emails.iter().zip(&contents) {
                 let content = content.as_ref().and_then(|c| c.as_ref().ok());
                 let found = if email.id != 0 {
-                    store.emails.iter().position(|row| row.id == email.id && row.account_id == account.id)
+                    store.email(email.id).filter(|row| row.account_id == account.id).map(|row| row.id)
                 } else {
-                    store.emails.iter().position(|row| {
-                        row.account_id == account.id
-                            && (crate::domain::mail_identity::same_message(row, email)
-                                || content.is_some_and(|c| crate::domain::mail_identity::same_message(row, &c.email)))
-                    })
+                    known_message(&store.emails, account.id, email)
+                        .or_else(|| known_message(&store.emails, account.id, &content?.email))
                 };
-                let index = match found {
-                    Some(index) => {
-                        if email.id == 0 {
-                            crate::domain::mail_identity::merge_remote(&mut store.emails[index], email);
+                let id = match found {
+                    Some(id) => {
+                        if let Some(row) = store.emails.by_id_mut(id).filter(|_| email.id == 0) {
+                            crate::domain::mail_identity::merge_remote(row, email);
                         }
-                        index
+                        id
                     }
                     None if email.id != 0 => {
                         targets.push(None);
@@ -879,11 +998,15 @@ impl MailIndexService {
                         for (part, attachment) in row.attachments.iter_mut().enumerate() {
                             attachment.id = row.id.saturating_mul(1000).saturating_add(part as u64);
                         }
+                        let id = row.id;
                         store.emails.push(row);
-                        store.emails.len() - 1
+                        id
                     }
                 };
-                let row = &mut store.emails[index];
+                let Some(row) = store.emails.by_id_mut(id) else {
+                    targets.push(None);
+                    continue;
+                };
                 if let Some(content) = content {
                     row.remote_content_hash = content.email.remote_content_hash.clone();
                     if content.email.remote_global_id.is_some() {
@@ -909,6 +1032,8 @@ impl MailIndexService {
         // A `401` (A8) or another model (D4) halfway: the batch stops, its messages keep their
         // attempts, the outcomes so far and the cursor are written, the account stops.
         let mut stopped: Option<AppError> = None;
+        // Whether the provider of the mail, and not the compute server, left something for later.
+        let mut contents_late = false;
         for (target, content) in targets.iter().zip(contents.iter_mut()) {
             let Some(id) = target else { continue };
             let Some(content) = content.take() else { continue };
@@ -929,8 +1054,14 @@ impl MailIndexService {
                     outcomes.push(Outcome::Finish { id: *id, hash, partial: true, notice: Some(format!("Message set aside: {}", error.message)), semantic_pending: false });
                     continue;
                 }
+                // The provider asked to wait: the same holds for the messages after this one.
+                Err(error) if error.code == PROVIDER_PAUSED => {
+                    stopped = Some(error);
+                    break;
+                }
                 // Network and server errors say nothing about the message.
                 Err(error) => {
+                    contents_late = true;
                     outcomes.push(Outcome::Retry { id: *id, error: error.message, counted: false });
                     continue;
                 }
@@ -951,18 +1082,27 @@ impl MailIndexService {
             }
             content.email.id = *id;
             content.email.account_id = account.id;
-            let result = if semantic {
+            let mut result = if semantic {
                 guarded(|| self.search.index_document(&snapshot, &content, &self.cancel))
             } else {
                 guarded(|| self.search.index_lexical(&snapshot, &content, &self.cancel))
             };
+            // Vectors against the contract are the server's fault, not the message's: its words go
+            // in, and the vectors of all wait a minute.
+            let mut refused = None;
+            if let Err(error) = &result && error.code == super::compute::codes::INVALID_ANSWER {
+                refused = Some(error.message.clone());
+                semantic = false;
+                self.vectors_at.store(self.context.clock.now().saturating_add(60), Ordering::Relaxed);
+                result = guarded(|| self.search.index_lexical(&snapshot, &content, &self.cancel));
+            }
             let hash = content.email.remote_content_hash.clone();
             outcomes.push(match result {
                 Ok(report) if report.indexed => Outcome::Finish {
                     id: *id,
                     hash,
                     partial: !report.warnings.is_empty(),
-                    notice: (!report.warnings.is_empty()).then(|| report.warnings.join("; ")),
+                    notice: refused.or((!report.warnings.is_empty()).then(|| report.warnings.join("; "))),
                     semantic_pending: !semantic,
                 },
                 Ok(_) => return Err(AppError::external("Indexing did not commit this message")),
@@ -989,11 +1129,11 @@ impl MailIndexService {
         if let Some(error) = stopped {
             return Err(error);
         }
-        // INV-6: a pause of the compute server is the state of the indexing activity.
-        if waiting && !worked {
-            self.set_waiting(account.id, true);
-        } else if worked {
-            self.set_waiting(account.id, false);
+        // INV-6: a pause of a server is the state of the indexing activity.
+        if worked {
+            self.set_waiting(account.id, None);
+        } else if waiting {
+            self.set_waiting(account.id, Some(if contents_late { Wait::Provider } else { Wait::Server }));
         }
         Ok(())
     }
@@ -1048,6 +1188,8 @@ const STOPS_ACCOUNT_MISMATCH: &str = super::compute::codes::MODEL_MISMATCH;
 pub const STATE_UNLINKED: &str = "unlinked";
 /// The account waits for the person to reindex (D4, EX-7).
 pub const STATE_MODEL_MISMATCH: &str = "model_mismatch";
+/// The provider of the mail asked to wait, or its share for the index is spent: it goes on by itself.
+pub const STATE_PROVIDER_PAUSED: &str = "provider_paused";
 
 /// Where to read a Gmail message that a move left without its place (`uid`): archived before its
 /// words were indexed, it is still in All Mail, where the history saw it. Trash and Spam are not in
@@ -1070,7 +1212,7 @@ enum Outcome {
 
 fn apply_outcome(store: &mut crate::model::Store, outcome: &Outcome, now: i64) -> AppResult<()> {
     let finish = |store: &mut crate::model::Store, id: u64, hash: &str, partial: bool, notice: Option<String>, semantic_pending: bool| -> AppResult<()> {
-        let Some(email) = store.emails.iter_mut().find(|email| email.id == id) else {
+        let Some(email) = store.emails.by_id_mut(id) else {
             return Err(AppError::new("storage_full", "Message was evicted before its index checkpoint"));
         };
         // The vectors added after a words-only pass complete the same message.
@@ -1099,7 +1241,7 @@ fn apply_outcome(store: &mut crate::model::Store, outcome: &Outcome, now: i64) -
         Ok(())
     };
     let retry = |store: &mut crate::model::Store, id: u64, error: &str, counted: bool| {
-        if let Some(email) = store.emails.iter_mut().find(|email| email.id == id) {
+        if let Some(email) = store.emails.by_id_mut(id) {
             email.search_index.partial = true;
             email.search_index.notice = Some(error.into());
             let delay = if counted {
@@ -1156,7 +1298,7 @@ mod tests {
     use crate::{
         application::ports::{
             AttachmentGateway, Clock, EventSink, MailGateway, OutgoingMessage, RemoteAction,
-            SearchHit, SecretStore, SyncBatch,
+            SearchReport, SecretStore, SyncBatch,
         },
         domain::model::{Attachment, Store},
         infrastructure::repository::MemoryRepository,
@@ -1256,11 +1398,8 @@ mod tests {
     }
     struct ReadySearch;
     impl SearchGateway for ReadySearch {
-        fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
-            Ok(vec![])
-        }
-        fn index(&self, _: &Store) -> AppResult<String> {
-            Ok(String::new())
+        fn search(&self, _: &Store, _: &crate::domain::search::ParsedQuery, _: usize) -> AppResult<SearchReport> {
+            Ok(SearchReport::default())
         }
         fn installed(&self) -> bool {
             true
@@ -1787,11 +1926,8 @@ mod tests {
             self.words.lock().unwrap().push(content.email.id);
             Ok(DocumentIndexReport { indexed: true, warnings: vec![] })
         }
-        fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
-            Ok(vec![])
-        }
-        fn index(&self, _: &Store) -> AppResult<String> {
-            Ok(String::new())
+        fn search(&self, _: &Store, _: &crate::domain::search::ParsedQuery, _: usize) -> AppResult<SearchReport> {
+            Ok(SearchReport::default())
         }
         fn installed(&self) -> bool {
             self.installed.load(Ordering::SeqCst)
@@ -1978,7 +2114,7 @@ mod tests {
         assert_eq!(h.context.read().unwrap().accounts[0].search_index.state, "waiting_model");
         assert_eq!(
             h.recorder.events().last(),
-            Some(&AppEvent::IndexWaiting { account_id: 4, waiting: true }),
+            Some(&AppEvent::IndexWaiting { account_id: 4, waiting: true, provider: false }),
             "a server that cannot make the vectors yet is a wait, not a percent that stands still"
         );
     }

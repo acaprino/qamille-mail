@@ -321,8 +321,7 @@ fn user_action_preempts_queued_sync() {
         "the queued user action did not complete before the second sync"
     );
     gateway.barrier.wait(); // release sync 2
-    gateway.barrier.wait(); // release sync 3
-    assert!(wait_until(|| gateway.logged("sync-end-1-3")), "syncs did not finish");
+    assert!(wait_until(|| recorder.complete(1) == 2 && gateway.logged("sync-end-1-2")), "syncs did not finish");
     worker.stop();
 
     let log = gateway.log.lock().unwrap().clone();
@@ -332,14 +331,15 @@ fn user_action_preempts_queued_sync() {
         act_at < second_sync_at,
         "action ran after the second sync: {log:?}"
     );
-    assert_eq!(log.iter().filter(|l| l.starts_with("sync-")).count(), 6, "{log:?}");
+    // Two looks were queued together: the one that ran saw what both were for.
+    assert_eq!(log.iter().filter(|l| l.starts_with("sync-")).count(), 4, "{log:?}");
     // Seam fix (2.2b): `sync_selected` is the single `SyncProgress` emitter —
     // exactly one Syncing + one Complete per Sync job, never a second pair
     // from the worker; a clean run emits no notices.
-    assert_eq!(recorder.complete(1), 3);
+    assert_eq!(recorder.complete(1), 2);
     assert_eq!(
         recorder.progress(1),
-        6,
+        4,
         "expected exactly one SyncProgress pair per Sync job"
     );
     assert_eq!(recorder.notices(), 0);

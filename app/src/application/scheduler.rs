@@ -1,4 +1,8 @@
 use super::{AppResult, ServiceContext, drafts::DraftService, events::AppEvent};
+use crate::domain::{
+    emails::{Parts, Which},
+    model::Email,
+};
 use std::{
     collections::HashMap,
     sync::{Arc, Condvar, Mutex, MutexGuard},
@@ -81,14 +85,11 @@ impl SchedulerService {
             best = Some(best.map_or(ms, |current: i64| current.min(ms)));
         };
         let ms = |seconds: i64| seconds.saturating_mul(1000);
-        for email in &store.emails {
-            if let Some(at) = email.snoozed_until {
+        store.emails.visit(None, Which::Timed, Parts::Heads, |email| {
+            for at in [email.snoozed_until, email.reminder_at].into_iter().flatten() {
                 consider_ms(ms(at));
             }
-            if let Some(at) = email.reminder_at {
-                consider_ms(ms(at));
-            }
-        }
+        })?;
         for draft in &store.drafts {
             if let Some(at) = draft.send_at {
                 // Undo or settlement wakes us when this draft can become due again.
@@ -146,10 +147,8 @@ impl SchedulerService {
     /// delivery failure can never skip a wake.
     pub fn wake_due(&self) -> AppResult<()> {
         let now = self.context.clock.now();
-        let snapshot = self.context.read()?;
-        if !snapshot.emails.iter().any(|e| {
-            e.snoozed_until.is_some_and(|t| t <= now) || e.reminder_at.is_some_and(|t| t <= now)
-        }) {
+        let is_due = |e: &Email| [e.snoozed_until, e.reminder_at].into_iter().flatten().any(|t| t <= now);
+        if self.context.read_shared()?.emails.ids(None, Which::Timed, is_due)?.is_empty() {
             return Ok(());
         }
         self.context.update_with_events(|store| {
@@ -157,20 +156,15 @@ impl SchedulerService {
             // timestamps that identify them, then announce them per account
             // (INV-004): a wake reloads neither the list nor the workspace.
             let mut touched: std::collections::BTreeMap<u32, Vec<u64>> = Default::default();
-            for email in store.emails.iter().filter(|e| {
-                e.snoozed_until.is_some_and(|t| t <= now)
-                    || e.reminder_at.is_some_and(|t| t <= now)
-            }) {
+            for email in store.emails.select(None, Which::Timed, Parts::Heads, is_due)? {
                 touched.entry(email.account_id).or_default().push(email.id);
             }
             store.wake_snoozed(now);
             // A follow-up reminder waits for an answer. An answer that came ends the wait at once and quietly;
             // a reminder that is due with no answer brings the message back to the top of the inbox.
-            let answered = crate::domain::rules::answered_while_waiting(&store.emails);
-            for email in &mut store.emails {
-                if email.reminder_at.is_none() {
-                    continue;
-                }
+            let answered = crate::domain::rules::answered_while_waiting(&store.emails)?;
+            let waiting = store.emails.ids(None, Which::Timed, |e| e.reminder_at.is_some())?;
+            store.emails.change_each(&waiting, |email| {
                 if answered.contains(&email.id) {
                     email.reminder_at = None;
                 } else if email.reminder_at.is_some_and(|t| t <= now) {
@@ -180,7 +174,7 @@ impl SchedulerService {
                         email.pinned = true;
                     }
                 }
-            }
+            });
             let mut events = Vec::new();
             for (account_id, ids) in touched {
                 events.push(AppEvent::EmailChanged { account_id, ids });

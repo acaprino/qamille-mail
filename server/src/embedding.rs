@@ -2,17 +2,22 @@
 //! (EmbeddingGemma 2, predefinito) oppure un servizio compatibile con OpenAI su un indirizzo
 //! interno.
 //!
+//! Le app parlano con il contratto v2 ([`crate::compute::profile`]): il profilo del modello in uso
+//! dice quanti valori ha un vettore e con quali altri si confronta, e ogni richiesta porta il
+//! profilo controllato. Le app di prima usano il contratto v1, che vale solo per un modello da
+//! [`DIM`] valori con i prompt di EmbeddingGemma 2 ([`RemoteEmbedder::as_v1`]).
+//!
 //! Ciò che protegge gli indici delle app:
-//! - i vettori hanno sempre la lunghezza dell'indice ([`DIM`]): un servizio che ne restituisce
-//!   un'altra non si salva (chiamata di prova) e, più tardi, non raggiunge mai un'app;
+//! - i vettori hanno sempre la lunghezza salvata: un servizio che ne restituisce un'altra non si
+//!   salva (chiamata di prova) e, più tardi, non raggiunge mai un'app;
 //! - il modello in uso è quello che `/health` dichiara: l'app che ha un indice fatto con un altro
 //!   modello si ferma e propone di reindicizzare (spec del calcolo, D4). Se dietro lo stesso nome
 //!   i vettori cambiano (un'altra build, un altro servizio), il nome dichiarato prende `#n`, e lo
 //!   tiene anche se nel frattempo si torna al modello locale o se ne salva un altro ([`RECORDS_FILE`]);
-//! - dopo un cambio fatto dal pannello i vettori si fermano per un po' ([`EmbeddingHolder::switch`],
-//!   anche dopo un riavvio): un messaggio che l'app aveva cominciato con il modello di prima non
-//!   finisce con quello nuovo; le app di questa versione mandano anche il modello che hanno
-//!   controllato ([`crate::compute::EXPECTED_MODEL_HEADER`]);
+//! - dopo un cambio fatto dal pannello i vettori del contratto v1 si fermano per un po'
+//!   ([`EmbeddingHolder::switch`], anche dopo un riavvio): un messaggio che l'app aveva cominciato
+//!   con il modello di prima non finisce con quello nuovo. Con il contratto v2 non serve: la
+//!   richiesta con il profilo di prima riceve `409`;
 //! - con un modello remoto le immagini non si cercano: i loro vettori verrebbero da un altro modello.
 //!
 //! Il testo della posta resta sull'infrastruttura di chi gestisce il server: un indirizzo esterno
@@ -34,7 +39,8 @@ use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
-use crate::compute::{ComputeBackend, ComputeError, DIM, MODEL_ID, ModelStatus, expected_model};
+use crate::compute::profile::{EmbeddingProfile, Item as TextItem, MAX_DIMENSIONS, Prompts, Role};
+use crate::compute::{ComputeBackend, ComputeError, DIM, EMBEDDING_NEEDS_V2, MODEL_ID, ModelStatus, expected_model};
 use crate::config::is_local_or_private;
 use crate::llm::{ApiKey, BaseUrl, key_hint, parse_base_url, save_private, trimmed};
 
@@ -64,12 +70,14 @@ const SAVE_IN_PROGRESS: &str = "Un altro salvataggio è in corso: riprova tra po
 /// Sotto questa somiglianza tra due vettori della stessa frase di prova, dietro il nome non c'è
 /// più lo stesso modello.
 const SAME_VECTORS: f64 = 0.99;
-/// 64 testi di 256 valori sono qualche centinaio di KiB: oltre questo la risposta non è la nostra.
+/// 64 testi di [`MAX_DIMENSIONS`] valori sono pochi MiB: oltre questo la risposta non è la nostra.
 const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 /// Pausa suggerita all'app quando il servizio non risponde o risponde male.
 const FAILURE_RETRY_S: u64 = 60;
 const BUSY_RETRY_S: u64 = 30;
 const PROBE: &str = "Una frase di prova per il modello di embedding.";
+/// Un prompt è una riga di istruzioni attorno al testo, non un testo.
+const MAX_TEMPLATE_BYTES: usize = 500;
 
 /// Perché una chiamata al servizio non ha dato vettori buoni.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,8 +88,8 @@ pub enum RemoteError {
     TooLarge,
     Status(u16),
     BadAnswer,
-    /// Vettori di un'altra lunghezza (quella trovata).
-    WrongLength(usize),
+    /// Vettori di un'altra lunghezza.
+    WrongLength { found: usize, expected: usize },
     /// Il nome del servizio (l'host) non si risolve.
     NotResolved(String),
     /// Il nome del servizio si risolve (anche) in un indirizzo pubblico: nessuna connessione.
@@ -100,7 +108,7 @@ impl RemoteError {
             RemoteError::TooLarge => "too_large",
             RemoteError::Status(_) => "status",
             RemoteError::BadAnswer => "bad_answer",
-            RemoteError::WrongLength(_) => "wrong_length",
+            RemoteError::WrongLength { .. } => "wrong_length",
         }
     }
 }
@@ -115,9 +123,9 @@ impl fmt::Display for RemoteError {
             RemoteError::TooLarge => f.write_str("Il servizio ha rifiutato la richiesta di prova perché troppo grande."),
             RemoteError::Status(status) => write!(f, "Il servizio ha risposto con l'errore {status}: controlla l'indirizzo e il nome del modello."),
             RemoteError::BadAnswer => f.write_str("La risposta del servizio non contiene vettori validi."),
-            RemoteError::WrongLength(found) => write!(
+            RemoteError::WrongLength { found, expected } => write!(
                 f,
-                "Il modello ha restituito {found} valori per vettore: l'indice ne usa {DIM}. Scegli un modello che accetta `dimensions: {DIM}`."
+                "Il modello ha restituito {found} valori per vettore invece di {expected}. Scrivi {found} in «Valori per vettore», oppure scegli un modello che accetta `dimensions: {expected}`."
             ),
             RemoteError::NotResolved(host) => write!(f, "Il nome «{host}» non si risolve da questo server."),
             RemoteError::PublicAddress(host) => {
@@ -235,11 +243,11 @@ struct AnswerUsage {
     prompt_tokens: Option<u64>,
 }
 
-/// Un vettore dell'indice: esattamente [`DIM`] valori finiti, portato a norma 1. Mai tagliato qui:
-/// un vettore più lungo tagliato a mano non è quello che il modello avrebbe dato con `dimensions`.
-fn normalized(vector: Vec<f32>) -> Result<Vec<f32>, RemoteError> {
-    if vector.len() != DIM {
-        return Err(RemoteError::WrongLength(vector.len()));
+/// Un vettore per le app: esattamente `dimensions` valori finiti, portato a norma 1. Mai tagliato
+/// qui: un vettore più lungo tagliato a mano non è quello che il modello avrebbe dato con `dimensions`.
+fn normalized(vector: Vec<f32>, dimensions: usize) -> Result<Vec<f32>, RemoteError> {
+    if vector.len() != dimensions {
+        return Err(RemoteError::WrongLength { found: vector.len(), expected: dimensions });
     }
     if vector.iter().any(|value| !value.is_finite()) {
         return Err(RemoteError::BadAnswer);
@@ -252,7 +260,7 @@ fn normalized(vector: Vec<f32>) -> Result<Vec<f32>, RemoteError> {
 }
 
 /// I vettori di una risposta, nell'ordine degli ingressi, e i token dichiarati (0 se assenti).
-fn parse_answer(raw: &[u8], count: usize) -> Result<(Vec<Vec<f32>>, u64), RemoteError> {
+fn parse_answer(raw: &[u8], count: usize, dimensions: usize) -> Result<(Vec<Vec<f32>>, u64), RemoteError> {
     let answer: Answer = serde_json::from_slice(raw).map_err(|_| RemoteError::BadAnswer)?;
     if answer.data.len() != count {
         return Err(RemoteError::BadAnswer);
@@ -263,7 +271,7 @@ fn parse_answer(raw: &[u8], count: usize) -> Result<(Vec<Vec<f32>>, u64), Remote
         if index >= count || vectors[index].is_some() {
             return Err(RemoteError::BadAnswer);
         }
-        vectors[index] = Some(normalized(item.embedding)?);
+        vectors[index] = Some(normalized(item.embedding, dimensions)?);
     }
     let tokens = answer.usage.and_then(|usage| usage.total_tokens.or(usage.prompt_tokens)).unwrap_or(0);
     // Ogni posto è stato riempito una volta sola: `count` voci, indici distinti e sotto `count`.
@@ -293,6 +301,11 @@ pub struct RemoteEmbedder {
     model: String,
     /// Il nome per le app ([`declared`]).
     identity: String,
+    /// Ciò che il contratto v2 dichiara di questi vettori.
+    profile: EmbeddingProfile,
+    prompts: Prompts,
+    /// Falso se il servizio rifiuta il parametro `dimensions`: dà i valori del modello e basta.
+    asks_dimensions: bool,
     key: Option<ApiKey>,
     agent: ureq::Agent,
     /// L'ultima chiamata non riuscita, finché una riesce: ciò che il pannello mostra.
@@ -306,14 +319,19 @@ impl fmt::Debug for RemoteEmbedder {
 }
 
 impl RemoteEmbedder {
-    fn new(base: &BaseUrl, model: String, identity: String, key: Option<ApiKey>, timeout: Duration) -> RemoteEmbedder {
-        let agent = service_agent(timeout);
-        RemoteEmbedder { url: base.endpoint("/embeddings"), host: base.host.clone(), model, identity, key, agent, last_error: Mutex::new(None) }
-    }
-
     /// Il nome che le app vedono.
     pub fn identity(&self) -> &str {
         &self.identity
+    }
+
+    /// Vero se questi vettori sono quelli che il contratto v1 promette: [`DIM`] valori, dai testi
+    /// come li prepara l'app.
+    pub fn as_v1(&self) -> bool {
+        self.profile.dimensions == DIM && self.prompts.as_v1()
+    }
+
+    fn check_v1(&self) -> Result<(), ComputeError> {
+        if self.as_v1() { Ok(()) } else { Err(ComputeError::ModelMissing(EMBEDDING_NEEDS_V2.to_owned())) }
     }
 
     fn last_error(&self) -> Option<(String, chrono::DateTime<chrono::Utc>)> {
@@ -339,15 +357,17 @@ impl RemoteEmbedder {
         Err(ComputeError::from(failure))
     }
 
-    /// Un vettore a norma 1 di [`DIM`] valori per ingresso, e i token degli ingressi.
+    /// Un vettore a norma 1 per ingresso, e i token degli ingressi.
     fn embed(&self, inputs: &[String]) -> Result<(Vec<Vec<f32>>, u64), RemoteError> {
-        let body = serde_json::to_vec(&serde_json::json!({
+        let mut body = serde_json::json!({
             "model": self.model,
             "input": inputs,
-            "dimensions": DIM,
             "encoding_format": "float",
-        }))
-        .map_err(|_| RemoteError::BadAnswer)?;
+        });
+        if self.asks_dimensions {
+            body["dimensions"] = serde_json::json!(self.profile.dimensions);
+        }
+        let body = serde_json::to_vec(&body).map_err(|_| RemoteError::BadAnswer)?;
         let mut request = self
             .agent
             .post(&self.url)
@@ -367,7 +387,7 @@ impl RemoteEmbedder {
             .limit(MAX_RESPONSE_BYTES)
             .read_to_vec()
             .map_err(|_| RemoteError::BadAnswer)?;
-        let (vectors, tokens) = parse_answer(&raw, inputs.len())?;
+        let (vectors, tokens) = parse_answer(&raw, inputs.len(), self.profile.dimensions)?;
         if tokens > 0 {
             return Ok((vectors, tokens));
         }
@@ -472,10 +492,36 @@ impl ComputeBackend for SwitchableBackend {
         expected_model(expected, &identity)?;
         let (vectors, tokens) = match &remote {
             // shortcut: remote calls wait at the local model's gate (one at a time), give the remote provider its own gate when a server needs parallel batches
-            Some(remote) => remote.serve(inputs)?,
+            Some(remote) => {
+                remote.check_v1()?;
+                remote.serve(inputs)?
+            }
             None => self.local.embed_counted(inputs)?,
         };
         Ok((vectors, tokens, identity))
+    }
+
+    fn chunk_spans(&self, text: &str) -> Result<Vec<(usize, usize)>, ComputeError> {
+        self.local.chunk_spans(text)
+    }
+
+    fn embedding_profile(&self) -> EmbeddingProfile {
+        self.remote.get().map_or_else(|| self.local.embedding_profile(), |remote| remote.profile.clone())
+    }
+
+    /// Senza la pausa del contratto v1: il profilo nella richiesta dice già con quale modello il
+    /// lavoro è cominciato. Il servizio si legge una volta, con il suo profilo.
+    fn embed_items(&self, profile_id: &str, role: Role, items: &[TextItem]) -> Result<(Vec<Vec<f32>>, u64), ComputeError> {
+        let Some(remote) = self.remote.get() else {
+            return self.local.embed_items(profile_id, role, items);
+        };
+        remote.profile.expect(profile_id)?;
+        remote.serve(&remote.prompts.inputs(role, items))
+    }
+
+    fn embed_image_item(&self, profile_id: &str, image: crate::compute::PreparedImage) -> Result<Vec<f32>, ComputeError> {
+        self.embedding_profile().expect(profile_id)?;
+        self.local.embed_image_item(profile_id, image)
     }
 
     fn embed_image(&self, bytes: &[u8]) -> Result<Vec<f32>, ComputeError> {
@@ -534,7 +580,7 @@ impl ComputeBackend for SwitchableBackend {
                 total_bytes: 0,
                 error: None,
                 loaded: false,
-                dimensions: DIM,
+                dimensions: remote.profile.dimensions,
                 quantization: String::new(),
             });
         }
@@ -571,6 +617,17 @@ struct EmbeddingSettings {
     model: Option<String>,
     #[serde(default)]
     api_key: Option<String>,
+    /// Quanti valori ha un vettore; assente: [`DIM`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dimensions: Option<usize>,
+    /// Il servizio ha rifiutato il parametro `dimensions` alla prova: non si manda.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    fixed_dimensions: bool,
+    /// Come il modello vuole le domande e i documenti ([`Prompts`]); assenti: come EmbeddingGemma 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    query_template: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    document_template: Option<String>,
     /// Quante volte, dietro questo nome, i vettori sono cambiati ([`declared`]).
     #[serde(default)]
     generation: u32,
@@ -603,9 +660,33 @@ impl EmbeddingSettings {
     /// Il servizio che queste impostazioni descrivono, o perché non si possono usare.
     fn embedder(&self, timeout: Duration) -> Result<RemoteEmbedder, String> {
         let (base, model) = self.checked()?;
-        let key = self.api_key.as_deref().and_then(ApiKey::new);
         let identity = declared(&model, self.generation);
-        Ok(RemoteEmbedder::new(&base, model, identity, key, timeout))
+        let prompts = self.prompts();
+        Ok(RemoteEmbedder {
+            url: base.endpoint("/embeddings"),
+            host: base.host.clone(),
+            profile: EmbeddingProfile::new(prompts.space_id(&identity, self.dimensions()), self.dimensions(), false),
+            model,
+            identity,
+            prompts,
+            asks_dimensions: !self.fixed_dimensions,
+            key: self.api_key.as_deref().and_then(ApiKey::new),
+            agent: service_agent(timeout),
+            last_error: Mutex::new(None),
+        })
+    }
+
+    fn dimensions(&self) -> usize {
+        self.dimensions.unwrap_or(DIM)
+    }
+
+    fn prompts(&self) -> Prompts {
+        Prompts { query: self.query_template.clone(), document: self.document_template.clone() }
+    }
+
+    /// Il nome sotto cui si ricorda il vettore di prova: con un'altra lunghezza è un altro modello.
+    fn record_name(&self, model: &str) -> String {
+        if self.dimensions() == DIM { model.to_owned() } else { format!("{model}#{}", self.dimensions()) }
     }
 
     /// L'indirizzo e il nome del modello, se rispettano le regole.
@@ -625,6 +706,14 @@ impl EmbeddingSettings {
         // Lo stesso nome di un modello di questo server: l'indice non distinguerebbe i due.
         if model == MODEL_ID || model.starts_with(crate::compute::speech::ID_PREFIX) || model.starts_with(qamille_compute::llm_catalog::ID_PREFIX) {
             return Err(format!("Il nome «{model}» è riservato ai modelli di questo server: l'indice non distinguerebbe i due modelli."));
+        }
+        if !(1..=MAX_DIMENSIONS).contains(&self.dimensions()) {
+            return Err(format!("I valori per vettore vanno da 1 a {MAX_DIMENSIONS}."));
+        }
+        for template in [&self.query_template, &self.document_template].into_iter().flatten() {
+            if template.len() > MAX_TEMPLATE_BYTES || !template.contains("{text}") {
+                return Err(format!("Un prompt contiene «{{text}}», dove va il testo, e ha al massimo {MAX_TEMPLATE_BYTES} caratteri."));
+            }
         }
         Ok((base, model))
     }
@@ -681,7 +770,7 @@ impl Records {
     /// Se manca la sonda nelle impostazioni di una versione precedente, un vettore vuoto
     /// non coincide con nessuna prova valida. Al primo salvataggio il numero avanza.
     fn adopt(&mut self, settings: &EmbeddingSettings) -> bool {
-        let Some(model) = trimmed(settings.model.as_deref()) else { return false };
+        let Some(model) = trimmed(settings.model.as_deref()).map(|model| settings.record_name(&model)) else { return false };
         if self.models.get(&model).is_some_and(|record| record.generation >= settings.generation) {
             return false;
         }
@@ -721,6 +810,14 @@ pub struct ServiceSettingsInput {
     pub api_key: Option<String>,
     #[serde(default)]
     pub remove_api_key: bool,
+    /// Solo per gli embedding: i valori per vettore e i prompt del modello, se non sono quelli di
+    /// EmbeddingGemma 2.
+    #[serde(default)]
+    pub dimensions: Option<usize>,
+    #[serde(default)]
+    pub query_template: Option<String>,
+    #[serde(default)]
+    pub document_template: Option<String>,
 }
 
 /// Un salvataggio alla volta; il secondo non aspetta il primo (la sua prova può durare 20 s).
@@ -776,22 +873,22 @@ impl EmbeddingAdmin {
         EmbeddingAdmin { holder, local, file, records_path, pause, lock: Mutex::new(()) }
     }
 
-    /// Il nome che le app vedono con `remote` in uso (`None`: il modello locale).
-    fn declared_with(&self, remote: Option<&RemoteEmbedder>) -> String {
-        remote.map_or_else(|| self.local.embedding_identity().0, |remote| remote.identity().to_owned())
+    /// Lo spazio dei vettori con `remote` in uso (`None`: il modello locale).
+    fn space_with(&self, remote: Option<&RemoteEmbedder>) -> String {
+        remote.map_or_else(|| self.local.embedding_profile().space_id, |remote| remote.profile.space_id.clone())
     }
 
-    /// Vero se mettere in uso `remote` cambia il nome dichiarato: allora i vettori si fermano per la
-    /// pausa, e la sua fine si scrive in `records` (che il chiamante salva) per un riavvio.
+    /// Vero se mettere in uso `remote` cambia lo spazio dei vettori: allora quelli del contratto v1 si
+    /// fermano per la pausa, e la sua fine si scrive in `records` (che il chiamante salva) per un riavvio.
     fn begins_pause(&self, remote: Option<&RemoteEmbedder>, records: &mut Records) -> bool {
-        let changes = self.declared_with(self.holder.get().as_deref()) != self.declared_with(remote);
+        let changes = self.space_with(self.holder.get().as_deref()) != self.space_with(remote);
         if changes && !self.pause.is_zero() {
             records.quiet_until = Some(now_unix().saturating_add(self.pause.as_secs()));
         }
         changes
     }
 
-    /// Mette in uso `remote` (`None`: il modello locale), con la pausa se cambia il nome dichiarato.
+    /// Mette in uso `remote` (`None`: il modello locale), con la pausa se cambiano i vettori.
     fn put_in_use(&self, remote: Option<Arc<RemoteEmbedder>>, changes: bool) {
         if changes {
             self.holder.switch(remote, self.pause);
@@ -810,15 +907,20 @@ impl EmbeddingAdmin {
         let active = self.holder.get();
         let saved = EmbeddingSettings::load(&self.file).filter(|_| active.is_some());
         let key = saved.as_ref().and_then(|settings| settings.api_key.as_deref()).and_then(ApiKey::new);
+        let dimensions = active.as_ref().map_or(DIM, |remote| remote.profile.dimensions);
         serde_json::json!({
             "provider": if saved.is_some() { PROVIDER_OPENAI } else { PROVIDER_BUILTIN },
             "base_url": saved.as_ref().and_then(|settings| trimmed(settings.base_url.as_deref())),
             "model": saved.as_ref().and_then(|settings| trimmed(settings.model.as_deref())),
             "api_key": key.map(|key| serde_json::json!({"hint": key_hint(&key)})),
-            "dimensions": DIM,
+            "dimensions": dimensions,
+            "query_template": saved.as_ref().and_then(|settings| settings.query_template.as_deref()),
+            "document_template": saved.as_ref().and_then(|settings| settings.document_template.as_deref()),
             "active": {
                 "model": active.as_ref().map_or_else(|| MODEL_ID.to_owned(), |remote| remote.identity().to_owned()),
-                "dimensions": DIM,
+                "dimensions": dimensions,
+                // Le app che conoscono solo il contratto v1 cercano per parole finché vale questo modello.
+                "v1": active.as_ref().is_none_or(|remote| remote.as_v1()),
             },
             "builtin": {"model": MODEL_ID, "state": self.builtin_state()},
             // Mai una chiave, un testo o un vettore: solo che cosa non ha funzionato e quando.
@@ -844,14 +946,35 @@ impl EmbeddingAdmin {
                 previous.as_ref().filter(|saved| trimmed(saved.base_url.as_deref()) == base_url).and_then(|saved| saved.api_key.clone())
             })
         };
-        let mut settings = EmbeddingSettings { provider: provider.to_owned(), base_url, model: trimmed(input.model.as_deref()), api_key, generation: 0, probe: None };
+        let template = |written: Option<String>| written.filter(|template| !template.trim().is_empty());
+        let mut settings = EmbeddingSettings {
+            provider: provider.to_owned(),
+            base_url,
+            model: trimmed(input.model.as_deref()),
+            api_key,
+            dimensions: input.dimensions.filter(|dimensions| *dimensions != DIM),
+            fixed_dimensions: false,
+            query_template: template(input.query_template),
+            document_template: template(input.document_template),
+            generation: 0,
+            probe: None,
+        };
         let (_, model) = settings.checked()?;
         if !matches!(self.builtin_state().as_str(), "ready" | "loading") {
             return Err(format!("Installa prima il modello locale «{MODEL_ID}» dalla sezione «Modelli»: il suo tokenizer taglia i passaggi anche con un modello remoto."));
         }
-        // Un testo fisso nostro, mai la posta di qualcuno. Il client risolve il nome e lo rifiuta
-        // se non è interno ([`InternalOnly`]), dentro gli stessi 20 secondi.
-        let (vectors, _) = settings.embedder(PROBE_TIMEOUT)?.embed(&[PROBE.to_owned()]).map_err(|error| match error {
+        // Un testo fisso nostro, mai la posta di qualcuno: da solo (il confronto con le altre volte),
+        // come domanda e come documento. Il client risolve il nome e lo rifiuta se non è interno
+        // ([`InternalOnly`]), dentro gli stessi 20 secondi.
+        let prompts = settings.prompts();
+        let probes = [PROBE.to_owned(), prompts.input(Role::Query, "", PROBE), prompts.input(Role::Document, "Prova", PROBE)];
+        let mut tried = settings.embedder(PROBE_TIMEOUT)?.embed(&probes);
+        // Un modello con una sola lunghezza può rifiutare il parametro: chiesta la sua, non serve.
+        if settings.dimensions.is_some() && matches!(tried, Err(RemoteError::Status(400 | 422))) {
+            settings.fixed_dimensions = true;
+            tried = settings.embedder(PROBE_TIMEOUT)?.embed(&probes);
+        }
+        let (vectors, _) = tried.map_err(|error| match error {
             RemoteError::Unreachable => PROBE_UNREACHABLE.to_owned(),
             other => other.to_string(),
         })?;
@@ -862,9 +985,10 @@ impl EmbeddingAdmin {
         if let Some(previous) = &previous {
             records.adopt(previous);
         }
-        settings.generation = records.generation_for(&model, &probe);
+        let name = settings.record_name(&model);
+        settings.generation = records.generation_for(&name, &probe);
         settings.probe = Some(probe.clone());
-        records.models.insert(model, Record { generation: settings.generation, probe });
+        records.models.insert(name, Record { generation: settings.generation, probe });
         let remote = settings.embedder(TIMEOUT)?;
         let changes = self.begins_pause(Some(&remote), &mut records);
         // Prima il ricordo del nome, poi le impostazioni: dopo un'interruzione tra i due, il numero
@@ -919,17 +1043,18 @@ mod tests {
 
     #[test]
     fn only_vectors_of_the_index_length_pass_and_leave_normalized() {
-        let (vectors, tokens) = parse_answer(&answer(&[vec![2.0; DIM]]), 1).unwrap();
+        let (vectors, tokens) = parse_answer(&answer(&[vec![2.0; DIM]]), 1, DIM).unwrap();
         assert_eq!(tokens, 7);
         assert_eq!(vectors[0].len(), DIM);
         let norm: f32 = vectors[0].iter().map(|v| v * v).sum::<f32>().sqrt();
         assert!((norm - 1.0).abs() < 1e-4, "{norm}");
-        assert_eq!(parse_answer(&answer(&[vec![1.0; 768]]), 1), Err(RemoteError::WrongLength(768)));
-        assert_eq!(parse_answer(&answer(&[vec![1.0; DIM - 1]]), 1), Err(RemoteError::WrongLength(DIM - 1)));
+        assert_eq!(parse_answer(&answer(&[vec![1.0; 768]]), 1, DIM), Err(RemoteError::WrongLength { found: 768, expected: DIM }));
+        assert_eq!(parse_answer(&answer(&[vec![1.0; DIM]]), 1, 768), Err(RemoteError::WrongLength { found: DIM, expected: 768 }));
+        assert_eq!(parse_answer(&answer(&[vec![1.0; 768]]), 1, 768).unwrap().0[0].len(), 768);
         // Un vettore nullo non ha direzione; un vettore in meno non è la risposta alla richiesta.
-        assert_eq!(parse_answer(&answer(&[vec![0.0; DIM]]), 1), Err(RemoteError::BadAnswer));
-        assert_eq!(parse_answer(&answer(&[vec![1.0; DIM]]), 2), Err(RemoteError::BadAnswer));
-        assert_eq!(parse_answer(b"{\"data\":[{\"embedding\":\"AAAA\"}]}", 1), Err(RemoteError::BadAnswer));
+        assert_eq!(parse_answer(&answer(&[vec![0.0; DIM]]), 1, DIM), Err(RemoteError::BadAnswer));
+        assert_eq!(parse_answer(&answer(&[vec![1.0; DIM]]), 2, DIM), Err(RemoteError::BadAnswer));
+        assert_eq!(parse_answer(b"{\"data\":[{\"embedding\":\"AAAA\"}]}", 1, DIM), Err(RemoteError::BadAnswer));
     }
 
     #[test]
@@ -939,14 +1064,45 @@ mod tests {
         let mut second = vec![0.0; DIM];
         second[1] = 5.0;
         let raw = serde_json::to_vec(&serde_json::json!({"data": [{"index": 1, "embedding": second}, {"index": 0, "embedding": first}]})).unwrap();
-        let (vectors, tokens) = parse_answer(&raw, 2).unwrap();
+        let (vectors, tokens) = parse_answer(&raw, 2, DIM).unwrap();
         assert_eq!((vectors[0][0], vectors[1][1], tokens), (1.0, 1.0, 0));
         let twice = serde_json::to_vec(&serde_json::json!({"data": [{"index": 0, "embedding": vec![1.0; DIM]}, {"index": 0, "embedding": vec![1.0; DIM]}]})).unwrap();
-        assert_eq!(parse_answer(&twice, 2), Err(RemoteError::BadAnswer));
+        assert_eq!(parse_answer(&twice, 2, DIM), Err(RemoteError::BadAnswer));
     }
 
     fn settings(base_url: &str, model: &str) -> EmbeddingSettings {
-        EmbeddingSettings { provider: PROVIDER_OPENAI.to_owned(), base_url: Some(base_url.to_owned()), model: Some(model.to_owned()), api_key: None, generation: 0, probe: None }
+        EmbeddingSettings {
+            provider: PROVIDER_OPENAI.to_owned(),
+            base_url: Some(base_url.to_owned()),
+            model: Some(model.to_owned()),
+            api_key: None,
+            dimensions: None,
+            fixed_dimensions: false,
+            query_template: None,
+            document_template: None,
+            generation: 0,
+            probe: None,
+        }
+    }
+
+    #[test]
+    fn a_file_saved_before_the_contract_v2_keeps_its_vectors() {
+        let old: EmbeddingSettings =
+            serde_json::from_str(r#"{"provider":"openai-compatible","base_url":"http://127.0.0.1:1/v1","model":"bge-m3","api_key":null,"generation":2}"#).unwrap();
+        let remote = old.embedder(TIMEOUT).unwrap();
+        assert_eq!((remote.profile.space_id.as_str(), remote.profile.dimensions, remote.as_v1(), remote.asks_dimensions), ("bge-m3#2@256", DIM, true, true));
+        assert_eq!(old.record_name("bge-m3"), "bge-m3");
+        let own = EmbeddingSettings { dimensions: Some(1024), query_template: Some("query: {text}".to_owned()), ..old };
+        let remote = own.embedder(TIMEOUT).unwrap();
+        assert!(remote.profile.space_id.starts_with("bge-m3#2@1024+") && !remote.as_v1());
+        assert_eq!(own.record_name("bge-m3"), "bge-m3#1024");
+        for refused in [
+            EmbeddingSettings { dimensions: Some(0), ..own.clone() },
+            EmbeddingSettings { dimensions: Some(MAX_DIMENSIONS + 1), ..own.clone() },
+            EmbeddingSettings { document_template: Some("passage:".to_owned()), ..own.clone() },
+        ] {
+            assert!(refused.checked().is_err());
+        }
     }
 
     #[test]
@@ -1032,7 +1188,7 @@ mod tests {
         assert_eq!(records.generation_for("x", &b), 1);
         // Un file di impostazioni di prima, con il vettore dentro: il suo numero non si perde.
         let mut legacy = Records::default();
-        let old = EmbeddingSettings { provider: PROVIDER_OPENAI.to_owned(), base_url: None, model: Some("y".to_owned()), api_key: None, generation: 2, probe: Some(a.clone()) };
+        let old = EmbeddingSettings { base_url: None, generation: 2, probe: Some(a.clone()), ..settings("", "y") };
         assert!(legacy.adopt(&old));
         assert_eq!(legacy.generation_for("y", &a), 2);
         assert!(!legacy.adopt(&old), "una volta sola");

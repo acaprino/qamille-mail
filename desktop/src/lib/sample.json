@@ -611,6 +611,8 @@
     "ai_model": "",
     "auto_classify": true,
     "auto_tag": true,
+    "block_remote_images": true,
+    "strip_link_tracking": true,
     "mcp_access": "Triage",
     "dark": false,
     "push_labels": false,

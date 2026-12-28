@@ -19,7 +19,7 @@ Usa il [profilo di collaudo](README.md) con Work e Personal, una conversazione c
 1. Da Nuovo messaggio scegli Personal e un alias configurato. Compila A, Cc e Ccn con indirizzi distinti di prova. Usa oggetto con accenti, paragrafo, elenco, testo in grassetto e firma.
 2. Seleziona TXT e PDF da Allega file. Trascina due mail spuntate come EML e ripeti il trascinamento. Conta quattro file. Verifica che il corpo resti intatto e che Firma e Rimuovi rispondano subito. Togli solo il TXT.
 3. Riduci, apri una seconda bozza, torna alla prima e usa Salva e chiudi. Riapri da Bozze. Modifica il PDF originale su disco e chiudi l’app subito dopo un’ultima modifica al corpo. Al riavvio controlla una sola bozza con l’ultima modifica e tre allegati, incluso il PDF originale importato.
-4. Invia in assenza di rete simulata. Verifica errore e recuperabilità, ripristina la rete e riprova una sola volta. In una seconda prova fai perdere la conferma dopo l’accettazione e controlla che non parta una seconda consegna automatica incerta. Finché l’avviso è aperto la bozza non si modifica né si elimina. Chiudilo: la bozza si può di nuovo modificare, eliminare o inviare, e nulla parte da sé.
+4. Invia in assenza di rete simulata. Verifica errore e recuperabilità, ripristina la rete e riprova una sola volta. In una seconda prova fai perdere la conferma dopo l’accettazione e controlla che non parta una seconda consegna automatica incerta. L’avviso si intitola «Invio da verificare», con qualunque casella: password per app, PEC o accesso Google. Un rifiuto del server dice invece «Impossibile confermare». Finché l’avviso è aperto la bozza non si modifica né si elimina. Chiudilo: la bozza si può di nuovo modificare, eliminare o inviare, e nulla parte da sé.
 5. Apri l’inviato e il messaggio nel ricevitore simulato. Confronta alias, testo, HTML, firma, byte del PDF e intestazioni di entrambi gli EML. Il destinatario in Ccn riceve la mail senza comparire nelle intestazioni visibili ad A e Cc. La seconda bozza è invariata.
 
 ## P-E3 · Lettura, ricerca, gruppi e annullamento
@@ -71,6 +71,7 @@ Serve una casella PEC vera, di prova, e un'altra casella PEC che faccia da desti
 | P16 | Riassumi con l’IA, Nascondi riassunto, cambia messaggio durante l’attesa | Riassunto associato alla fonte. In caso di errore appare il motivo dato dal servizio, mai un riassunto, e il corpo resta leggibile. Nessun trasferimento senza consenso. |
 | P17 | Consegna due risposte a una mail non ancora ricevuta e un altro scambio nella stessa casella. Consegna poi la mail mancante, che risponde all'altro scambio. Fai arrivare gli stessi messaggi anche nella seconda casella, tranne quella mail. Infine eliminala definitivamente. | Nella prima casella le righe diventano una conversazione e tornano due dopo l'eliminazione. Nella seconda restano separate. Nessun messaggio invariato torna in attesa di indicizzazione. |
 | P18 | Prepara una PEC con accettazione, consegna e risposta in Posta in arrivo, il messaggio partito in Inviati e un altro della stessa conversazione in Spam. Espandi la riga e archiviala. Annulla e ripeti. | Il conteggio esclude Inviati e Spam. Vanno in Archivio soltanto i messaggi in Posta in arrivo. La copia in Inviati resta leggibile nella conversazione. Annulla riporta gli stessi messaggi. |
+| P19 | Apri una casella di prova con almeno 5.000 messaggi, molti con la stessa data. Scorri la Posta in arrivo oltre la decima pagina, per conversazioni e per messaggi, in un account e in Tutti gli account. Mentre scorri consegna una mail nuova e archivia la terza riga. Ripeti cambiando account durante il caricamento. | Le pagine arrivano senza attese visibili. Nessuna riga manca o compare due volte. La riga selezionata resta selezionata e la lista non torna in cima. Il totale segue la mail nuova e quella archiviata. Nessuna riga dell'account precedente. |
 
 ## Ricerca
 
@@ -119,6 +120,8 @@ Serve una casella PEC vera, di prova, e un'altra casella PEC che faccia da desti
 ## Automazione collegata
 
 Le [prove delle conversazioni](../../app/tests/conversations.rs) coprono P17 e P18 con una casella sintetica. Confrontano liste, filtri, citazioni e conversazioni salvate con un [risultato di riferimento](../../app/tests/support/conversation_reference.txt) e ripetono 150 modifiche casuali. Il passaggio di un archivio esistente è in REC-12–14 di [Finestre](finestre.md#archivio-di-una-versione-precedente).
+
+Le [prove delle pagine](../../app/tests/mail_pages.rs) coprono P19 per ogni vista, con date uguali, pagine successive e modifiche nel mezzo. Controllano anche che nessuna pagina legga l'intera casella. Tempi e memoria con 100.000 messaggi vengono da [scale.rs](../../app/tests/scale.rs). Lo scorrimento e la selezione sullo schermo restano da provare a mano.
 
 Per C17–C19 usa le [prove di composizione](../../desktop/tests/composer-tabs.mjs) e la [verifica del salvataggio della copia](../../app/tests/mcp_outbox.rs). Nel percorso nativo confronta ID, testo e allegati dopo un vero riavvio sullo stesso archivio Sample. La bozza annullata deve riapparire con lo stesso ID e scomparire dopo la consegna.
 

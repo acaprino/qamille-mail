@@ -13,8 +13,9 @@ use qamille::{
         },
         workspace::WorkspaceService,
     },
+    domain::emails::Which,
     domain::model::{Account, AccountKind, Attachment, Email, RemoteLocation, Store},
-    infrastructure::sqlite_store::SqliteStoreRepository,
+    infrastructure::{fake_compute::FakeCompute, sqlite_store::SqliteStoreRepository},
 };
 use std::{
     path::PathBuf,
@@ -182,15 +183,19 @@ fn build_with(n: usize, history: u32) -> (Scratch, Arc<SqliteStoreRepository>, A
             Ok(())
         })
         .unwrap();
-    let context = Arc::new(ServiceContext { compute: std::sync::Arc::new(qamille::infrastructure::fake_compute::FakeCompute::default()),
+    let context = services(repository.clone(), Arc::default(), history);
+    (scratch, repository, context)
+}
+fn services(repository: Arc<SqliteStoreRepository>, compute: Arc<FakeCompute>, history: u32) -> Arc<ServiceContext> {
+    Arc::new(ServiceContext {
+        compute,
         events: Arc::new(NullSink),
-        repository: repository.clone(),
+        repository,
         mail: Arc::new(NoMail { messages: history }),
         secrets: Arc::new(Secrets),
         clock: Arc::new(FixedClock),
         attachments: Arc::new(NoFiles),
-    });
-    (scratch, repository, context)
+    })
 }
 
 /// Median of five timed runs after one untimed run.
@@ -260,7 +265,7 @@ fn large_conversation(context: &Arc<ServiceContext>) {
     println!("a conversation of {MESSAGES} messages written in {:?}", started.elapsed());
     let one = measure(|| {
         context
-            .update_emails(&[first], |store| {
+            .update(|store| {
                 let email = store.email_mut(first).unwrap();
                 email.read = !email.read;
                 Ok(())
@@ -270,20 +275,33 @@ fn large_conversation(context: &Arc<ServiceContext>) {
     println!("one of its messages marked read in {one:?}");
 }
 
-/// Measures the operations of goal 5 on `context` and fails when one is 50% over its budget.
+/// Measures the operations of goal 5 on `context` and fails when one is 50% over its budget, or when one
+/// that has nothing to look for reads the whole mailbox.
 fn within_budget(repository: &SqliteStoreRepository, context: &Arc<ServiceContext>, before: Option<u64>) {
     let mail = MailService::new(context.clone());
     let workspace = WorkspaceService::new(context.clone());
     let mut next = context.read().unwrap().next_id;
-    let target = context.read().unwrap().emails[500].id;
+    let target = context.read().unwrap().emails.ids(None, Which::All, |_| true).unwrap()[500];
     let mut rng = Rng(42);
     let inbox = |threads: bool| MailQuery { folder: "Inbox".into(), limit: 60, threads, ..Default::default() };
+    // The page that follows ten others.
+    let further = |threads: bool| {
+        let mut page = mail.list(inbox(threads)).unwrap();
+        for _ in 0..10 {
+            page = mail.list(MailQuery { cursor: page.cursor, ..inbox(threads) }).unwrap();
+        }
+        MailQuery { cursor: page.cursor, ..inbox(threads) }
+    };
+    let further = [further(false), further(true)];
+    let whole = repository.whole_reads();
     // (name, measured, budget from goal 5; None = report only)
     let rows: Vec<(&str, Duration, Option<Duration>)> = vec![
         ("read()", measure(|| drop(repository.read().unwrap())), None),
         ("read_shared()", measure(|| drop(context.read_shared().unwrap())), None),
-        ("list Inbox, 60 rows", measure(|| drop(mail.list(inbox(false)).unwrap())), Some(Duration::from_millis(150))),
-        ("list Inbox, conversations", measure(|| drop(mail.list(inbox(true)).unwrap())), Some(Duration::from_millis(150))),
+        ("list Inbox, 60 rows", measure(|| drop(mail.list(inbox(false)).unwrap())), Some(Duration::from_millis(30))),
+        ("list Inbox, conversations", measure(|| drop(mail.list(inbox(true)).unwrap())), Some(Duration::from_millis(30))),
+        ("list Inbox, rows 601-660", measure(|| drop(mail.list(further[0].clone()).unwrap())), Some(Duration::from_millis(30))),
+        ("list Inbox, conversations 601-660", measure(|| drop(mail.list(further[1].clone()).unwrap())), Some(Duration::from_millis(30))),
         ("workspace_snapshot", measure(|| drop(workspace.snapshot().unwrap())), Some(Duration::from_millis(100))),
         (
             "mark one message read",
@@ -291,8 +309,8 @@ fn within_budget(repository: &SqliteStoreRepository, context: &Arc<ServiceContex
                 // The API of the mail actions (`MailService::commit_actions`):
                 // the write names the one message it changes.
                 context
-                    .update_emails(&[target], |store| {
-                        let email = store.emails.iter_mut().find(|e| e.id == target).unwrap();
+                    .update(|store| {
+                        let email = store.email_mut(target).unwrap();
                         email.read = !email.read;
                         Ok(())
                     })
@@ -316,18 +334,18 @@ fn within_budget(repository: &SqliteStoreRepository, context: &Arc<ServiceContex
             }),
             Some(Duration::from_millis(250)),
         ),
-        (
-            "search one word",
-            measure(|| drop(mail.list(MailQuery { search: "invoice".into(), limit: 60, ..Default::default() }).unwrap())),
-            None,
-        ),
     ];
+    assert_eq!(repository.whole_reads(), whole, "a list or a write read the whole mailbox");
+    let quiet = resident_mb();
+    let search = measure(|| drop(mail.list(MailQuery { search: "invoice".into(), limit: 60, ..Default::default() }).unwrap()));
+    let rows: Vec<_> = rows.into_iter().chain([("search one word", search, None)]).collect();
     let after = resident_mb();
     println!("\n| measure | median | budget |\n| --- | ---: | ---: |");
     for (name, took, budget) in &rows {
         println!("| {name} | {} ms | {} |", took.as_millis(), budget.map_or("—".into(), |b| format!("{} ms", b.as_millis())));
     }
-    if let (Some(before), Some(after)) = (before, after) {
+    if let (Some(before), Some(quiet), Some(after)) = (before, quiet, after) {
+        println!("| resident memory before the search | {before} MB → {quiet} MB (+{}) | — |", quiet.saturating_sub(before));
         println!("| resident memory | {before} MB → {after} MB (+{}) | +300 MB |", after.saturating_sub(before));
     }
     let over: Vec<String> = rows
@@ -370,4 +388,252 @@ fn one_hundred_thousand_messages_from_the_history_stay_within_budget() {
     drop(store);
     conversations(&scratch, &repository);
     within_budget(&repository, &context, before);
+}
+
+/// The search over 5,000, 50,000 and 100,000 messages with a text, their words and their vectors on the
+/// disk (phase 6 of the plan of the conversations). Half of the messages have their text here, half
+/// only what the provider listed. `SCALE_DIMENSIONS`: the length of the vectors, 1,024 if unset.
+mod search {
+    use super::*;
+    use qamille::{
+        application::{compute::codes, indexing_ports::IndexContent, ports::SearchGateway},
+        domain::{
+            embedding::{EmbeddingProfile, VectorSpace},
+            indexing::{MessageIndexState, VERSION},
+            search::ParsedQuery,
+        },
+        infrastructure::{
+            fake_compute::{bag_of_words, profile},
+            gateways::LocalSearch,
+            store_migration::active_repository,
+            vector_index::VectorIndex,
+        },
+    };
+    use std::{fmt::Write, sync::atomic::AtomicBool};
+
+    const NOW: i64 = 1_800_000_000;
+    const VOCABULARY: u64 = 30_000;
+    const QUESTIONS: u64 = 100;
+    /// The least the plan asks for.
+    const REPETITIONS: usize = 30;
+
+    /// The `n`th most used word.
+    fn word(mut n: u64) -> String {
+        const SYLLABLES: [&str; 20] =
+            ["ba", "re", "ti", "lo", "mu", "sa", "ne", "vi", "co", "du", "fa", "ge", "pi", "ro", "tu", "za", "le", "mi", "no", "gu"];
+        let mut word = String::new();
+        for _ in 0..4 {
+            word.push_str(SYLLABLES[(n % 20) as usize]);
+            n /= 20;
+        }
+        word
+    }
+    /// A word as often as in a language: the `n`th one `n` times less than the first.
+    fn any(rng: &mut Rng) -> String {
+        word((VOCABULARY as f64).powf(rng.next(1 << 32) as f64 / (1u64 << 32) as f64) as u64)
+    }
+    /// About 240 words in two paragraphs: some 2,000 characters.
+    fn text(id: u64, version: u64) -> String {
+        let mut rng = Rng(id.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ version.wrapping_shl(1) | 1);
+        let mut text = String::new();
+        for paragraph in 0..2 {
+            for _ in 0..60 + rng.next(120) {
+                write!(text, "{} ", any(&mut rng)).unwrap();
+                // Nearly every Italian text has an accent, and it is compared in another way.
+                if rng.next(15) == 0 {
+                    text.push_str("è ");
+                }
+            }
+            if paragraph == 0 {
+                text.push('\n');
+            }
+        }
+        text
+    }
+    fn hash(id: u64, version: u64) -> String {
+        format!("{id:032x}{version:032x}")
+    }
+    fn stored(id: u64, version: u64, rng: &mut Rng) -> Email {
+        let here = id % 2 == 0;
+        Email {
+            remote_only: !here,
+            body: if here { text(id, version) } else { String::new() },
+            remote_content_hash: hash(id, version),
+            search_index: MessageIndexState { version: VERSION, content_hash: hash(id, version), ..Default::default() },
+            ..message(id, rng)
+        }
+    }
+
+    struct Mailbox {
+        data: PathBuf,
+        repository: Arc<SqliteStoreRepository>,
+        context: Arc<ServiceContext>,
+        compute: Arc<FakeCompute>,
+        search: Arc<LocalSearch>,
+        profile: EmbeddingProfile,
+        rng: Rng,
+        messages: u64,
+        _scratch: Scratch,
+    }
+    impl Mailbox {
+        fn new(dimensions: usize) -> Self {
+            let (scratch, repository, context) = build(0);
+            let data = scratch.0.join("data");
+            drop((repository, context));
+            // The only test of its run (`--ignored search::`).
+            unsafe { std::env::set_var("QAMILLE_DATA", &data) };
+            std::fs::write(data.join("store-engine.txt"), "sqlite").unwrap();
+            // The one that the index reads too, as in the app.
+            let repository = active_repository(&data).unwrap();
+            // About the 256 tokens of a passage of the server's own model.
+            let profile = EmbeddingProfile { chunker_id: "1000 characters".into(), ..profile("scale", dimensions, false) };
+            let compute = Arc::new(FakeCompute::default());
+            *compute.embedding.lock().unwrap() = Some(profile.clone());
+            let context = services(repository.clone(), compute.clone(), 0);
+            let search = Arc::new(LocalSearch::new(compute.clone()));
+            Self { data, repository, context, compute, search, profile, rng: Rng(11), messages: 0, _scratch: scratch }
+        }
+        fn index(&self, id: u64, version: u64) {
+            let email = Email { body: text(id, version), ..stored(id, version, &mut Rng(id | 1)) };
+            let content = IndexContent { email, media: vec![], warnings: vec![] };
+            assert!(self.search.index_document(&Store::default(), &content, &AtomicBool::new(false)).unwrap().indexed);
+        }
+        /// Adds messages until they are `size`, with their conversations, words and vectors.
+        fn grow(&mut self, size: u64) {
+            let first = self.messages + 1;
+            let started = Instant::now();
+            for from in (first..=size).step_by(500) {
+                let rows: Vec<Email> = (from..=size.min(from + 499)).map(|id| stored(id, 0, &mut self.rng)).collect();
+                self.context.update(|store| { store.next_id = size + 1; store.emails.extend(rows.iter().cloned()); Ok(()) }).unwrap();
+            }
+            let written = started.elapsed();
+            let started = Instant::now();
+            while self.repository.maintain_conversations(NOW).unwrap() {}
+            let grouped = started.elapsed();
+            let started = Instant::now();
+            for id in first..=size {
+                self.index(id, 0);
+            }
+            let added = size + 1 - first;
+            println!(
+                "\n{size} messages: {added} written in {written:?}, conversations in {grouped:?}, words and vectors in {:?} ({:.1} ms each)",
+                started.elapsed(),
+                started.elapsed().as_secs_f64() * 1000.0 / added as f64
+            );
+            self.messages = size;
+            self.repository.checkpoint().unwrap();
+            let folder = |name: &str| std::fs::read_dir(self.data.join(name)).unwrap().map(|file| file.unwrap().metadata().unwrap().len()).sum::<u64>() / 1024 / 1024;
+            println!(
+                "on the disk: mail {} MB, words {} MB, vectors {} MB",
+                std::fs::metadata(self.data.join("store.sqlite")).unwrap().len() / 1024 / 1024,
+                folder("search-lexical"),
+                folder("search-vectors")
+            );
+        }
+        /// Three words of one message, some rare: its passages are the closest ones.
+        fn question(&self, n: u64) -> String {
+            let id = 1 + n.wrapping_mul(0x9E37_79B9) % self.messages;
+            let text = text(id, 0);
+            let mut words: Vec<&str> = text.split_whitespace().collect();
+            words.sort_unstable();
+            words.dedup();
+            let step = words.len() / 3;
+            format!("{} {} {}", words[0], words[step], words[2 * step])
+        }
+        fn asked(&self, text: &str) -> usize {
+            let store = self.context.read_shared().unwrap();
+            let query = ParsedQuery::parse(&store, text, NOW).unwrap();
+            self.search.search_reported(&store, &query, 10).unwrap().coverage.meaning.unwrap()
+        }
+        /// Only the comparison with the vectors of every message, by one thread.
+        fn scanned(&self, space: &VectorSpace, question: &[f32]) -> f32 {
+            let mut best = f32::MIN;
+            for account in 1..=3u32 {
+                let index = VectorIndex::open(&self.data, account).unwrap().unwrap();
+                let row = index.comparable(space).unwrap().space.unwrap();
+                for id in (1..=self.messages).filter(|id| 1 + (id % 3) as u32 == account) {
+                    best = best.max(index.closest(row, space, id, question).unwrap().unwrap().score);
+                }
+            }
+            best
+        }
+        fn measure(&self) {
+            let size = self.messages;
+            println!("\n| {size} messages | runs | first | median | p95 |\n| --- | ---: | ---: | ---: | ---: |");
+            let mail = MailService::new(self.context.clone()).with_search_index(self.search.clone());
+            let inbox = |threads: bool| MailQuery { folder: "Inbox".into(), limit: 60, threads, ..Default::default() };
+            let database = self.data.join("store.sqlite");
+            row("open the store and list", REPETITIONS, |_| {
+                let repository = Arc::new(SqliteStoreRepository::open_shared(&database).unwrap());
+                drop(MailService::new(services(repository, self.compute.clone(), 0)).list(inbox(true)).unwrap());
+            });
+            row("counters, labels and settings", REPETITIONS, |_| drop(WorkspaceService::new(self.context.clone()).snapshot().unwrap()));
+            row("first page", REPETITIONS, |_| drop(mail.list(inbox(true)).unwrap()));
+            let cursor = mail.list(inbox(true)).unwrap().cursor;
+            row("next page", REPETITIONS, |_| drop(mail.list(MailQuery { cursor: cursor.clone(), ..inbox(true) }).unwrap()));
+            row("open a message", REPETITIONS, |n| drop(mail.read(2 + 2 * (n as u64 * 7919 % (size / 2 - 1))).unwrap()));
+            row("open a conversation", REPETITIONS, |n| drop(mail.conversation(2 + 2 * (n as u64 * 7919 % (size / 2 - 1))).unwrap()));
+            let before = resident_mb();
+            // From the words that nearly every message has to the ones of a few.
+            let one = |n: usize| word((VOCABULARY as f64).powf((n + 1) as f64 / QUESTIONS as f64) as u64);
+            let page = |search: String| mail.list(MailQuery { search, limit: 60, ..Default::default() }).unwrap();
+            row("search one word", QUESTIONS as usize, |n| drop(page(one(n))));
+            row("search two words", QUESTIONS as usize, |n| drop(page(format!("{} {}", one(n / 2), one(n)))));
+            row("search one word from a sender", QUESTIONS as usize, |n| drop(page(format!("from:sender{} {}", n * 7, one(n)))));
+            row("search what nobody wrote", REPETITIONS, |n| assert_eq!(page(format!("introvabile{n}")).total, 0));
+            let questions: Vec<String> = (0..QUESTIONS).map(|n| self.question(n)).collect();
+            *self.compute.fail.lock().unwrap() = Some((codes::UNREACHABLE, "off".into()));
+            row("question, words only", questions.len(), |n| assert_eq!(self.asked(&questions[n]), 0));
+            *self.compute.fail.lock().unwrap() = None;
+            row("question, words and vectors", questions.len(), |n| assert!(self.asked(&questions[n]) > 0));
+            row("question about a sender", questions.len(), |n| assert!(self.asked(&format!("from:sender{} {}", n * 7, questions[n])) < size as usize / 5));
+            row("vectors of every message, one thread", questions.len(), |n| {
+                let vector = bag_of_words(&questions[n], self.profile.space.dimensions);
+                assert!(self.scanned(&self.profile.space, &vector) > 0.0);
+            });
+            println!("| resident memory of the searches | | {before:?} MB | {:?} MB | |", resident_mb());
+            // The text of a message changed: its row, then its words and its vectors.
+            let changed = |n: usize| 1 + (n as u64 * 7919) % size;
+            row("a changed message, its row", REPETITIONS, |n| {
+                let id = changed(n);
+                let email = stored(id, size, &mut Rng(id | 1));
+                self.context
+                    .update(|store| {
+                        let old = store.email_mut(id).unwrap();
+                        (old.body, old.remote_content_hash, old.search_index) = (email.body.clone(), email.remote_content_hash.clone(), email.search_index.clone());
+                        Ok(())
+                    })
+                    .unwrap();
+            });
+            row("a changed message, its words and vectors", REPETITIONS, |n| self.index(changed(n), size));
+        }
+    }
+
+    /// Prints how long `work` took the first time, and the median and the 95th percentile of all.
+    fn row(name: &str, runs: usize, mut work: impl FnMut(usize)) {
+        let mut times: Vec<Duration> = (0..runs)
+            .map(|n| {
+                let started = Instant::now();
+                work(n);
+                started.elapsed()
+            })
+            .collect();
+        let ms = |time: Duration| format!("{:.1} ms", time.as_secs_f64() * 1000.0);
+        let first = times[0];
+        times.sort();
+        let p95 = times[(runs * 95).div_ceil(100) - 1];
+        println!("| {name} | {runs} | {} | {} | {} |", ms(first), ms(times[runs / 2]), ms(p95));
+    }
+
+    #[test]
+    #[ignore = "heavy: run alone with --release --ignored --nocapture search::"]
+    fn words_and_vectors_of_a_growing_mailbox() {
+        let dimensions = std::env::var("SCALE_DIMENSIONS").map_or(1_024, |value| value.parse().unwrap());
+        println!("vectors of {dimensions} values, {} {}", std::env::consts::OS, std::env::consts::ARCH);
+        let mut mailbox = Mailbox::new(dimensions);
+        for size in [5_000, 50_000, 100_000] {
+            mailbox.grow(size);
+            mailbox.measure();
+        }
+    }
 }

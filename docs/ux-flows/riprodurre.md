@@ -193,7 +193,7 @@ L’interfaccia è fatta solo di componenti di Sigrid. Qualche cosa da sapere pe
 
 Lì dove l’anteprima si ferma, la pagina del flusso mostra ciò che si vede davvero e lo dice in «Nell’app installata».
 
-- **Inviare posta**: `send_draft` fallisce («Browser preview cannot send mail»): il flusso mostra l’avviso di invio non
+- **Inviare posta**: la consegna fallisce («Browser preview cannot send mail»): il flusso mostra l’avviso di invio non
   riuscito.
 - **L’assistente**: `ask_assistant` non c’è; la risposta che si vede è l’errore con «Riprova».
 - **Scegliere file**: la finestra di Windows per gli allegati non c’è; un allegato si aggiunge trascinando un messaggio

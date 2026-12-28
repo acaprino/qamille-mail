@@ -1,6 +1,7 @@
 //! Runtime boundary: OS region detection and attachment I/O stay outside domain rules.
 use crate::domain::{
     model::{Attachment, Store},
+    retrieval::Search,
     search::ParsedQuery,
 };
 use std::{
@@ -69,59 +70,19 @@ pub fn resolve_region(store: &mut Store) {
     store.settings.locale = super::timezone::resolved_locale(&store.settings);
 }
 
-/// Search can discard each extracted attachment before examining the next mail.
-pub fn prepare_email(email: &crate::model::Email, parsed: &ParsedQuery) -> crate::model::Email {
-    let mut email = email.clone();
-    if !email.remote_only && parsed.needs_attachment_content() {
-        let mut used = 0usize;
-        let original = crate::domain::pec::original_at(&email);
-        for (at, attachment) in email.attachments.iter_mut().enumerate() {
-            if Some(at) != original && attachment.inline_text.is_none() && used < 8 * 1024 * 1024 {
-                attachment.inline_text = cached_attachment_text(attachment);
-            }
-            used += attachment.inline_text.as_ref().map_or(0, String::len);
-        }
-    }
-    email
-}
-
-/// Hydration is ephemeral: callers must not persist this prepared view.
-pub fn prepare(
-    store: &mut Store,
-    text: &str,
-    account_id: Option<u32>,
-    now: i64,
-) -> Result<(), String> {
-    resolve_region(store);
-    let parsed = ParsedQuery::parse_scoped(store, text, now, account_id)?;
-    if parsed.needs_attachment_content() {
-        for email in &mut store.emails {
-            if account_id.is_some_and(|id| email.account_id != id) || email.remote_only {
-                continue;
-            }
-            let original = crate::domain::pec::original_at(email);
-            for (at, attachment) in email.attachments.iter_mut().enumerate() {
-                if Some(at) != original && attachment.inline_text.is_none() {
-                    attachment.inline_text = cached_attachment_text(attachment);
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Validation needs resolved region, but never extracts attachment contents.
+/// `text` with the dates and the time zone of the system, where the settings leave them empty.
 pub fn parse(
     store: &Store,
     text: &str,
     account_id: Option<u32>,
     now: i64,
 ) -> Result<ParsedQuery, String> {
-    let mut prepared = store.clone();
-    resolve_region(&mut prepared);
-    ParsedQuery::parse_scoped(&prepared, text, now, account_id)
+    let zone = super::timezone::resolved_timezone(&store.settings);
+    let locale = super::timezone::resolved_locale(&store.settings);
+    ParsedQuery::parse_regional(store, text, now, account_id, &zone, &locale)
 }
 
+/// The messages that answer `text`, looked for in the texts and in the files on this computer.
 pub fn execute(
     store: &Store,
     text: &str,
@@ -129,7 +90,8 @@ pub fn execute(
     now: i64,
     sort: &str,
 ) -> Result<Vec<u64>, String> {
-    let mut prepared = store.clone();
-    prepare(&mut prepared, text, account_id, now)?;
-    crate::domain::search::execute(&prepared, text, account_id, now, sort)
+    let query = parse(store, text, account_id, now)?;
+    let search = Search { store, query: &query, account: account_id, words: &Default::default(), text: &cached_attachment_text };
+    let found = search.run(query.order(sort), false).map_err(|error| error.0)?;
+    Ok(found.matches.into_iter().map(|found| found.id).collect())
 }

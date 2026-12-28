@@ -86,7 +86,7 @@ La misura si ripete a ogni Verify nella riga «open: cold» del registro.
 previsto. Aprire il selettore, chiuderlo o correggere la bozza produce zero invii.
 
 **Realizzato** in `4349704` e `231bd78`. Le frasi sono in
-[`send_review.rs`](../../../app/src/domain/send_review.rs), versione 1. Il controllo
+[`send_review.rs`](../../../app/src/domain/send_review.rs), versione 3. Il controllo
 prima della coda è `UndoService::queue_send`. I testi degli avvisi sono passati da
 `pec.ts` a `send-review.ts` e il dialogo è `SendReviewDialog.tsx`. Prove PU04–PU06 in
 [`send_review.rs`](../../../app/tests/send_review.rs).
@@ -125,32 +125,56 @@ confermata e nessun nuovo dialogo durante il lavoro in background.
 **Oggi.** `desktop/src/lib/search.ts` conserva la cronologia recente. I filtri
 usano la grammatica descritta nella [specifica della ricerca](../../ricerca-email-specifica.md).
 
-- [ ] In `app/src/infrastructure/sqlite_schema.sql` e `sqlite_store.rs` aggiungere
+- [x] In `app/src/infrastructure/sqlite_store.rs` aggiungere
   il salvataggio per profilo con ID stabile, nome univoco, posizione, ambito,
-  query versionata, date, modalità e ordine. Provare migrazione ripetuta,
-  riapertura, aggiornamento concorrente e trasferimento dell'archivio.
-- [ ] Riutilizzare `app/src/domain/search.rs` per leggere e validare i criteri.
+  query versionata, date e ordine. Provare riapertura e aggiornamento concorrente.
+- [x] Riutilizzare `app/src/domain/search.rs` per leggere e validare i criteri.
   Rieseguire la ricerca all'apertura. Chiedere la correzione di operatori ignoti
   o caselle mancanti. Calcolare solo i contatori verificabili localmente.
-- [ ] Collegare `SearchBar.tsx`, `SearchPanel.tsx`, `SearchFilters.tsx` e barra
+- [x] Collegare `SearchBar.tsx` e barra
   laterale. Aggiungere modifica, riordino, rinomina e rimozione. Aggiornare
   anche i dati dimostrativi e le traduzioni senza importare le ricerche recenti.
 
 **Uscita PU10–PU12.** Le tre viste della guida restituiscono i risultati di
 una ricerca manuale equivalente. La barra laterale resta utilizzabile offline.
 
+**Realizzato.** I criteri e il controllo sono in
+[`saved_search.rs`](../../../app/src/domain/saved_search.rs), la proposta e la query
+di oggi in [`saved-searches.ts`](../../../desktop/src/lib/saved-searches.ts), l'editor
+in `SavedSearchDialog.tsx`. Prove PU10–PU12 in
+[`saved_searches.rs`](../../../app/tests/saved_searches.rs) e
+[`saved-searches.mjs`](../../../desktop/tests/saved-searches.mjs). Il percorso
+nell'app vera è in [`ricerca.mjs`](../../../desktop/tests/live/ricerca.mjs), che gira
+con la release.
+
+- L'elenco sta in una riga della tabella `meta`. Un Qamille precedente la lascia
+  com'è, quindi lo schema SQLite non cambia versione.
+- «Oggi», «Ieri», «Ultimi 7 giorni» e «Mese scorso» si riconoscono dalle date della
+  ricerca e si salvano come periodo. L'editor può tornare alle date fisse.
+- Le caselle si salvano per numero. Un `account:` nel testo diventa una scelta
+  dall'elenco. Se non si può separare dagli altri filtri il salvataggio lo rifiuta.
+- Una ricerca che non può girare com'era apre l'editor e dice perché.
+- Un solo comando, `count_unread`, conta i non letti di tutte le viste con i filtri della
+  lista e con ciò che è su questo computer. Con copertura parziale mostra per esempio «3+».
+- L'elenco dei messaggi cerca solo per parole. La scelta tra parole e significato
+  si salverà quando la lista la offrirà.
+- **Salva ricerca** è nel pannello sotto il campo di ricerca. Modifica, ordine e
+  rimozione sono nel menu del tasto destro, regola 35 di
+  [aspetto-nativo.md](../../aspetto-nativo.md).
+- Da provare a mano nell'app: il menu vero, Maiusc+F10 e la barra laterale stretta.
+
 ## 5. Regola dal messaggio
 
-- [ ] Aggiungere **Crea regola** a `desktop/src/lib/row-menu.ts`,
+- [x] Aggiungere **Crea regola** a `desktop/src/lib/row-menu.ts`,
   `desktop/src-tauri/src/row_menu.rs` e `Reader.tsx`. In `Settings.tsx` predisporre
   gestione e priorità. Validare la casella e le azioni supportate a ogni modifica.
-- [ ] Persistenza SQLite di regole, ordine, revisione, attivazione e decisioni
+- [x] Persistenza SQLite di regole, ordine, revisione, attivazione e decisioni
   per evento. Condividere tra anteprima ed esecuzione un valutatore puro
   con tre esiti. Mostrare conteggi distinti e paginare gli esempi locali.
-- [ ] Separare il salvataggio per i nuovi arrivi dall'applicazione allo storico.
+- [x] Separare il salvataggio per i nuovi arrivi dall'applicazione allo storico.
   Conservare temporaneamente i candidati con ID e versioni. Ricontrollarli prima
   della conferma e di ogni operazione. Interrompere le azioni divenute invalide.
-- [ ] Collegare la sincronizzazione in `app/src/application/mail.rs` alla coda
+- [x] Collegare la sincronizzazione in `app/src/application/mail.rs` alla coda
   delle azioni prima di notificare i nuovi arrivi. Escludere importazioni,
   recuperi storici e ricevute PEC. Deduplicare le consegne. Collegare gli esiti
   ad `activity.rs` e `undo.rs`. Riprendere dopo arresto senza duplicare successi.
@@ -159,58 +183,232 @@ una ricerca manuale equivalente. La barra laterale resta utilizzabile offline.
 al salvataggio, nessuna operazione su ID estranei alla conferma. Un errore del
 gestore lascia visibile il nuovo messaggio.
 
+**Realizzato.** Le regole, il valutatore e le decisioni sono in
+[`domain/message_rule.rs`](../../../app/src/domain/message_rule.rs), i comandi in
+[`application/message_rules.rs`](../../../app/src/application/message_rules.rs),
+l'editor in `RuleDialog.tsx` e la pagina delle impostazioni in `RuleSettings.tsx`.
+Prove PU13–PU15 in [`message_rules.rs`](../../../app/tests/message_rules.rs) e
+[`mail-rules.mjs`](../../../desktop/tests/mail-rules.mjs). Il percorso nell'app vera
+è in [`posta.mjs`](../../../desktop/tests/live/posta.mjs), che gira con la release.
+
+- `row_menu.rs` non è cambiato. Costruisce già il menu con le voci che riceve.
+  **Crea regola** c'è per un solo messaggio ricevuto, non per Inviati e Bozze.
+- Le regole stanno in una riga della tabella `meta`, le decisioni nella tabella
+  `rule_decisions`. Un Qamille precedente le lascia com'erano, quindi lo schema
+  SQLite non cambia versione.
+- L'editor ha un campo per ogni tipo di condizione. Quindi un mittente, un
+  destinatario, un testo dell'oggetto e una condizione sugli allegati. Le regole
+  non hanno un nome. Si riconoscono dalle condizioni e dal numero d'ordine.
+- Vale come nuovo arrivo la posta ricevuta dopo l'attivazione, anche mentre Qamille
+  era chiuso, fino a 60 giorni prima. La posta della prima sincronizzazione di una
+  casella non è nuova per nessuna regola. Una regola guarda una volta sola ogni
+  messaggio nuovo su questo computer. Uno spostato dopo in Posta in arrivo non è un
+  nuovo arrivo.
+- Le azioni passano dalla coda di conferma, senza attesa per l'annullamento.
+  **Annulla** è l'azione inversa, solo dove il messaggio è rimasto come lo ha lasciato
+  la regola, e riguarda tutte le applicazioni alla posta precedente. Un'azione della
+  persona viene sempre prima. Se riguarda la stessa cosa, per esempio la lettura, quella
+  della regola ancora in attesa decade.
+- L'elenco mostra il messaggio com'è finché il gestore non conferma. La notifica di
+  un messaggio che la regola archivia o segna letto aspetta l'esito. Parte al primo
+  errore, insieme con quelle che aspettano nella stessa casella.
+- La coda riceve dalle regole al massimo cinque messaggi alla volta per casella, prima i
+  nuovi arrivi e poi la posta precedente. **Interrompi** lascia stare gli altri e chiude
+  quelli rimasti senza risposta.
+- Se la risposta del gestore si perde, l'esito resta incerto. Lo stabilisce la
+  sincronizzazione seguente guardando la copia del messaggio, anche se l'elenco del
+  server non lo comprende.
+- Il processo degli assistenti non esegue regole. Annota i messaggi per l'app.
+- Limite. L'anteprima considera senza allegati un messaggio ancora sul server di cui
+  non si conosce l'elenco dei file, se era già qui prima della regola. Mostra come da
+  verificare solo i nuovi arrivi che aspettano quell'elenco.
+- Limite. Con l'orologio del computer avanti di più di 15 minuti la regola salta la
+  posta appena arrivata.
+- Limite. Un'etichetta eliminata in Gmail viene creata di nuovo dalla regola che la applica.
+- Da provare a mano nell'app: il menu vero, Maiusc+F10, la notifica di Windows e una
+  PEC reale con il consenso del proprietario.
+
 ## 6. Immagini remote
 
-**Oggi.** `desktop/src/lib/message-html.ts` consente immagini esterne all'apertura.
+**Prima.** `desktop/src/lib/message-html.ts` consentiva immagini esterne all'apertura.
 La migrazione conserva tale scelta per i profili esistenti.
 
-- [ ] Memorizzare **Blocca immagini remote** per profilo. Distinguere prima
+- [x] Memorizzare **Blocca immagini remote** per profilo. Distinguere prima
   creazione, aggiornamento e preferenza già esplicita nella migrazione. Utilizzare
   i controlli Sigrid in **Generali → Lettura**.
-- [ ] Impedire richieste anche durante l'analisi HTML, prima della creazione
+- [x] Impedire richieste anche durante l'analisi HTML, prima della creazione
   del documento. Applicare sanitizzazione e politica di sicurezza coerenti in
   `MessageHtml.tsx`, `AttachedMessageView.tsx` e `PrintPreview.tsx`. Risolvere
   `cid:` all'interno della parte corretta.
-- [ ] Legare **Carica immagini** alla singola apertura e alla revisione.
+- [x] Legare **Carica immagini** alla singola apertura e alla revisione.
   Intercettare le richieste sin dal primo passaggio del parser. Provare
   separatamente il caricamento automatico e l'apertura protetta.
 
 **Uscita PU16–PU18, P07 e V09.** In modalità protetta nessuna richiesta esterna
 prima del consenso. L'eccezione non si propaga ad altri contenuti.
 
+**Realizzato.** Il blocco ha due strati. La politica di sicurezza del documento
+ferma ogni richiesta. [`remote-images.ts`](../../../desktop/src/lib/remote-images.ts)
+toglie anche gli indirizzi e dice se c'è un'immagine da offrire.
+
+- Il profilo nuovo si riconosce dal documento delle impostazioni. Se manca
+  `block_remote_images` l'archivio è precedente e le immagini si caricano come prima.
+  Nessuna migrazione dello schema.
+- **Carica immagini** permette solo le immagini. I caratteri scaricati dal web e i
+  fogli di stile esterni restano fermi anche dopo il consenso.
+- L'autorizzazione vive nella vista del messaggio. Cambiare messaggio, livello, testo
+  o preferenza la cancella.
+- Il documento chiede al browser di non cercare in anticipo i nomi dei siti nei link.
+- La stampa usa solo il testo e `PrintPreview.tsx` non è cambiato.
+- Prova del 2026-12-27 in Chromium, su un documento con immagini, sfondi, `srcset`,
+  CSS, caratteri, SVG, audio e video esterni. Zero richieste con il blocco, solo
+  immagini dopo il consenso.
+
 ## 7. Pulizia dei collegamenti
 
-- [ ] Introdurre una funzione pura accanto a `desktop/src/lib/external-link.ts`.
+- [x] Introdurre una funzione pura accanto a `desktop/src/lib/external-link.ts`.
   Usare l'elenco della specifica. Trattare i segmenti mantenuti come byte
   originali. Provare ripetizioni, frammenti, codifiche e seconda applicazione.
-- [ ] Collegare preferenza, anteprima, apertura e copia alla stessa decisione.
+- [x] Collegare preferenza, anteprima, apertura e copia alla stessa decisione.
   Mantenere i controlli di `browser-guards.ts` e `open_link` anche sui comandi
   per il link originale. Tenere separati ancore e `mailto:`.
-- [ ] Verificare che gli indirizzi sensibili rimangano invariati e che la
+- [x] Verificare che gli indirizzi sensibili rimangano invariati e che la
   decisione non generi traffico di rete né scritture nel messaggio.
 
 **Uscita PU19–PU21 e V10.** Il browser simulato riceve la destinazione mostrata.
 Le copie originali conservano anche i parametri rimossi nella vista pulita.
 
+**Realizzato.** La funzione è `cleanLink` in
+[`clean-link.ts`](../../../desktop/src/lib/clean-link.ts), con le prove PU19–PU21 in
+[`clean-link.mjs`](../../../desktop/tests/clean-link.mjs).
+
+- L'anteprima è il tooltip del link. Sostituisce quello scritto dal mittente, che
+  poteva indicare un altro sito.
+- Il tasto destro su un link web apre un menu di Qamille. È lo stesso menu nativo
+  delle righe, senza codice Rust nuovo. Vedi la regola 34 di
+  [aspetto-nativo.md](../../aspetto-nativo.md).
+- Un indirizzo resta intero anche quando contiene un valore lungo e senza parole,
+  perché potrebbe essere una firma. Alcuni link innocui non vengono quindi puliti.
+- Limite. Sull'immagine di un link web il menu non offre più «Copia immagine».
+- Da provare a mano nell'app: il menu vero, il tooltip e Maiusc+F10 su un link.
+
 ## 8. Originale del messaggio
 
-**Oggi.** L'esportazione può usare `rebuilt_eml` quando manca l'originale.
+**Prima.** L'esportazione può usare `rebuilt_eml` quando manca l'originale.
 Il pannello richiede una provenienza esplicita dei byte.
 
-- [ ] Seguire [ADR-0017](../../adr/ADR-0017-formato-dei-messaggi.md) e il
+- [x] Seguire [ADR-0017](../../adr/ADR-0017-formato-dei-messaggi.md) e il
   [formato dei messaggi](../../formato-email.md). Esporre a partire da
   `MailService::originals` e `MailGateway::originals` una lettura circoscritta
   alla fonte scelta, con permessi, revisione e annullamento. Distinguere copia
   esatta, assenza della fonte e ricostruzione disponibile.
-- [ ] Aggiungere **Mostra originale** ai menu del passo 5. Comporre con Sigrid
+- [x] Aggiungere **Mostra originale** ai menu del passo 5. Comporre con Sigrid
   le viste Intestazioni e Sorgente. Leggere a blocchi, mantenere il testo inerte,
   consentire ricerca e copia, gestire errore, assenza di rete e ritorno del focus.
-- [ ] Identificare busta PEC, contenuto e messaggi allegati per percorso MIME.
+- [x] Identificare busta PEC, contenuto e messaggi allegati per percorso MIME.
   Scrivere il file scelto progressivamente. Confrontare byte per byte con le
   fonti di prova e controllare che le intestazioni non compaiano nei log.
 
 **Uscita PU22–PU24.** Ogni originale coincide con la fonte corrispondente.
 Ogni copia ricostruita richiede il comando dedicato.
+
+**Realizzato.** Le fonti, le pagine e la ricerca sono in
+[`domain/original.rs`](../../../app/src/domain/original.rs), la lettura in
+[`application/original.rs`](../../../app/src/application/original.rs), il pannello in
+`OriginalDialog.tsx`. Prove PU22–PU24 in [`original.rs`](../../../app/tests/original.rs).
+Il percorso nell'app vera è in [`posta.mjs`](../../../desktop/tests/live/posta.mjs), che
+gira con la release.
+
+- Un solo originale alla volta sta in memoria, finché il pannello è aperto. Chiuderlo lo
+  libera anche se sta ancora arrivando.
+- La busta, il messaggio contenuto e ogni messaggio allegato si scelgono da un elenco con
+  il numero della parte MIME. Due file con lo stesso nome restano distinti.
+- Il testo arriva a pagine di circa 64 KB. La ricerca prosegue nelle pagine seguenti,
+  trova anche le parole a cavallo di due e poi ricomincia dall'inizio. Non distingue le
+  maiuscole dell'alfabeto latino.
+- I byte che non sono testo, i caratteri di controllo e quelli che invertono la direzione
+  della riga si vedono come segnaposto. Il file scaricato li conserva.
+- Prima di ogni lettura si ricontrollano la riga, la casella e il permesso. Uno
+  spostamento di cartella non chiude il pannello.
+- Per una PEC vale la copia tenuta su questo computer, anche se il server non ha più il
+  messaggio. La stessa scelta vale ora per **Scarica .eml**.
+- La riga di una conversazione mostra l'originale del messaggio che la riga presenta.
+- Limite. Uno scaricamento già partito si completa e il risultato si scarta. Gmail e IMAP
+  consegnano il messaggio in una sola risposta.
+- Da provare a mano nell'app: la finestra di salvataggio e un originale di molti MB.
+
+## Correzioni dopo la revisione
+
+Una revisione di stabilità, sicurezza, correttezza e velocità ha riletto gli otto passi.
+Ogni correzione è una modifica a sé, con la sua prova.
+
+- **Regole.** Le azioni della persona passano davanti e viaggiano da sole. Spegnere una
+  regola ferma anche gli arrivi non ancora toccati. Un esito perso non blocca più la
+  regola. **Annulla** riguarda tutte le applicazioni.
+- **Ricerche salvate.** Un solo conteggio per tutte, che non chiede file al server. Le
+  date restano lo stesso giorno in ogni formato regionale. Un periodo insieme con una
+  data scritta è rifiutato.
+- **Lettura.** Un messaggio non fa più crescere il suo riquadro senza fine. Quello che
+  fermerebbe la finestra si legge come testo. Le risposte dell'assistente non chiedono
+  immagini.
+- **Scrittura.** Le frasi della versione 3, le immagini remote di una bozza ferme fino al
+  consenso, la domanda con la sua bozza davanti. Il comando che inviava senza domanda
+  non c'è più.
+- **Originale e precaricamento.** Ogni parte si apre dall'inizio, il nome proposto finisce
+  in `.eml`, il vicino aperto mentre si prepara si legge una volta sola.
+
+| Misura su 100.000 messaggi in una casella (GitHub Actions, Linux, build ottimizzata) | Prima | Dopo |
+| --- | --- | --- |
+| Contatori di 20 ricerche salvate | circa 0,63 s ognuno | 0,14 s tutti insieme |
+| Anteprima di una regola | 0,60 s | 0,34 s |
+| Conferma di una regola su più di 13.000 messaggi | 0,65 s | 0,46 s |
+| Sincronizzazione senza novità, con le decisioni di quella regola | 0,18 s | 0,13 s |
+
+Le misure di prima avevano 17.222 messaggi da cambiare, quelle di dopo 13.573. Alla
+conferma la lettura di tutta la casella avviene ora prima della scrittura, che ferma le
+altre operazioni solo per rileggere e segnare i messaggi da cambiare.
+
+Le correzioni sono state rilette a loro volta. Anche questi difetti sono corretti uno per uno:
+
+- **Regole.** Ciò che la persona ferma mentre il gestore lo sta facendo non riparte più, e
+  **Annulla** comprende anche quello. I nuovi arrivi passano davanti agli annullamenti.
+  Aprire un messaggio non toglie più la parola alla regola seguente. Due indirizzi in un
+  campo sono rifiutati.
+- **Ricerche salvate.** Una data scritta accanto al periodo resta nel testo. L'editor non
+  propone un periodo accanto a una data esclusa. Una data breve vale lo stesso giorno
+  nella pagina e nel motore. La vista aperta si riconosce anche dal suo ordine automatico.
+- **Lettura.** Una scheda al centro si vede per intero. Un resoconto con mille colori
+  conserva la grafica. Due forme di messaggio che fermavano ancora la finestra si leggono
+  come testo. Il mittente non può più scegliere il tooltip di un link in un disegno o
+  attorno a una formula.
+- **Scrittura.** Un «se» o un «non» che riguardano altro non fanno più tacere la domanda
+  sul file. Le domande di due messaggi arrivano una alla volta. Una firma non salva più il
+  riquadro grigio al posto della sua immagine.
+
+Una seconda rilettura ha riguardato solo queste correzioni, e una terza, breve, solo le
+ultime. I casi trovati, in gran parte minori, sono corretti anch'essi, tranne i due detti
+sotto:
+
+- **Regole.** Dopo **Interrompi** non parte più nulla di ciò che era già in coda.
+  **Annulla** riporta com'era anche un messaggio vecchio di cui era mancata la risposta.
+  `@fornitore.example` è rifiutato, perché nessun messaggio ha quell'indirizzo. La pagina
+  delle regole si aggiorna quando la sincronizzazione chiarisce un esito. Un messaggio
+  spostato a mano mentre si annulla resta dov'è.
+- **Ricerche.** Il modulo dei filtri riscrive solo i campi cambiati, quindi un `OR` resta
+  com'è. Legge anche i giorni scritti con una cifra. La vista aperta si riconosce con i
+  filtri in un'altra sequenza.
+- **Lettura.** Un messaggio di 21 KB con una virgoletta in un commento fermava ancora la
+  finestra: era il caso più serio, e ora si legge come testo. Un clic apre solo il link che
+  si è premuto. Un registro di due megabyte conserva la sua grafica.
+- **Scrittura.** «Non l'ho allegato» tace e «Can we review the attached budget?» chiede. La
+  domanda di un messaggio rimasto indietro arriva anche passando a una terza bozza, e prima
+  di uscire.
+
+Restano due casi rari del lettore, già presenti nella 0.0.13. Una scheda fissata alla
+finestra (`position:fixed`), o messa al centro di una pagina con una posizione sua, è
+tagliata quando è più alta del resto. Un testo più lungo del suo riquadro, alla fine di un
+messaggio, scorre dentro il riquadro. La correzione provata copriva il titolo di altri
+messaggi o lasciava spazio vuoto sotto il testo, ed è stata ritirata.
 
 ## Verifica e attivazione
 
@@ -229,3 +427,16 @@ Ogni copia ricostruita richiede il comando dedicato.
   e cronologia. In caso di errore nella lettura protetta mantenere il blocco.
   Conservare la possibilità di copiare gli indirizzi originali e di esportare
   separatamente le copie ricostruite.
+
+**Stato al 28 dicembre 2026.** Gli otto passi, le correzioni della revisione e quelle
+delle riletture sono su `develop`, e le loro prove veloci girano in Verify. Le prove nel
+programma Windows con il gestore simulato, in `desktop/tests/live/`, sono passate tutte (298)
+con la pre-release
+[`dev-0cc56dc`](https://github.com/acaprino/qamille-mail/releases/tag/dev-0cc56dc), che
+contiene le correzioni della revisione e non ancora quelle delle riletture. Restano aperti:
+
+- le stesse prove con una pre-release che contiene anche queste;
+- ciò che il [playbook](../../playbook/posta-uso-quotidiano.md) elenca nella colonna
+  **Che cosa resta da fare a mano**, con i percorsi da tastiera nelle due lingue, le
+  notifiche di Windows e una PEC reale con il consenso del proprietario;
+- il rapporto di collaudo, da compilare con quelle prove.

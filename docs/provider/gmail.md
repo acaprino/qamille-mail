@@ -12,12 +12,12 @@ parziali per la modalità precedente e per le password per app.
 | --- | --- |
 | Accesso | [Scope Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes) e [XOAUTH2](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol). `gmail.modify` copre la posta via API. IMAP IDLE richiede `https://mail.google.com/` per un normale account OAuth. |
 | Inventario | [Profilo e cronologia corrente](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/getProfile), [lista fino a 500 ID](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list), [formati di lettura](https://developers.google.com/workspace/gmail/api/reference/rest/v1/Format). `metadata` contiene le intestazioni. `full` può contenere dati delle parti. `raw` restituisce il MIME codificato. |
-| Cambiamenti | [Sincronizzazione completa e parziale](https://developers.google.com/workspace/gmail/api/guides/sync) e [history.list](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.history/list). La cronologia può scadere anche dopo poche ore. Un 404 sul cursore richiede una nuova sincronizzazione completa. |
+| Cambiamenti | [Sincronizzazione completa e parziale](https://developers.google.com/workspace/gmail/api/guides/sync) e [history.list](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.history/list). La cronologia può scadere anche dopo poche ore. Un 404 sul cursore richiede una nuova sincronizzazione completa. Una pagina ha 100 voci, al massimo 500. |
 | Lotti HTTP | [Batch](https://developers.google.com/workspace/gmail/api/guides/batch). Massimo 100 chiamate, Google raccomanda al massimo 50. Ogni parte pesa sulla quota. Non affidarsi all'ordine di esecuzione. Indirizzo e forma sono in [Lotti](#lotti-http). |
 | Identità e parti | [Messaggio](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages), [allegati](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages.attachments) e [thread](https://developers.google.com/workspace/gmail/api/guides/threads). Conservare ID, fonte e revisione. |
 | Ricerca | [Filtri Gmail](https://developers.google.com/workspace/gmail/api/guides/filtering). Le date testuali seguono il fuso indicato da Google. L'API ha differenze rispetto alla ricerca web su alias e thread. |
-| Modifiche | [Etichette](https://developers.google.com/workspace/gmail/api/guides/labels), [modifica singola](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/modify) e [batchModify](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/batchModify). Il limite di 1.000 ID della singola operazione `batchModify` è distinto dal numero di chiamate in un lotto HTTP. |
-| Invio | [Alias](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.sendAs/list), [bozze](https://developers.google.com/workspace/gmail/api/guides/drafts) e [invio](https://developers.google.com/workspace/gmail/api/guides/sending). Il contenitore della bozza conserva il proprio ID, il messaggio viene sostituito. |
+| Modifiche | [Etichette](https://developers.google.com/workspace/gmail/api/guides/labels), [modifica singola](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/modify) e [batchModify](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/batchModify). Il limite di 1.000 ID della singola operazione `batchModify` è distinto dal numero di chiamate in un lotto HTTP. La risposta di `batchModify` è vuota: non dice quali messaggi ha cambiato. Si possono dare e togliere `INBOX`, `SPAM`, `TRASH`, `UNREAD`, `STARRED`, `IMPORTANT` e le categorie. `SENT` e `DRAFT` no. |
+| Invio | [Alias](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.sendAs/list), [bozze](https://developers.google.com/workspace/gmail/api/guides/drafts) e [invio](https://developers.google.com/workspace/gmail/api/guides/sending). Il contenitore della bozza conserva il proprio ID, il messaggio viene sostituito. Il MIME si carica come in [Invio e caricamento](#invio-e-caricamento). Al massimo 500 destinatari per messaggio. |
 
 ## Quote e banda delle API
 
@@ -31,14 +31,16 @@ del progetto prima di ogni estensione del servizio. I valori sono configurabili.
 | Per progetto, al minuto | 1.200.000 |
 | `getProfile`, `labels.list`, `labels.get` o `settings.sendAs.list` | 1 |
 | `history.list` per pagina | 2 |
-| `messages.list` per pagina, `messages.modify`, `drafts.list`, `labels.create`, `labels.update` o `labels.delete` | 5 |
+| `messages.list` per pagina, `messages.modify`, `messages.untrash`, `drafts.list`, `labels.create`, `labels.update` o `labels.delete` | 5 |
 | `drafts.create` o `drafts.delete` | 10 |
 | `drafts.update` | 15 |
 | `messages.get` o `drafts.get` in formato `metadata` o `minimal` | 20 |
 | `messages.get` o `drafts.get` in formato `full` o `raw` | 60 |
-| `messages.attachments.get` | 20 |
+| `messages.attachments.get` o `messages.trash` | 20 |
+| `threads.get` in formato `metadata` o `minimal` | 40 |
 | `messages.batchModify` | 50 |
 | `messages.send` o `drafts.send` | 100 |
+| `threads.get` in formato `full` | 120 |
 
 Anche una risposta 4xx o 5xx consuma le sue unità, e un lotto di *n* parti vale *n* richieste.
 
@@ -78,7 +80,8 @@ Lo [spazio su disco](../posta-online-specifica.md#5-budget-di-spazio-e-memoria)
 ### Che cosa fa il client di Qamille
 
 Il client comune è in `app/src/infrastructure/providers/gmail/api/`. Oggi lo usano bozze, alias ed etichette di
-ogni account OAuth. La posta continua a passare da IMAP e SMTP: nessuna casella vera è sul nuovo trasporto.
+ogni account OAuth. Lettura, ricerca, indice, azioni e invio via API sono scritti e provati sul simulatore, ma la posta
+continua a passare da IMAP e SMTP: nessuna casella vera è sul nuovo trasporto.
 
 | Regola | Valore e posto nel codice |
 | --- | --- |
@@ -88,9 +91,10 @@ ogni account OAuth. La posta continua a passare da IMAP e SMTP: nessuna casella 
 | Contatore | `gmail-api.sqlite3` nella cartella dei dati, comune a tutti i processi. Contiene impronte di casella e progetto, orari, unità, pause e byte. Nessun indirizzo. |
 | Lotto | 25 intestazioni, uno solo in volo per casella. Si dimezza a ogni limite. Dopo quattro lotti pieni riusciti cresce di un quarto, fino a 25. |
 | Attese senza un tempo di Google | Da 1 secondo, raddoppiano fino a 64 con una parte casuale di meno di un secondo. Un'ora per un limite giornaliero. |
-| Pazienza | 10 secondi se una persona aspetta, 65 per il secondo piano. Oltre, la richiesta torna con l'errore e la pausa resta scritta. |
+| Pazienza | 10 secondi se una persona aspetta, 65 per il secondo piano, 5 per l'inventario, che riprende da solo più tardi. Oltre, la richiesta torna con l'errore e la pausa resta scritta. |
+| Durata di una richiesta | 30 secondi. 180 per ciò che porta il contenuto di un messaggio, 270 per un invio. |
 | Banda | 2.000 MB per casella nelle ultime 24 ore per i download automatici, in una tabella distinta da quella di IMAP. |
-| Scritture | Chieste una volta sola. Una risposta persa resta un esito incerto. |
+| Scritture | Chieste una volta sola. Dopo una risposta persa Qamille guarda le variazioni o gli Inviati prima di decidere. |
 
 I byte sono contati dopo la decompressione HTTP, quindi il contatore può solo eccedere il traffico reale. La
 differenza va misurata sul pilota.
@@ -115,6 +119,10 @@ Pagine Google lette il 27 dicembre 2026. Le righe «osservato» vengono da richi
 | [`labels.list`](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.labels/list) | `mail.google.com`, `gmail.modify`, `gmail.readonly`, `gmail.metadata`, `gmail.labels` |
 | [`settings.sendAs.list`](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.sendAs/list) | `mail.google.com`, `gmail.modify`, `gmail.readonly`, `gmail.settings.basic` |
 | [Scrivere e inviare bozze](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/create) | `mail.google.com`, `gmail.modify`, `gmail.compose`. Per leggerle basta anche `gmail.readonly`. |
+| [`history.list`](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.history/list) | `mail.google.com`, `gmail.modify`, `gmail.readonly`, `gmail.metadata` |
+| [`messages.attachments.get`](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages.attachments/get) e [`threads.get`](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.threads/get) con il contenuto | `mail.google.com`, `gmail.modify`, `gmail.readonly` |
+| [`messages.modify`](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/modify), `batchModify`, `trash`, `untrash` | `mail.google.com`, `gmail.modify` |
+| [`messages.send`](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send) | `mail.google.com`, `gmail.modify`, `gmail.compose`, `gmail.send` |
 
 Qamille guarda i permessi che Google elenca insieme al token (`scope`) prima di chiedere qualcosa. Una casella può
 passare alle API solo con `gmail.modify` o con l'accesso completo, e solo se `getProfile` risponde con l'indirizzo
@@ -129,6 +137,30 @@ Il [documento di discovery](https://gmail.googleapis.com/$discovery/rest?version
 - La risposta esterna è 200 anche quando ogni parte è un 401. Ogni parte porta la sua riga di stato, le sue
   intestazioni e il suo JSON, con `Content-ID: <response-…>` della richiesta corrispondente.
 - L'ordine non è garantito. Qamille abbina le parti per `Content-ID` e chiede di nuovo solo quelle mancanti.
+
+### Invio e caricamento
+
+Fonti lette il 27 dicembre 2026: [documento di discovery](https://gmail.googleapis.com/$discovery/rest?version=v1),
+[caricamento dei file](https://developers.google.com/workspace/gmail/api/guides/uploads) e
+[conversazioni](https://developers.google.com/workspace/gmail/api/guides/threads).
+
+- `messages.send` e `drafts.send` accettano un file `message/*` fino a 36.700.160 byte, all'indirizzo
+  `/upload/gmail/v1/users/me/messages/send` e `/drafts/send`.
+- Con `uploadType=multipart` il corpo è `multipart/related` in due parti: il JSON e poi il messaggio (`message/rfc822`).
+  Qamille usa questa forma, così un allegato grande non cresce di un terzo come nel campo `raw`.
+- `drafts.send` con ID e messaggio aggiorna la bozza e la invia insieme. Che valga anche per un messaggio caricato lo
+  dice solo il documento di discovery: va verificato sul pilota.
+- Una risposta entra nella conversazione se ha `threadId`, `References` e `In-Reply-To` corretti e lo stesso oggetto.
+- Nessuna pagina dice se Gmail conserva il `Message-ID` scritto dal programma. Qamille sa riconoscere il messaggio in
+  entrambi i casi.
+
+### Scheda della casella
+
+`Qamille.exe --provider-report <id>` scrive la [scheda locale](imap.md#scheda-locale-del-gestore) anche per una casella
+Google. `gmail_api` contiene, per gli ultimi 30 giorni, le richieste di ogni giorno per metodo ed esito con unità e
+durata, le pause, i byte delle ultime 24 ore, il trasporto e lo stato dell'inventario. `sends_to_verify` conta gli invii
+rimasti senza conferma. Sono solo numeri: nessun indirizzo, oggetto o etichetta. Le cartelle IMAP della stessa scheda
+possono invece nominare i clienti.
 
 ### Errori e che cosa fa Qamille
 
@@ -153,7 +185,7 @@ nel messaggio, e con nessuno dei due usa le proprie attese. Una pausa è scritta
 richiesta e vale anche dopo un riavvio.
 
 Il simulatore riproduce queste risposte, le unità per metodo e i limiti per casella e progetto. Le prove sono in
-[G01–G06](../playbook/gmail-api.md#prove-automatiche).
+[G01–G24](../playbook/gmail-api.md#prove-automatiche).
 
 ## Identità, cartelle e azioni
 

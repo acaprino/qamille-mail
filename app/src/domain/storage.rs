@@ -1,5 +1,7 @@
 //! Per-account storage decisions. Filesystem measurement belongs to the adapter.
 use super::{
+    emails::{Changes, Parts, Unreadable, Which},
+    glance::{Glance, mark},
     model::{AccountKind, Email, Store},
     undo::{UndoAction, UndoOperation},
 };
@@ -156,63 +158,51 @@ pub fn enforce_changed_accounts(
     Ok(reports)
 }
 
-fn serialized_bytes(value: &impl Serialize) -> u64 {
+pub(super) fn serialized_bytes(value: &impl Serialize) -> u64 {
     serde_json::to_vec_pretty(value).map_or(u64::MAX, |bytes| bytes.len() as u64)
 }
 
-fn remote(store: &Store, email: &Email) -> bool {
-    email.uid.is_some()
-        && store
-            .account(email.account_id)
-            .is_some_and(|account| account.kind == AccountKind::Gmail)
+/// The messages of an account whose content must stay: the drafts, the deliveries and the pending
+/// actions need them.
+#[derive(Default)]
+struct Protected {
+    ids: HashSet<u64>,
+    /// The files of the drafts, wherever they are named.
+    paths: HashSet<String>,
 }
-
-fn protected_ids(store: &Store, account_id: u32) -> HashSet<u64> {
-    let mut protected: HashSet<_> = store
-        .drafts
-        .iter()
-        .filter(|draft| draft.account_id == account_id)
-        .filter_map(|draft| draft.reply_to)
-        .collect();
-    protected.extend(
-        store
-            .outbox
-            .iter()
-            .filter(|delivery| delivery.draft.account_id == account_id)
-            .filter_map(|delivery| delivery.draft.reply_to),
-    );
-    for pending in &store.undo_actions {
-        if let UndoOperation::Mail { email_id, .. } = pending.operation {
-            protected.insert(email_id);
+impl Protected {
+    fn of(store: &Store, account_id: u32) -> Self {
+        let drafts = store.drafts.iter().filter(|draft| draft.account_id == account_id);
+        let sending = store.outbox.iter().filter(|delivery| delivery.draft.account_id == account_id);
+        let pending = store.undo_actions.iter().filter_map(|pending| match pending.operation {
+            UndoOperation::Mail { email_id, .. } => Some(email_id),
+            _ => None,
+        });
+        Self {
+            ids: drafts
+                .filter_map(|draft| draft.reply_to)
+                .chain(sending.filter_map(|delivery| delivery.draft.reply_to))
+                .chain(pending)
+                .collect(),
+            paths: store.drafts.iter().flat_map(|draft| draft.attachments.iter().cloned()).collect(),
         }
     }
-    let draft_paths: HashSet<_> = store
-        .drafts
-        .iter()
-        .flat_map(|d| d.attachments.iter())
-        .collect();
-    for email in store
-        .emails
-        .iter()
-        .filter(|email| email.account_id == account_id)
-    {
-        if email.attachments.iter().any(|a| {
-            a.path
-                .as_ref()
-                .is_some_and(|path| draft_paths.contains(path))
-        }) {
-            protected.insert(email.id);
-        }
+    fn holds(&self, email: &Email) -> bool {
+        self.ids.contains(&email.id)
+            || email.attachments.iter().filter_map(|file| file.path.as_ref()).any(|path| self.paths.contains(path))
     }
-    protected
 }
 
-fn eligible(store: &Store, email: &Email, protected: &HashSet<u64>) -> bool {
-    remote(store, email)
-        && !protected.contains(&email.id)
-        && !store
-            .account(email.account_id)
-            .is_some_and(|a| a.storage_policy.keep_all_offline)
+/// Whether the content of the messages the account has at its provider can be let go.
+fn evicts(store: &Store, account_id: u32) -> bool {
+    store
+        .account(account_id)
+        .is_some_and(|account| account.kind == AccountKind::Gmail && !account.storage_policy.keep_all_offline && !account.suspended())
+}
+
+/// Whether the provider can give this message back, by the number it has in a folder or by its own identity.
+fn at_provider(by_identity: bool, uid: Option<u32>, global_id: Option<u64>) -> bool {
+    if by_identity { global_id.is_some() } else { uid.is_some() }
 }
 
 fn has_local_state(email: &Email) -> bool {
@@ -268,6 +258,51 @@ pub fn usage_with_storage_bytes(
     usage_accounted(store, account_id, 0, message_bytes, draft_bytes.get(&account_id).unwrap_or(&DraftStorageBytes::default()))
 }
 
+/// The drafts and the deliveries of an account, and its share of the pending actions.
+fn draft_and_action_bytes(store: &Store, account_id: u32, owned_drafts: &DraftStorageBytes) -> (u64, u64) {
+    let drafts = store.drafts.iter().filter(|d| d.account_id == account_id).map(serialized_bytes);
+    let sending = store
+        .outbox
+        .iter()
+        .filter(|delivery| delivery.draft.account_id == account_id)
+        .map(|delivery| serialized_bytes(delivery).saturating_add(delivery.attachment_bytes));
+    let actions = store
+        .undo_actions
+        .iter()
+        .filter(|action| match action.operation {
+            UndoOperation::Mail { email_id, .. } => store.email(email_id).is_some_and(|email| email.account_id == account_id),
+            _ => action
+                .operation
+                .draft_id()
+                .is_some_and(|id| store.drafts.iter().any(|d| d.account_id == account_id && d.id == id)),
+        })
+        .map(serialized_bytes);
+    (drafts.chain(sending).fold(owned_drafts.additional_bytes, u64::saturating_add), actions.fold(0, u64::saturating_add))
+}
+
+/// `usage_with_storage_bytes(..).used_bytes` without reading the messages. `None`: no such account.
+pub fn used_bytes(
+    store: &Store,
+    account_id: u32,
+    message_bytes: &HashMap<u64, u64>,
+    draft_bytes: &HashMap<u32, DraftStorageBytes>,
+) -> Result<Option<u64>, Unreadable> {
+    let Some(account) = store.account(account_id) else { return Ok(None) };
+    let none = DraftStorageBytes::default();
+    let (drafts, actions) = draft_and_action_bytes(store, account_id, draft_bytes.get(&account_id).unwrap_or(&none));
+    let mut used = serialized_bytes(account).saturating_add(drafts).saturating_add(actions);
+    store.emails.glances(Some(account_id), |email| {
+        let index = message_bytes.get(&email.id).copied().unwrap_or(0);
+        used = used.saturating_add(email.bytes()).saturating_add(index);
+    })?;
+    let mut files: HashMap<String, u64> = HashMap::new();
+    for file in store.emails.files(Some(account_id))? {
+        let size = files.entry(file.path).or_default();
+        *size = file.size.max(*size);
+    }
+    Ok(Some(files.values().copied().fold(used, u64::saturating_add)))
+}
+
 fn usage_accounted(
     store: &Store,
     account_id: u32,
@@ -276,36 +311,26 @@ fn usage_accounted(
     owned_drafts: &DraftStorageBytes,
 ) -> Option<StorageUsage> {
     let account = store.account(account_id)?;
-    let protected = protected_ids(store, account_id);
-    let draft_paths: HashSet<_> = store
-        .drafts
-        .iter()
-        .flat_map(|d| d.attachments.iter())
-        .collect();
+    let protected = Protected::of(store, account_id);
+    let evicts = evicts(store, account_id);
     let mut metadata = serialized_bytes(account);
     let mut content = 0u64;
     let mut reclaimable = 0u64;
     let mut extra = extra_bytes;
     let mut remote_only_messages = 0usize;
-    let mut attachments: HashMap<&str, (u64, bool)> = HashMap::new();
-    for email in store
-        .emails
-        .iter()
-        .filter(|email| email.account_id == account_id)
-    {
+    let mut all_parts_available = true;
+    let mut attachments: HashMap<String, (u64, bool)> = HashMap::new();
+    let read = store.emails.visit(Some(account_id), Which::All, Parts::Whole, |email| {
         let base = metadata_bytes(email);
-        let payload = serialized_bytes(email).saturating_sub(base);
+        let payload = serialized_bytes(&**email).saturating_sub(base);
         metadata = metadata.saturating_add(base);
         content = content.saturating_add(payload);
-        let evictable = eligible(store, email, &protected);
+        let evictable = evicts && at_provider(account.by_identity(), email.uid, email.remote_global_id)
+            && !(account.by_identity() && email.remote_deleted) && !protected.holds(email);
         let index_size = message_bytes.get(&email.id).copied().unwrap_or(0);
         extra = extra.saturating_add(index_size);
         if evictable {
-            let replaceable = if has_local_state(email) {
-                payload
-            } else {
-                serialized_bytes(email)
-            };
+            let replaceable = if has_local_state(email) { payload } else { base.saturating_add(payload) };
             reclaimable = reclaimable
                 .saturating_add(replaceable)
                 .saturating_add(index_size);
@@ -313,70 +338,30 @@ fn usage_accounted(
         if email.remote_only {
             remote_only_messages += 1;
         }
+        all_parts_available &=
+            !email.remote_only && email.attachments.iter().all(|a| a.path.is_some() || a.inline_text.is_some());
         for attachment in &email.attachments {
             if let Some(path) = &attachment.path {
-                let entry = attachments.entry(path.as_str()).or_insert((0, true));
+                let entry = attachments.entry(path.clone()).or_insert((0, true));
                 entry.0 = entry.0.max(attachment.size);
-                entry.1 &= evictable && !draft_paths.contains(path)
+                entry.1 &= evictable && !protected.paths.contains(path)
                     && !owned_drafts.protected_mail_paths.contains(path);
             }
         }
-    }
+    });
+    store.emails.note(read);
     for (size, evictable) in attachments.values() {
         content = content.saturating_add(*size);
         if *evictable {
             reclaimable = reclaimable.saturating_add(*size);
         }
     }
-    let draft_bytes = store
-        .drafts
-        .iter()
-        .filter(|d| d.account_id == account_id)
-        .fold(owned_drafts.additional_bytes, |size, draft| {
-            size.saturating_add(serialized_bytes(draft))
-        })
-        .saturating_add(
-            store
-                .outbox
-                .iter()
-                .filter(|delivery| delivery.draft.account_id == account_id)
-                .fold(0u64, |bytes, delivery| {
-                    bytes
-                        .saturating_add(serialized_bytes(delivery))
-                        .saturating_add(delivery.attachment_bytes)
-                }),
-        );
-    for action in &store.undo_actions {
-        let owned = match action.operation {
-            UndoOperation::Mail { email_id, .. } => store
-                .emails
-                .iter()
-                .any(|e| e.account_id == account_id && e.id == email_id),
-            _ => action.operation.draft_id().is_some_and(|id| {
-                store
-                    .drafts
-                    .iter()
-                    .any(|d| d.account_id == account_id && d.id == id)
-            }),
-        };
-        if owned {
-            metadata = metadata.saturating_add(serialized_bytes(action));
-        }
-    }
+    let (draft_bytes, actions) = draft_and_action_bytes(store, account_id, owned_drafts);
+    metadata = metadata.saturating_add(actions);
     let used = metadata
         .saturating_add(content)
         .saturating_add(draft_bytes)
         .saturating_add(extra);
-    let all_parts_available = store
-        .emails
-        .iter()
-        .filter(|e| e.account_id == account_id)
-        .all(|e| {
-            !e.remote_only
-                && e.attachments
-                    .iter()
-                    .all(|a| a.path.is_some() || a.inline_text.is_some())
-        });
     Some(StorageUsage {
         account_id,
         policy: account.storage_policy.clone(),
@@ -434,23 +419,16 @@ pub fn enforce_account_with_storage_bytes(
     enforce_accounted(store, account_id, 0, message_bytes, draft_bytes.get(&account_id).unwrap_or(&DraftStorageBytes::default()))
 }
 
-/// Filesystem adapters remeasure shared files after each victim. A shared
-/// SQLite database cannot be credited as physically reclaimed per row.
-pub fn enforce_one_with_message_bytes(
-    store: &mut Store,
-    account_id: u32,
-    message_bytes: &HashMap<u64, u64>,
-) -> EvictionReport {
-    enforce_accounted_limit(store, account_id, 0, message_bytes, &DraftStorageBytes::default(), Some(1))
-}
-
-pub fn enforce_one_with_storage_bytes(
+/// The same among the messages whose content is still here. What a shared index file really frees is
+/// known only after it is cleaned: the file adapter then measures again, and asks again for what is missing.
+pub fn enforce_next_with_storage_bytes(
     store: &mut Store,
     account_id: u32,
     message_bytes: &HashMap<u64, u64>,
     draft_bytes: &HashMap<u32, DraftStorageBytes>,
 ) -> EvictionReport {
-    enforce_accounted_limit(store, account_id, 0, message_bytes, draft_bytes.get(&account_id).unwrap_or(&DraftStorageBytes::default()), Some(1))
+    let owned = draft_bytes.get(&account_id).cloned().unwrap_or_default();
+    evict(store, account_id, 0, message_bytes, &owned, |email| !email.has(mark::EVICTED))
 }
 
 fn enforce_accounted(
@@ -460,111 +438,101 @@ fn enforce_accounted(
     message_bytes: &HashMap<u64, u64>,
     owned_drafts: &DraftStorageBytes,
 ) -> EvictionReport {
-    enforce_accounted_limit(store, account_id, extra_bytes, message_bytes, owned_drafts, None)
+    evict(store, account_id, extra_bytes, message_bytes, owned_drafts, |_| true)
 }
 
-fn enforce_accounted_limit(
+/// Lets go of the oldest contents, among the messages that `candidate` accepts, until the account is
+/// within its admission limit.
+fn evict(
     store: &mut Store,
     account_id: u32,
     extra_bytes: u64,
     message_bytes: &HashMap<u64, u64>,
     owned_drafts: &DraftStorageBytes,
-    max_evictions: Option<usize>,
+    candidate: impl Fn(&Glance) -> bool,
 ) -> EvictionReport {
-    let Some(before) = usage_accounted(store, account_id, extra_bytes, message_bytes, owned_drafts) else {
-        return EvictionReport {
-            account_id,
-            ..Default::default()
-        };
+    let empty = EvictionReport { account_id, ..Default::default() };
+    let measure = |store: &Store, index: &HashMap<u64, u64>| {
+        let owned = HashMap::from([(account_id, owned_drafts.clone())]);
+        let used = store.emails.note(used_bytes(store, account_id, index, &owned));
+        used.map(|used| used.saturating_add(extra_bytes))
     };
-    let mut report = EvictionReport {
-        account_id,
-        remaining_bytes: before.used_bytes,
-        ..Default::default()
-    };
-    let Some(limit) = before.policy.admission_limit_bytes() else {
+    let Some(before) = measure(store, message_bytes) else { return empty };
+    let mut report = EvictionReport { remaining_bytes: before, ..empty };
+    let Some(limit) = store.account(account_id).and_then(|account| account.storage_policy.admission_limit_bytes()) else {
         return report;
     };
-    if before.used_bytes <= limit {
+    if before <= limit {
         return report;
     }
-    let protected = protected_ids(store, account_id);
-    let mut candidates: Vec<_> = store
-        .emails
-        .iter()
-        .enumerate()
-        .filter(|(_, email)| {
-            email.account_id == account_id
-                && eligible(store, email, &protected)
-                && (max_evictions.is_none() || !email.storage_evicted)
-        })
-        .map(|(index, email)| (index, email.date_missing, email.date, email.id))
-        .collect();
-    candidates.sort_unstable_by_key(|&(_, missing, date, id)| {
-        (missing, if missing { 0 } else { date }, id)
-    });
+    let mut protected = Protected::of(store, account_id);
     let mut path_refs: HashMap<String, (usize, u64)> = HashMap::new();
-    for email in store
-        .emails
-        .iter()
-        .filter(|email| email.account_id == account_id)
-    {
-        for attachment in &email.attachments {
-            if let Some(path) = &attachment.path {
-                let entry = path_refs.entry(path.clone()).or_default();
-                entry.0 += 1;
-                entry.1 = entry.1.max(attachment.size);
-            }
+    for file in store.emails.note(store.emails.files(Some(account_id))) {
+        if protected.paths.contains(&file.path) {
+            protected.ids.insert(file.email_id);
         }
+        let entry = path_refs.entry(file.path).or_default();
+        entry.0 += 1;
+        entry.1 = entry.1.max(file.size);
     }
-    let mut draft_paths: HashSet<String> = store
-        .drafts
-        .iter()
-        .flat_map(|d| d.attachments.iter().cloned())
-        .collect();
-    draft_paths.extend(owned_drafts.protected_mail_paths.iter().cloned());
-    let mut used = before.used_bytes;
-    let mut removed = HashSet::new();
+    let by_identity = store.account(account_id).is_some_and(crate::model::Account::by_identity);
+    let mut candidates = Vec::new();
+    if evicts(store, account_id) {
+        let read = store.emails.glances(Some(account_id), |email| {
+            if at_provider(by_identity, email.uid, email.global_id) && !protected.ids.contains(&email.id) && candidate(email) {
+                let missing = email.has(mark::DATE_MISSING);
+                candidates.push((missing, if missing { 0 } else { email.date }, email.id));
+            }
+        });
+        store.emails.note(read);
+    }
+    candidates.sort_unstable();
+    protected.paths.extend(owned_drafts.protected_mail_paths.iter().cloned());
+    let mut used = before;
+    let mut removed = false;
     let mut remaining_index_bytes = message_bytes.clone();
-    for (index, _, _, _) in candidates {
-        if used <= limit || max_evictions.is_some_and(|max| report.evicted_ids.len() >= max) {
+    for (_, _, id) in candidates {
+        if used <= limit {
             break;
         }
-        let email = &mut store.emails[index];
-        let before_size = serialized_bytes(email);
+        // What the person deleted elsewhere cannot be asked for again.
+        let Some(email) = store.emails.by_id_mut(id).filter(|email| !by_identity || !email.remote_deleted) else { continue };
+        let before_size = serialized_bytes(&**email);
         let remove_metadata = !has_local_state(email);
         email.body.clear();
         email.remote_only = true;
         email.storage_evicted = true;
+        let mut retired = Vec::new();
         for attachment in &mut email.attachments {
-            if let Some(path) = attachment.path.take() {
-                if let Some((refs, size)) = path_refs.get_mut(&path) {
-                    *refs = refs.saturating_sub(1);
-                    if *refs == 0 && !draft_paths.contains(&path) {
-                        used = used.saturating_sub(*size);
-                    }
-                }
-                if !store.cache_removals.contains(&path) {
-                    store.cache_removals.push(path);
-                }
-            }
+            retired.extend(attachment.path.take());
             attachment.inline_text = None;
         }
-        let savings = if remove_metadata {
-            removed.insert(email.id);
-            before_size
-        } else {
-            before_size.saturating_sub(serialized_bytes(email))
-        };
-        let index_savings = remaining_index_bytes.remove(&email.id).unwrap_or(0);
+        let savings = if remove_metadata { before_size } else { before_size.saturating_sub(serialized_bytes(&**email)) };
+        if remove_metadata {
+            removed = true;
+            store.emails.remove_id(id);
+        }
+        for path in retired {
+            if let Some((refs, size)) = path_refs.get_mut(&path) {
+                *refs = refs.saturating_sub(1);
+                if *refs == 0 && !protected.paths.contains(&path) {
+                    used = used.saturating_sub(*size);
+                }
+            }
+            if !store.cache_removals.contains(&path) {
+                store.cache_removals.push(path);
+            }
+        }
+        let index_savings = remaining_index_bytes.remove(&id).unwrap_or(0);
         used = used.saturating_sub(savings).saturating_sub(index_savings);
-        report.evicted_ids.push(email.id);
+        report.evicted_ids.push(id);
     }
-    store
-        .emails
-        .retain(|email| email.account_id != account_id || !removed.contains(&email.id));
-    if !removed.is_empty() {
-        let oldest = store.emails.iter().filter(|e| e.account_id == account_id).map(|e| e.date).min().unwrap_or(0);
+    if removed {
+        let mut oldest: Option<i64> = None;
+        let read = store.emails.glances(Some(account_id), |email| {
+            oldest = Some(oldest.map_or(email.date, |date| date.min(email.date)));
+        });
+        store.emails.note(read);
         if let Some(account) = store.accounts.iter_mut().find(|a| a.id == account_id) {
             // Eviction can remove any UID, even above the previous history cursor.
             // Pause the repeat walk until a limit change makes space again.
@@ -572,7 +540,8 @@ fn enforce_accounted_limit(
             account.history.before_uid = 0;
             account.history.highest_seen = 0;
             account.history.fetched = 0;
-            account.history.stopped_for_space = Some(oldest);
+            account.history.stopped_for_space = Some(oldest.unwrap_or(0));
+            account.remote.inventory = Default::default();
         }
     }
     if !report.evicted_ids.is_empty() {
@@ -580,11 +549,10 @@ fn enforce_accounted_limit(
             account.search_index.storage_limited = true;
         }
     }
-    let after = usage_accounted(store, account_id, extra_bytes, &remaining_index_bytes, owned_drafts)
-        .expect("account retained during cache eviction");
-    report.remaining_bytes = after.used_bytes;
-    report.freed_bytes = before.used_bytes.saturating_sub(after.used_bytes);
-    report.blocked = after.used_bytes > limit;
+    let after = measure(store, &remaining_index_bytes).unwrap_or(before);
+    report.remaining_bytes = after;
+    report.freed_bytes = before.saturating_sub(after);
+    report.blocked = after > limit;
     report
 }
 
@@ -704,6 +672,24 @@ mod tests {
         let report = enforce_account(&mut store, 1);
         assert_eq!(report.evicted_ids, vec![1, 2]);
         assert!(store.emails.iter().any(|email| email.id == 3));
+    }
+
+    #[test]
+    fn a_mailbox_read_by_identity_gives_up_only_what_its_provider_can_give_back() {
+        let mut store = mailbox();
+        store.accounts[0].oauth_client_id = "client".into();
+        store.accounts[0].remote.transport = crate::domain::remote_sync::Transport::Identities;
+        store.accounts[0].remote.inventory.complete = true;
+        // The first is known by its number in a folder alone, and the second was deleted elsewhere.
+        for id in [2, 3] {
+            store.emails.by_id_mut(id).unwrap().remote_global_id = Some(id);
+        }
+        store.emails[1].remote_deleted = true;
+        require_reclaim(&mut store, 1, 1_000, &HashMap::new());
+        let report = enforce_account(&mut store, 1);
+        assert_eq!((report.evicted_ids, report.blocked), (vec![3], false));
+        assert!([1, 2].iter().all(|id| store.email(*id).unwrap().body.len() == 10_000));
+        assert!(!store.accounts[0].remote.inventory.complete, "it is listed again when there is room");
     }
 
     #[test]
@@ -1083,31 +1069,36 @@ fn edited<E: Borrow<Email> + PartialEq + Sync>(old: &[E], new: &[E]) -> Option<V
 }
 
 /// `used_bytes` per account of `store`, derived from `previous` (exact for
-/// `before`) and the records the change touched, without measuring every
+/// `before`) and the messages the change touched, without measuring every
 /// message again (W2.3). `None` when the change is not local enough to derive
-/// exactly: messages removed, attachment files changed, drafts, outbox or a
+/// exactly: messages or drafts removed, attachment files changed, the outbox or a
 /// storage policy changed, accounts added or removed. Callers then measure.
-pub fn derived_usage(before: &Store, store: &Store, diff: &EmailDiff, previous: &HashMap<u32, u64>) -> Option<HashMap<u32, u64>> {
-    derived_usage_of(before, store, diff, previous, false)
-}
-
-/// `derived_usage` where `before.emails` holds only the previous versions of
-/// the messages the change touched (`diff` indexes into that list): every other
-/// message is the same in `store`, which then tells whose a removed pending
-/// action was.
-pub fn derived_usage_from_touched(before: &Store, store: &Store, diff: &EmailDiff, previous: &HashMap<u32, u64>) -> Option<HashMap<u32, u64>> {
-    derived_usage_of(before, store, diff, previous, true)
-}
-
-fn derived_usage_of(before: &Store, store: &Store, diff: &EmailDiff, previous: &HashMap<u32, u64>, touched_only: bool) -> Option<HashMap<u32, u64>> {
+pub fn derived_usage(before: &Store, store: &Store, changes: &Changes, previous: &HashMap<u32, u64>) -> Option<HashMap<u32, u64>> {
+    let diff = &changes.diff;
     if before.accounts.len() != store.accounts.len() || !diff.removed.is_empty() {
         return None;
     }
     let same = |a: &dyn erased::Json, b: &dyn erased::Json| a.json() == b.json();
-    if !same(&before.drafts, &store.drafts) || !same(&before.outbox, &store.outbox) {
+    if !same(&before.outbox, &store.outbox) {
         return None;
     }
     let mut delta: HashMap<u32, i128> = HashMap::new();
+    // A new draft, and then its text again and again while the person writes.
+    let (known, new) = store.drafts.split_at_checked(before.drafts.len())?;
+    for (old, draft) in before.drafts.iter().zip(known) {
+        if old.id != draft.id || old.account_id != draft.account_id || old.attachments != draft.attachments {
+            return None;
+        }
+        if old != draft {
+            *delta.entry(draft.account_id).or_default() += i128::from(serialized_bytes(draft)) - i128::from(serialized_bytes(old));
+        }
+    }
+    for draft in new {
+        if !draft.attachments.is_empty() {
+            return None;
+        }
+        *delta.entry(draft.account_id).or_default() += i128::from(serialized_bytes(draft));
+    }
     for account in &store.accounts {
         let old = before.accounts.iter().find(|old| old.id == account.id)?;
         if old.storage_policy != account.storage_policy || !previous.contains_key(&account.id) {
@@ -1119,8 +1110,8 @@ fn derived_usage_of(before: &Store, store: &Store, diff: &EmailDiff, previous: &
         email.attachments.iter().filter_map(|a| a.path.clone().map(|path| (path, a.size))).collect()
     };
     for (index, old) in &diff.changed {
-        let email = &store.emails[*index];
-        let old = old.map(|old| &before.emails[old]);
+        let email = &changes.after[*index];
+        let old = old.map(|old| &changes.before[old]);
         match old {
             Some(old) => {
                 if old.account_id != email.account_id || files(old) != files(email) {
@@ -1139,7 +1130,7 @@ fn derived_usage_of(before: &Store, store: &Store, diff: &EmailDiff, previous: &
     // Pending actions are charged to the account that owns their message or draft.
     let owner = |store: &Store, action: &UndoAction| -> Option<u32> {
         match action.operation {
-            UndoOperation::Mail { email_id, .. } => store.emails.iter().find(|e| e.id == email_id).map(|e| e.account_id),
+            UndoOperation::Mail { email_id, .. } => store.email(email_id).map(|e| e.account_id),
             _ => action.operation.draft_id().and_then(|id| store.drafts.iter().find(|d| d.id == id).map(|d| d.account_id)),
         }
     };
@@ -1148,8 +1139,7 @@ fn derived_usage_of(before: &Store, store: &Store, diff: &EmailDiff, previous: &
     let new_actions: HashSet<String> = store.undo_actions.iter().map(key).collect();
     for action in &before.undo_actions {
         if !new_actions.contains(&key(action)) {
-            let account = owner(before, action).or_else(|| touched_only.then(|| owner(store, action)).flatten());
-            if let Some(account) = account {
+            if let Some(account) = owner(before, action) {
                 *delta.entry(account).or_default() -= i128::from(serialized_bytes(action));
             }
         }
@@ -1174,7 +1164,7 @@ fn derived_usage_of(before: &Store, store: &Store, diff: &EmailDiff, previous: &
 }
 
 mod erased {
-    /// A value compared by its JSON form (drafts and deliveries have no `PartialEq`).
+    /// A value compared by its JSON form (deliveries have no `PartialEq`).
     pub trait Json {
         fn json(&self) -> String;
     }

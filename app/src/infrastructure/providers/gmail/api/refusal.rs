@@ -137,5 +137,10 @@ pub fn paused(of: Limited, wait: i64) -> AppError {
         Limited::Project => "the requests for every mailbox of this Google project",
     };
     let minutes = (wait.max(0) + 59_999) / 60_000;
-    AppError::new("gmail_api_paused", format!("Gmail limits {what}. Qamille can ask again in {} min.", minutes.max(1)))
+    AppError::new("gmail_api_paused", format!("{LIMITS}{what}. Qamille can ask again in {} min.", minutes.max(1)))
+}
+const LIMITS: &str = "Gmail limits ";
+/// Whether `text` is one of [`paused`]: the queue keeps only the words of an error.
+pub fn asks_to_wait(text: &str) -> bool {
+    text.starts_with(LIMITS)
 }

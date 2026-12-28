@@ -4,6 +4,7 @@
 use super::refusal::Limited;
 use crate::model::Account;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
@@ -19,6 +20,9 @@ const PROJECT: u32 = 1_200_000;
 const LONGEST: i64 = 64_000;
 const DAILY: i64 = 3_600_000;
 const FARTHEST: i64 = 86_400_000;
+/// How long the counts of the requests are kept: a month.
+const DAY: i64 = 86_400_000;
+const DAYS: i64 = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Urgency {
@@ -69,16 +73,20 @@ impl Ledger {
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS units (project TEXT NOT NULL, mailbox TEXT NOT NULL, at INTEGER NOT NULL, units INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS pauses (project TEXT NOT NULL, mailbox TEXT NOT NULL, until INTEGER NOT NULL,
-                strikes INTEGER NOT NULL, PRIMARY KEY (project, mailbox));",
+                strikes INTEGER NOT NULL, PRIMARY KEY (project, mailbox));
+            CREATE TABLE IF NOT EXISTS asked (mailbox TEXT NOT NULL, day INTEGER NOT NULL, method TEXT NOT NULL, ended TEXT NOT NULL,
+                requests INTEGER NOT NULL, units INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (mailbox, day, method, ended));",
         )?;
         Ok(db)
     }
 
     /// Books `units` when nothing is in the way, or says when to ask again. What is booked is spent, whatever Google
     /// answers: a refused request counts too.
-    pub fn take(&self, payer: &Payer, units: u32, sends: bool, urgency: Urgency, now: i64) -> rusqlite::Result<Turn> {
+    pub fn take(&self, payer: &Payer, units: u32, sends: bool, urgency: Urgency, clock: impl FnOnce() -> i64) -> rusqlite::Result<Turn> {
         let mut db = self.open()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Read when its turn comes: an older time would take what another process booked meanwhile for the future.
+        let now = clock();
         // What is later than now was written before the clock went back.
         tx.execute("DELETE FROM units WHERE at <= ?1 OR at > ?2", [now - WINDOW, now + 1000])?;
         tx.execute("DELETE FROM pauses WHERE until > ?1", [now + FARTHEST])?;
@@ -108,6 +116,44 @@ impl Ledger {
         tx.execute("INSERT INTO units (project, mailbox, at, units) VALUES (?1, ?2, ?3, ?4)", params![payer.project, payer.mailbox, now, units])?;
         tx.commit()?;
         Ok(Turn::Now)
+    }
+
+    /// Counts one request, by its day and by how it ended. It decides nothing: without it the request is good all the same.
+    pub fn note(&self, payer: &Payer, method: &str, ended: &str, units: u32, ms: i64, now: i64) {
+        let written = self.open().and_then(|db| {
+            let day = now.div_euclid(DAY);
+            db.execute("DELETE FROM asked WHERE day <= ?1", [day - DAYS])?;
+            db.execute(
+                "INSERT INTO asked (mailbox, day, method, ended, requests, units, ms) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6)
+                    ON CONFLICT (mailbox, day, method, ended) DO UPDATE SET
+                        requests = requests + 1, units = units + excluded.units, ms = ms + excluded.ms",
+                params![payer.mailbox, day, method, ended, units, ms],
+            )
+        });
+        if written.is_err() {
+            eprintln!("Gmail API: a request was not counted");
+        }
+    }
+
+    /// What the last month asked for this mailbox, by day, and the pauses it is in now.
+    pub fn report(&self, payer: &Payer, now: i64) -> rusqlite::Result<(Vec<Value>, Vec<Value>)> {
+        let db = self.open()?;
+        let asked = db
+            .prepare("SELECT day, method, ended, requests, units, ms FROM asked WHERE mailbox = ?1 ORDER BY day, method, ended")?
+            .query_map([&payer.mailbox], |row| {
+                let day = chrono::DateTime::from_timestamp_millis(row.get::<_, i64>(0)? * DAY).map(|day| day.format("%F").to_string());
+                Ok(json!({"day": day, "method": row.get::<_, String>(1)?, "ended": row.get::<_, String>(2)?, "requests": row.get::<_, i64>(3)?,
+                    "units": row.get::<_, i64>(4)?, "ms": row.get::<_, i64>(5)?}))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut pauses = Vec::new();
+        for (of, name) in [(Limited::Project, "project"), (Limited::Mailbox, "mailbox"), (Limited::Sending, "sending")] {
+            let until: Option<i64> = db
+                .query_row("SELECT until FROM pauses WHERE project = ?1 AND mailbox = ?2 AND until > ?3", params![payer.project, payer.paused(of), now], |row| row.get(0))
+                .optional()?;
+            pauses.extend(until.map(|until| json!({"of": name, "until_ms": until})));
+        }
+        Ok((asked, pauses))
     }
 
     /// Google refused for too much: when to ask again. Each refusal soon after a pause makes the next one twice as

@@ -156,19 +156,48 @@ fn pu04_a_promised_file_is_asked_before_the_queue_and_only_a_new_send_leaves_wit
 }
 
 #[test]
-fn pu05_the_expressions_of_version_one_promise_a_file() {
-    assert_eq!(send_review::EXPRESSIONS_VERSION, 1, "a new version needs its own examples here and in the guide");
+fn pu05_the_expressions_of_version_three_promise_a_file() {
+    assert_eq!(send_review::EXPRESSIONS_VERSION, 3, "a new version needs its own examples here and in the guide");
     for text in [
         // Italian
         "In allegato il contratto", "Ti allego la fattura", "Vi allego i documenti.", "Allego: fattura e DDT",
         "Trovi allegato il preventivo", "Vedi offerta.pdf", "Vedi «Listino.XLSX».", "vedi l'offerta.docx",
+        "Alleghiamo la fattura.", "Vi alleghiamo la documentazione.", "Si allega la documentazione.", "Ho allegato il contratto.",
+        "Ti ho allegato la fattura.", "Allegata trovi la fattura.", "Trovi allegata la fattura.", "Trova allegata la fattura.",
+        "Trovate allegato il documento.", "Troverai allegato il contratto.", "La fattura è allegata.", "Come da documento allegato.",
+        "Allegati i documenti richiesti.", "Ciao, allegata la fattura di dicembre.", "- Allegata la fattura",
+        "Allegata alla presente la fattura.", "Ti mando la fattura allegata.", "Ti invio l'allegato.", "Le inoltro la mail allegata",
+        "Vedi allegato.", "Ecco l'allegato", "Vedi il file offerta.pdf", "Ecco il file offerta.pdf", "Ti giro offerta.pdf",
         // English
         "Please find attached the contract", "I've attached the invoice", "I’ve attached it", "See attached.",
-        "See report.zip", "PLEASE FIND ATTACHED",
+        "See report.zip", "PLEASE FIND ATTACHED", "I have attached the contract.", "I attach the invoice.", "I attached the invoice.",
+        "I am attaching the invoice.", "I'm attaching the invoice.", "We've attached the report", "Attached is the contract.",
+        "Attached you will find the invoice.", "Hi, attached please find our offer", "Please see the attached invoice.",
+        "Please see the enclosed contract", "Please find the invoice attached.", "Please find enclosed the contract.",
+        "You will find the invoice attached", "The invoice is attached.", "Here's the file report.pdf",
+        "Can you review the attached contract?", "I need you to check the attached invoice",
+        "Can we review the attached budget tomorrow?", "I want Marco to check the attached figures.",
+        "We need to review the attached budget together",
+        "As we agreed see the attached timeline",
         // Spaces and line breaks of the text
         "Buongiorno,\u{a0}in \u{2003} allegato la bozza", "Come promesso, trovi in\nallegato la bozza",
-        // Another sentence stays silent only for itself
+        // Another sentence stays silent only for itself, and another matter of the same one too
         "Nessun allegato ieri. Oggi ti allego la fattura", "Senza allegati\nIn allegato il contratto",
+        "Non vengo ma ti allego il verbale", "Non posso venire: vedi il file verbale.docx",
+        "Se vuoi approfondire, in allegato trovi il rapporto", "Non dimenticare di leggere il contratto in allegato",
+        "Grazie della telefonata, in allegato il contratto", "Grazie mille in allegato trovi il contratto",
+        "Ho ricevuto la tua mail e ti allego il contratto", "Ho letto il contratto e in allegato trovi le mie note",
+        // A question about the file, and a denial that belongs to another verb
+        "Ciao Marco, fammi sapere se la bozza in allegato va bene.", "Controlla se l'elenco in allegato è completo",
+        "Mi confermi se i dati in allegato sono corretti?", "Non so se la versione in allegato è l'ultima",
+        "Dimmi se la fattura che ti mando in allegato è giusta", "Fammi sapere se la bozza che è in allegato va bene",
+        "Fammi sapere se le foto inviate in allegato vanno bene.",
+        "Senza impegno le allego il nostro preventivo", "Non avendo ricevuto risposta allego nuovamente la fattura",
+        "Per non perdere tempo ti giro il contratto allegato", "Nessun problema trovi allegata la fattura",
+        "Thanks please find attached the invoice", "No problem please find attached the form",
+        "In case you did not receive it please find the invoice attached",
+        // A day named before it does not tell a promise for that day from a file for that day
+        "Per la riunione di domani ti allego l'ordine del giorno",
     ] {
         assert_eq!(send_review::warnings(&plain(text)), [MissingAttachment], "{text}");
     }
@@ -176,6 +205,31 @@ fn pu05_the_expressions_of_version_one_promise_a_file() {
         "Nessun allegato", "Senza allegati", "Non allego nulla", "Non ti allego il file, lo trovi in cartella", "No attachments",
         "Ti invierò il documento domani", "Un’allegoria del commercio", "Vedi la pagina 3 del pdf", "Vedi, offerta.pdf è già tua",
         "I will see you at the office", "The unattached file", "Oggi in ufficio, allegato o no",
+        // No file, or not now
+        "Non lo allego perché è troppo grande.", "Non te lo allego, lo trovi sul sito.", "Non le allego nulla.", "Se vuoi te lo allego.",
+        "La fattura non è allegata", "Ti mando la mail senza allegati", "Nothing to see attached.", "I haven't attached anything",
+        "Non gliela allego", "Non ti mando la fattura allegata", "Non trovi in allegato il contratto", "Non riesco a vedere l'allegato",
+        "Non l'ho allegato perché pesa troppo.", "Non gliel’ho allegato, lo ha già",
+        "Dimmi se il contratto non è in allegato", "Se vuoi lo mando in allegato", "If you want I attach the invoice",
+        // Whether there is one
+        "Dimmi se il contratto è allegato", "Fammi sapere se trovi allegato il contratto", "Let me know if the invoice is attached",
+        "Dimmi se il contratto è in allegato oppure no.", "Fammi sapere se lo preferisci in allegato.",
+        "Dimmi se la mando in allegato o la carico sul portale", "Se le mandate in allegato le stampiamo noi",
+        // The file of somebody else
+        "Grazie per il file in allegato.", "Ho ricevuto i documenti in allegato alla tua mail.", "Manca il file in allegato.",
+        "Non vedo nulla in allegato, puoi rimandarmelo?", "Non c'era niente in allegato.", "Hai dimenticato il contratto in allegato?",
+        "Puoi mandarmi il contratto in allegato?", "Mi mandi la fattura in allegato?", "La fattura, allegata alla tua mail, è sbagliata",
+        "Il contratto allegato alla tua mail non si apre", "I did not see attached files.", "Thanks for the file attached",
+        "I can't find the file attached to your mail", "The attached file you sent does not open",
+        "Grazie per l'invio della fattura allegata", "Thanks, I have read the attached file and it is fine.",
+        "I'll review the attached and let you know.", "We will check the attached invoice.",
+        "I have just read the attached.", "I'm going to review the attached tonight",
+        "We have carefully read the attached contract and have no objections.", "Tomorrow I will read the attached document.",
+        "I tried to open the attached file but I get an error.", "When I open the attached file I get an error message.",
+        "How do I open the attached file?", "I need to review the attached contract with my lawyer first.",
+        "I was unable to open the attached document. Could you please send it again?",
+        // A file that is only named
+        "Il file si chiama offerta.pdf", "Ecco come aprire listino.pdf", "Ho aperto offerta.pdf e va bene",
         // Addresses
         "Leggi https://example.com/in%20allegato/offerta.pdf", "Vedi https://example.com/offerta.pdf", "Vedi www.example.com/offerta.pdf",
         "Scrivi a allego@example.com", "Compra su allego.example", "Vedi example.com/allego",
@@ -191,6 +245,11 @@ fn pu05_only_the_words_of_the_author_count() {
         "<ul><li>In allegato il contratto</li></ul>",
         "<p>In allegato il contratto</p><blockquote><p>Nessun allegato</p></blockquote>",
         "<blockquote><p>Domanda</p></blockquote><p>Vedi <a href=\"https://example.com/x\">offerta.pdf</a></p>",
+        // A title between dashes is no forward, and a quotation nobody closed ends nowhere
+        "<div>----- Offerta -----</div><div>In allegato il contratto</div>",
+        "<div><blockquote>Domanda</div><p>In allegato il contratto</p>",
+        // A margin no screen has
+        "<div style=\"margin-left: 18446744073709551615px\"><p style=\"margin-left: 18446744073709551615px\">In allegato il contratto</p></div>",
     ] {
         assert_eq!(send_review::warnings(&html(body)), [MissingAttachment], "{body}");
     }
@@ -199,6 +258,8 @@ fn pu05_only_the_words_of_the_author_count() {
         "<p>Grazie</p><blockquote><p>In allegato</p><ul><li>Ti allego la fattura</li></ul><blockquote>See attached</blockquote></blockquote>",
         "<div>Grazie</div><div>-- </div><div>In allegato trovi i nostri orari</div>",
         "<div>Ti inoltro la mail</div><div>---------- Forwarded message ---------</div><div>In allegato</div>",
+        "<div>Eccola</div><div>-----Messaggio originale-----</div><div>In allegato</div>",
+        "<p>Grazie</p><blockquote>Uno<blockquote>Due</blockquote>In allegato</blockquote><p>A presto</p>",
         // Markup and where a link goes
         "<p title=\"in allegato\">Ciao <img alt=\"in allegato\" src=\"data:image/png;base64,AA==\"></p><!-- in allegato --><style>/* in allegato */</style>",
         "<p>Leggi <a href=\"https://example.com/in allegato\">qui</a></p>",
@@ -368,4 +429,14 @@ fn an_assistant_a_schedule_and_a_discarded_draft_are_never_asked() {
     desk.undo.queue_draft_revision(later.id, "schedule", Some(desk.clock.now() + 3600), later.updated).unwrap();
     let gone = desk.write("", "In allegato il contratto");
     desk.undo.queue_draft_revision(gone.id, "discard", None, gone.updated).unwrap();
+}
+
+#[test]
+fn a_reply_keeps_the_subject_whatever_marks_stand_before_it() {
+    for (source, reply) in [("Ordine 12", "Re: Ordine 12"), ("Re: Ordine 12", "RE: re:Ordine 12 "), ("Fwd: Ordine 12", "Re: Fwd: Ordine 12"), ("(no subject)", "Re: "), ("", "")] {
+        assert!(send_review::same_subject(source, reply), "{source:?} and {reply:?}");
+    }
+    for (source, reply) in [("Ordine 12", "Ordine 13"), ("Ordine 12", "Re: Ordine 12 bis"), ("Ordine 12", ""), ("Perché", "Re: Perchè")] {
+        assert!(!send_review::same_subject(source, reply), "{source:?} and {reply:?}");
+    }
 }

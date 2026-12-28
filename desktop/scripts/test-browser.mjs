@@ -17,8 +17,8 @@ const tests = path.join(desktop, 'tests');
 // The browser tests, by the part of Qamille a person uses: each one a flow of the app on the preview.
 const GROUPS = {
   mail: [
-    'attachment-panel', 'attachment-preview', 'done-latency', 'mail-display', 'mail-export', 'mail-html', 'mail-opening', 'recipients',
-    'refresh-coalesce', 'schedule-menus', 'shortcut-guard', 'smoke', 'thread-rows', 'undo',
+    'attachment-panel', 'attachment-preview', 'done-latency', 'mail-display', 'mail-export', 'mail-html', 'mail-opening', 'original', 'recipients',
+    'refresh-coalesce', 'schedule-menus', 'shortcut-guard', 'smoke', 'thread-rows', 'undo', 'window-focus',
   ],
   compose: [
     'attachment-import-leases', 'calendar-flow', 'composer-tabs', 'contacts', 'mail-drag-attach', 'meetings', 'remote-search',
@@ -32,9 +32,9 @@ const GROUPS = {
 };
 // These are written for node --test; the rest are plain scripts.
 const NODE_TEST = new Set([
-  'activity', 'gmail-simulator', 'assistant-server', 'backend-text', 'background-notices', 'calendar-gate', 'close-guards', 'calendar-series', 'conversation-rows', 'events', 'file-drop', 'github-release',
+  'activity', 'clean-link', 'gmail-simulator', 'assistant-server', 'backend-text', 'background-notices', 'calendar-gate', 'close-guards', 'calendar-series', 'conversation-rows', 'events', 'file-drop', 'github-release',
   'meetings-follow', 'meetings-highlight', 'meetings-view', 'pec', 'people', 'preview-search', 'regional', 'reply-all', 'search-query', 'shortcut-guard', 'thread-tree',
-  'preload', 'send-question', 'senders', 'sigrid-sync', 'sigrid-wiring', 'theme-css', 'undo-notices', 'undo-close', 'mailto', 'row-menu', 'notification-open',
+  'message-height', 'preload', 'remote-images', 'saved-searches', 'send-question', 'senders', 'sigrid-sync', 'sigrid-wiring', 'theme-css', 'undo-notices', 'undo-close', 'mailto', 'row-menu', 'notification-open',
 ]);
 // Tools, and checks run by Verify (.github/verify.json) or by themselves, or that take arguments.
 // glance-scale also drives the built executable; build-check and first-paint make a production build of their own;

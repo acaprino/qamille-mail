@@ -293,6 +293,7 @@ flowchart TD
       'Ogni scheda ha la sua X: «Salva e chiudi» seguito dall’oggetto.',
       'Se la stessa bozza è stata cambiata altrove (un altro computer), il compositore offre «Salva modifiche come nuova bozza» o «Scarta solo le modifiche locali e chiudi».',
       'Un messaggio nuovo chiuso senza toccarlo non lascia una bozza.',
+      'Con «Blocca immagini remote» acceso, le immagini esterne di una bozza iniziata altrove sono riquadri grigi finché premi «Carica immagini». Nel messaggio inviato restano.',
       'Senza bozze la pagina mostra «Ancora nessuna bozza» con «Nuovo messaggio».',
     ],
     sources: [...sources, 'desktop/tests/composer-tabs.mjs'],

@@ -41,7 +41,7 @@ await page.route('**/__google-sign-in-test*', route => route.fulfill({
     const workspace = { accounts: [], counts: {}, labels: [], signatures: [], drafts: [], undo_actions: [],
       has_ai_key: false, has_google_secret: false,
       settings: { user_name: 'Synthetic', signature: '', ai_provider: 'Offline', ai_base_url: '', ai_model: '', auto_classify: true,
-        auto_tag: true, mcp_access: 'Triage', dark: false, push_labels: false, google_client_id: '', time_zone: '', locale: '',
+        auto_tag: true, block_remote_images: true, strip_link_tracking: true, mcp_access: 'Triage', dark: false, push_labels: false, google_client_id: '', time_zone: '', locale: '',
         undo_seconds: 10 } };
     const panel = { current: null };
     const mountSettings = () => mount(Component, { target: document.querySelector('#fixture'), props: { workspace, ref: panel,

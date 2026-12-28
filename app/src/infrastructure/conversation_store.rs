@@ -12,7 +12,10 @@
 //!
 //! All of it is derived from the messages and rebuilt from them. No text, vector or attachment is
 //! read, no server is asked.
-use super::sqlite_store::{Cur, db};
+use super::{
+    sqlite_messages::OWNERS,
+    sqlite_store::{Cur, db},
+};
 use crate::{
     application::{AppError, AppResult},
     domain::{
@@ -28,6 +31,8 @@ pub(super) const SCHEMA: &str = include_str!("sqlite_conversations.sql");
 /// The work of `index_jobs` that builds the conversations of an account, and the version of the rules it applies.
 const JOB: &str = "conversations";
 const RULES: i64 = 1;
+/// The most messages of a new account whose conversations are made in the write that brings them.
+const AT_ONCE: usize = 1_000;
 /// How long a failed building waits, doubled at each attempt.
 const RETRY_AFTER: i64 = 60;
 const RETRY_AT_MOST: i64 = 86_400;
@@ -44,7 +49,7 @@ pub(super) enum Step {
     Verify { account: u32, generation: i64 },
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Verdict {
     /// A write arrived after the last repeated change: repeat it first.
     Behind,
@@ -515,12 +520,32 @@ fn state(connection: &Connection, account: u32) -> AppResult<Option<State>> {
     )
 }
 
+/// Whether `touched` holds every message of an account, and they are few enough for one write.
+fn all_here(connection: &Connection, account: u32, touched: &Touched) -> AppResult<bool> {
+    let limit = AT_ONCE as i64 + 1;
+    let ids = all(connection, "SELECT id FROM emails WHERE account_id = ?1 LIMIT ?2", (account, limit), |c| c.big())?;
+    Ok((1..=AT_ONCE).contains(&ids.len()) && ids.iter().all(|id| touched.contains_key(id)))
+}
+
 /// Brings the conversations up to a write of mail, in its transaction and after its rows and its
-/// `change_feed`. An account still being built only lets go of the messages that no longer exist: the
-/// rest waits in the feed. A failure here never refuses the mail: the account is built again.
+/// `change_feed`. A new account has them with its first messages; one still being built only lets go of
+/// the messages that no longer exist: the rest waits in the feed. A failure here never refuses the
+/// mail: the account is built again.
 pub(super) fn follow(connection: &Connection, touched: BTreeMap<u32, Touched>, now: i64) -> AppResult<()> {
     for (account, mut touched) in touched {
-        let Some(state) = state(connection, account)? else { continue };
+        let state = match state(connection, account)? {
+            Some(state) => state,
+            // Until the maintenance passes, the lists of all accounts would read every message.
+            None if all_here(connection, account, &touched)? => {
+                execute(
+                    connection,
+                    "INSERT INTO conversation_state (account_id, generation, status, after_seq, feed_seq) VALUES (?1, 1, 'ready', 0, 0)",
+                    [account],
+                )?;
+                State { generation: 1, ready: true, after_seq: 0, feed_seq: 0 }
+            }
+            None => continue,
+        };
         if !exists(connection, "SELECT 1 FROM emails WHERE account_id = ?1", [account])? {
             // The account was emptied or removed: nothing to compare one message at a time.
             clear(connection, account)?;
@@ -619,10 +644,12 @@ fn fail(connection: &Connection, account: u32, error: &AppError, now: i64) -> Ap
 fn unbuilt(connection: &Connection, now: i64) -> AppResult<Option<u32>> {
     one(
         connection,
-        "SELECT a.id FROM (SELECT id FROM accounts UNION SELECT DISTINCT account_id FROM emails) a \
-         LEFT JOIN conversation_state s ON s.account_id = a.id \
-         LEFT JOIN index_jobs j ON j.kind = ?1 AND j.source = CAST(a.id AS TEXT) AND j.revision = ?2 AND j.profile_id = '' \
-         WHERE COALESCE(s.status, '') <> 'ready' AND COALESCE(j.next_attempt_at, 0) <= ?3 ORDER BY a.id LIMIT 1",
+        &format!(
+            "SELECT a.id FROM (SELECT id FROM accounts UNION SELECT id FROM ({OWNERS})) a \
+             LEFT JOIN conversation_state s ON s.account_id = a.id \
+             LEFT JOIN index_jobs j ON j.kind = ?1 AND j.source = CAST(a.id AS TEXT) AND j.revision = ?2 AND j.profile_id = '' \
+             WHERE COALESCE(s.status, '') <> 'ready' AND COALESCE(j.next_attempt_at, 0) <= ?3 ORDER BY a.id LIMIT 1"
+        ),
         (JOB, RULES, now),
         |c| c.get(),
     )
@@ -780,19 +807,20 @@ pub(super) fn verify(connection: &Connection, account: u32, now: i64) -> AppResu
 }
 
 /// Ends the building `verify` looked at, in a short transaction: repeats what was written since and
-/// declares the account ready, or starts it again when the comparison failed.
-pub(super) fn settle(connection: &Connection, account: u32, generation: i64, verdict: Verdict, now: i64, batch: usize) -> AppResult<()> {
+/// declares the account ready, or starts it again when the comparison failed. `false` when there is more to
+/// repeat: with the same verdict, it goes on from there.
+pub(super) fn settle(connection: &Connection, account: u32, generation: i64, verdict: Verdict, now: i64, batch: usize) -> AppResult<bool> {
     let Some(state) = state(connection, account)?.filter(|state| !state.ready && state.generation == generation) else {
         // Another process ended it, or started it again.
-        return Ok(());
+        return Ok(true);
     };
     match verdict {
-        Verdict::Behind => Ok(()),
-        Verdict::Differs(code) => fail(connection, account, &AppError::new(code, "The conversations do not match the messages"), now),
+        Verdict::Behind => Ok(true),
+        Verdict::Differs(code) => fail(connection, account, &AppError::new(code, "The conversations do not match the messages"), now).map(|()| true),
         Verdict::Sound => {
             let finished = match attempt(connection, || repeat(connection, account, &state, now, batch))? {
                 Ok(finished) => finished,
-                Err(error) => return fail(connection, account, &error, now),
+                Err(error) => return fail(connection, account, &error, now).map(|()| true),
             };
             if finished {
                 execute(connection, "UPDATE conversation_state SET status = 'ready' WHERE account_id = ?1", [account])?;
@@ -803,7 +831,7 @@ pub(super) fn settle(connection: &Connection, account: u32, generation: i64, ver
                     (JOB, account.to_string(), RULES),
                 )?;
             }
-            Ok(())
+            Ok(finished)
         }
     }
 }

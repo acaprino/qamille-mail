@@ -1,7 +1,8 @@
 //! `/admin/api/embedding`: il modello di embedding scelto dal pannello (quello locale o un servizio
 //! compatibile con OpenAI su un indirizzo interno). Ciò che protegge gli indici delle app: i
-//! vettori hanno sempre 256 valori, il modello in uso è quello che `/health` dichiara, le immagini
-//! non si cercano con un modello remoto; e il testo della posta non esce verso un servizio esterno.
+//! vettori hanno sempre la lunghezza salvata, il modello in uso è quello che `/health` dichiara
+//! (nel profilo del contratto v2, e nel blocco v1 solo se vale anche per quello), le immagini non si
+//! cercano con un modello remoto; e il testo della posta non esce verso un servizio esterno.
 mod support;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -75,6 +76,8 @@ struct Upstream {
     other_vectors: AtomicBool,
     /// Senza `usage` nella risposta.
     silent_usage: AtomicBool,
+    /// Rifiuta con `400` il parametro `dimensions`, come un modello con una sola lunghezza.
+    fixed_length: AtomicBool,
     /// Rifiuta con `400` gli ingressi più lunghi di così (0: nessun limite).
     max_input: AtomicUsize,
     /// Risponde dopo due secondi (un modello che si sta caricando).
@@ -90,6 +93,9 @@ async fn upstream_embeddings(State(upstream): State<Arc<Upstream>>, headers: Hea
     upstream.seen.lock().unwrap().push((authorization, body));
     if upstream.slow.load(Ordering::SeqCst) {
         tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    if upstream.fixed_length.load(Ordering::SeqCst) && upstream.seen.lock().unwrap().last().is_some_and(|(_, body)| !body["dimensions"].is_null()) {
+        return (StatusCode::BAD_REQUEST, "this model does not support dimensions").into_response();
     }
     let max_input = upstream.max_input.load(Ordering::SeqCst);
     if max_input > 0 && longest > max_input {
@@ -119,6 +125,7 @@ async fn upstream(length: usize) -> (Arc<Upstream>, String) {
         length: AtomicUsize::new(length),
         other_vectors: AtomicBool::new(false),
         silent_usage: AtomicBool::new(false),
+        fixed_length: AtomicBool::new(false),
         max_input: AtomicUsize::new(0),
         slow: AtomicBool::new(false),
         seen: Mutex::new(Vec::new()),
@@ -201,7 +208,9 @@ async fn the_panel_needs_the_admin_key_and_starts_from_the_local_model() {
         "model": null,
         "api_key": null,
         "dimensions": 256,
-        "active": {"model": MODEL_ID, "dimensions": 256},
+        "query_template": null,
+        "document_template": null,
+        "active": {"model": MODEL_ID, "dimensions": 256, "v1": true},
         "builtin": {"model": MODEL_ID, "state": "ready"},
         "last_error": null,
     }));
@@ -270,7 +279,7 @@ async fn a_good_model_is_saved_declared_used_and_removed() {
     assert_eq!(saved.body["base_url"], url);
     assert_eq!(saved.body["model"], REMOTE_MODEL);
     assert_eq!(saved.body["api_key"], json!({"hint": "…9876"}));
-    assert_eq!(saved.body["active"], json!({"model": REMOTE_MODEL, "dimensions": 256}));
+    assert_eq!(saved.body["active"], json!({"model": REMOTE_MODEL, "dimensions": 256, "v1": true}));
     assert!(!saved.text.contains(SERVICE_KEY), "{}", saved.text);
     assert!(!std::fs::read_to_string(settings_file(&ts)).unwrap().contains(SERVICE_KEY));
     #[cfg(unix)]
@@ -619,4 +628,136 @@ async fn a_batch_of_a_message_begun_with_another_model_is_a_pause() {
     assert_eq!((answer.status.as_u16(), answer.body["model"].as_str()), (200, Some(REMOTE_MODEL)), "{}", answer.text);
     // Le app rilasciate non mandano il modello: come prima.
     assert_eq!(embed(&ts, &login.device_key, &["uno"]).await.status, 200);
+}
+
+// --- Il contratto v2 -----------------------------------------------------------------------
+
+async fn post_v2(ts: &TestServer, device_key: &str, path: &str, body: Value) -> TestResponse {
+    request_raw(&ts.public, "POST", path, Some(serde_json::to_vec(&body).unwrap()), loopback(), &[("authorization", &bearer(device_key))]).await
+}
+
+async fn embed_v2(ts: &TestServer, device_key: &str, profile: &Value, role: &str) -> TestResponse {
+    let body = json!({"profile_id": profile["profile_id"], "role": role, "items": [{"index": 0, "text": "il testo", "title": "Il titolo"}]});
+    post_v2(ts, device_key, "/qamille/v2/embeddings", body).await
+}
+
+/// E1: 768 valori e prompt propri. Le app v2 li usano come gli altri; quelle v1 non ricevono mai
+/// vettori che il loro contratto non prevede, e leggono perché.
+#[tokio::test]
+async fn a_model_with_its_own_length_and_prompts_works_through_the_v2_profile_only() {
+    let ts = server(Local::new(true));
+    let login = user_with_device(&ts, "mario", "una password lunga").await;
+    let (service, url) = upstream(768).await;
+    service.fixed_length.store(true, Ordering::SeqCst);
+    let mut settings = remote_settings(&url);
+    settings["dimensions"] = json!(768);
+    settings["query_template"] = json!("query: {text}");
+    settings["document_template"] = json!("passage: {title}. {text}");
+    let saved = admin(&ts, "PUT", Some(settings.clone())).await;
+    assert_eq!(saved.status, 200, "{}", saved.text);
+    assert_eq!(saved.body["active"], json!({"model": REMOTE_MODEL, "dimensions": 768, "v1": false}));
+    assert_eq!((&saved.body["query_template"], &saved.body["dimensions"]), (&json!("query: {text}"), &json!(768)));
+
+    let declared = health(&ts, &login.device_key).await;
+    assert!(declared.body["embedding"].is_null(), "nessun profilo v1: {}", declared.text);
+    let profile = declared.body["embedding_profile"].clone();
+    assert_eq!(
+        (&profile["version"], &profile["dimensions"], &profile["inputs"], &profile["state"], &profile["model"]),
+        (&json!(2), &json!(768), &json!(["text"]), &json!("ready"), &json!(REMOTE_MODEL))
+    );
+    assert!(profile["space_id"].as_str().unwrap().starts_with(&format!("{REMOTE_MODEL}@768+")), "{profile}");
+
+    // I prompt li mette il server, una volta, secondo il ruolo; il parametro rifiutato non parte più.
+    for (role, sent) in [("query", "query: il testo"), ("document", "passage: Il titolo. il testo")] {
+        let answer = embed_v2(&ts, &login.device_key, &profile, role).await;
+        assert_eq!(answer.status, 200, "{}", answer.text);
+        assert_eq!((&answer.body["profile_id"], &answer.body["space_id"]), (&profile["profile_id"], &profile["space_id"]));
+        assert_eq!(answer.body["data"][0]["embedding"].as_array().unwrap().len(), 768);
+        let last = service.seen.lock().unwrap().last().cloned().unwrap().1;
+        assert_eq!((&last["input"], &last["dimensions"]), (&json!([sent]), &Value::Null));
+    }
+    let auth = bearer(&login.device_key);
+    let image = request_raw(&ts.public, "POST", "/qamille/v2/embeddings/image", Some(b"un'immagine".to_vec()), loopback(), &[("authorization", auth.as_str()), ("x-qamille-embedding-profile", profile["profile_id"].as_str().unwrap())]).await;
+    assert_eq!((image.status.as_u16(), image.code()), (422, Some("document_unreadable")), "{}", image.text);
+
+    // Il contratto v1: un errore riconoscibile, nessuna chiamata al servizio.
+    let calls = service.seen.lock().unwrap().len();
+    let old = embed(&ts, &login.device_key, &["uno"]).await;
+    assert_eq!((old.status.as_u16(), old.code()), (503, Some("model_missing")), "{}", old.text);
+    assert_eq!(service.seen.lock().unwrap().len(), calls);
+
+    // Un riavvio riparte con lo stesso profilo.
+    let restarted = ts_server(&ts).with_compute(Local::new(true), Arc::new(Speech), 1);
+    let ts = rebuild(restarted, ts);
+    assert_eq!(health(&ts, &login.device_key).await.body["embedding_profile"], profile);
+    // Senza i prompt, un altro spazio, anche se i valori sono tanti quanti prima.
+    for field in ["query_template", "document_template"] {
+        settings.as_object_mut().unwrap().remove(field);
+    }
+    assert_eq!(admin(&ts, "PUT", Some(settings)).await.status, 200);
+    let plain = health(&ts, &login.device_key).await.body["embedding_profile"].clone();
+    assert_eq!(plain["space_id"], format!("{REMOTE_MODEL}@768"));
+    let changed = embed_v2(&ts, &login.device_key, &profile, "document").await;
+    assert_eq!((changed.status.as_u16(), changed.code()), (409, Some("embedding_profile_changed")), "{}", changed.text);
+}
+
+/// E2: lo stesso nome e la stessa lunghezza con altri vettori è un altro spazio; un altro
+/// indirizzo con gli stessi vettori no.
+#[tokio::test]
+async fn the_space_follows_the_vectors_and_not_the_address() {
+    let ts = server(Local::new(true));
+    let login = user_with_device(&ts, "mario", "una password lunga").await;
+    let (_first, url) = upstream(DIM).await;
+    let (second, other_url) = upstream(DIM).await;
+    assert_eq!(admin(&ts, "PUT", Some(remote_settings(&url))).await.status, 200);
+    let before = health(&ts, &login.device_key).await.body["embedding_profile"].clone();
+    // Con 256 valori e i prompt di sempre lo spazio è l'identità che le app hanno già nei loro file.
+    assert_eq!(before["space_id"], format!("{REMOTE_MODEL}@256"));
+    assert_eq!(admin(&ts, "PUT", Some(remote_settings(&other_url))).await.status, 200);
+    assert_eq!(health(&ts, &login.device_key).await.body["embedding_profile"], before);
+    second.other_vectors.store(true, Ordering::SeqCst);
+    assert_eq!(admin(&ts, "PUT", Some(remote_settings(&other_url))).await.status, 200);
+    let after = health(&ts, &login.device_key).await.body["embedding_profile"].clone();
+    assert_eq!((&after["space_id"], &after["dimensions"]), (&json!(format!("{REMOTE_MODEL}#1@256")), &before["dimensions"]));
+    assert_ne!(after["profile_id"], before["profile_id"]);
+}
+
+/// E4: il modello cambia mentre il servizio calcola. La risposta non porta vettori di un profilo
+/// che non è più quello in uso, e la pausa del contratto v1 non ferma chi ha il profilo nuovo.
+#[tokio::test]
+async fn a_change_during_the_work_answers_409_and_the_new_profile_works_at_once() {
+    let ts = server_with_pause(Local::new(true), 60);
+    let login = user_with_device(&ts, "mario", "una password lunga").await;
+    let (service, url) = upstream(DIM).await;
+    assert_eq!(admin(&ts, "PUT", Some(remote_settings(&url))).await.status, 200);
+    let profile = health(&ts, &login.device_key).await.body["embedding_profile"].clone();
+    assert_eq!(embed_v2(&ts, &login.device_key, &profile, "document").await.status, 200, "durante la pausa del v1");
+    service.slow.store(true, Ordering::SeqCst);
+    let (answer, reset) = tokio::join!(embed_v2(&ts, &login.device_key, &profile, "document"), async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        admin(&ts, "DELETE", None).await
+    });
+    assert_eq!(reset.status, 200, "{}", reset.text);
+    assert_eq!((answer.status.as_u16(), answer.code()), (409, Some("embedding_profile_changed")), "{}", answer.text);
+    assert!(answer.body["data"].is_null());
+    let local = health(&ts, &login.device_key).await.body["embedding_profile"].clone();
+    assert_eq!((&local["space_id"], &local["inputs"]), (&json!("embeddinggemma-2@256"), &json!(["text", "image"])));
+    assert_eq!(embed_v2(&ts, &login.device_key, &local, "query").await.status, 200);
+    let text = post_v2(&ts, &login.device_key, "/qamille/v2/chunks", json!({"profile_id": local["profile_id"], "title": "", "text": "un testo"})).await;
+    assert_eq!((&text.body["ranges"], &text.body["chunker_id"]), (&json!([[0, 8]]), &local["chunker_id"]), "{}", text.text);
+    let stale = post_v2(&ts, &login.device_key, "/qamille/v2/chunks", json!({"profile_id": profile["profile_id"], "text": "un testo"})).await;
+    assert_eq!(stale.status, 409, "{}", stale.text);
+}
+
+#[tokio::test]
+async fn a_length_the_service_does_not_return_is_refused() {
+    let ts = server(Local::new(true));
+    let (_service, url) = upstream(DIM).await;
+    for (field, value) in [("dimensions", json!(768)), ("dimensions", json!(0)), ("dimensions", json!(100_000)), ("query_template", json!("domanda"))] {
+        let mut settings = remote_settings(&url);
+        settings[field] = value;
+        let refused = admin(&ts, "PUT", Some(settings)).await;
+        assert_eq!(refused.status, 400, "{field}: {}", refused.text);
+        assert!(!settings_file(&ts).exists());
+    }
 }

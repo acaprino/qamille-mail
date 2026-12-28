@@ -1,5 +1,6 @@
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
+import { settled } from './support/composer.mjs';
 import { openAllGroups } from './support/groups.mjs';
 const native = process.env.QAMILLE_CDP;
 const browser = native
@@ -210,7 +211,9 @@ try {
   });
   await step('Undo Send reopens the complete draft before delivery', async () => {
     await page.getByRole('button', { name: /^New message/ }).click();
-    await page.getByRole('combobox', { name: 'To', exact: true }).fill('sample@example.com');
+    const to = page.getByRole('combobox', { name: 'To', exact: true });
+    await to.fill('sample@example.com');
+    await settled(to);
     await page.getByRole('textbox', { name: 'Subject', exact: true }).fill('Undo send check');
     await page.getByRole('textbox', { name: 'Message body' }).fill('Keep this full draft.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();

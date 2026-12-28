@@ -17,10 +17,11 @@ import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarPager, ToolbarSeparator, T
 import { MessageAttachments, MessageBody } from './MessageContent';
 import AttachmentPanel from './AttachmentPanel';
 import AddFromMail from './contacts/AddFromMail';
+import ConversationSummary from './ConversationSummary';
 import PecStatus from './PecStatus';
 import Recipients, { Address } from './RecipientLine';
 import type { PersonIndex } from '../lib/people';
-import { canArchive } from '../lib/row-menu';
+import { canArchive, canMakeRule } from '../lib/row-menu';
 import { call, errorText, fullDate } from '../lib/api';
 import { categoryLabel, fixedBackendText, folderLabel, tr } from '../lib/i18n';
 import { isReceipt } from '../lib/pec';
@@ -47,6 +48,10 @@ export type ReaderProps = {
   outputBusy: boolean;
   printEmail: (id: number, thread: boolean) => void;
   exportEmail: (id: number) => void;
+  /** Shows the original of the message; the focus goes back to `opener`. */
+  showOriginal: (id: number, opener: HTMLElement | null) => void;
+  /** Opens the editor of a rule with the mailbox and the sender of the message; the focus goes back to `opener`. */
+  createRule: (message: Email, opener: HTMLElement | null) => void;
   /** The messages of the conversation; the list shows them, here it only decides the print menu. */
   conversation: Email[];
   dark: boolean;
@@ -61,6 +66,8 @@ export type ReaderProps = {
   pinned?: boolean;
   /** Told when an attachment opens over the message and when it goes: the app's single-key shortcuts wait meanwhile. */
   attachmentShown?: (open: boolean) => void;
+  /** Opens another message, here one that a summary comes from. */
+  openMessage?: (id: number) => void;
 };
 
 const nothing = () => {};
@@ -83,6 +90,8 @@ export default function Reader({
   outputBusy,
   printEmail,
   exportEmail,
+  showOriginal,
+  createRule,
   conversation,
   dark,
   people = noPeople,
@@ -90,6 +99,7 @@ export default function Reader({
   pinned: conversationPinned = false,
   connectMailbox,
   attachmentShown,
+  openMessage = nothing,
 }: ReaderProps) {
   // The message on screen now, for answers that arrive after it may have changed.
   const current = useRef(email);
@@ -149,6 +159,7 @@ export default function Reader({
     ? tr('Preparazione del riassunto…', 'Preparing summary…')
     : showSummary ? tr('Nascondi riassunto', 'Hide summary') : tr('Riassumi con l’IA', 'Summarize with AI');
   const summaryButton = useRef<HTMLButtonElement>(null);
+  const moreActions = useRef<HTMLButtonElement>(null);
   const focusSummary = useRef(false);
   const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
   const attachmentOpen = !!previewAttachment;
@@ -235,6 +246,17 @@ export default function Reader({
       disabled: outputBusy,
       onSelect: () => exportEmail(shown.id),
     });
+    commands.push({
+      value: 'original',
+      label: tr('Mostra originale', 'Show original'),
+      onSelect: () => showOriginal(shown.id, moreActions.current),
+    });
+    if (canMakeRule(shown.folder))
+      commands.push({
+        value: 'rule',
+        label: tr('Crea regola…', 'Create rule…'),
+        onSelect: () => createRule(shown, moreActions.current),
+      });
     const state = { group: 'state', disabled: locked, title: whyLocked || undefined };
     if (shown.folder !== 'Inbox')
       commands.push({
@@ -485,7 +507,7 @@ export default function Reader({
                     open={menu}
                     onOpenChange={setMenu}
                     label={tr('Azioni sul messaggio', 'Message actions')}
-                    trigger={<ToolbarButton label={tr('Altre azioni sul messaggio', 'More message actions')} icon={<Icon name="more" size={16} />} />}
+                    trigger={<ToolbarButton ref={moreActions} label={tr('Altre azioni sul messaggio', 'More message actions')} icon={<Icon name="more" size={16} />} />}
                     items={messageCommands(email)}
                   />
                 </Cluster>
@@ -626,6 +648,7 @@ export default function Reader({
                   <Text as="p" pre selectable>{fixedBackendText(summary)}</Text>
                 </Card>
               )}
+              <ConversationSummary key={`conversation-${email.id}`} emailId={email.id} open={openMessage} />
               <MessageBody email={email} dark={dark} notify={notify} />
               <MessageAttachments files={email.attachments} currentId={previewAttachment?.id} onOpen={toggleAttachment} />
             </Column>

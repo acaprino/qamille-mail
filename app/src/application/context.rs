@@ -38,24 +38,6 @@ impl ServiceContext {
         self.repository.read_shared()
     }
     pub fn update<T>(&self, operation: impl FnOnce(&mut Store) -> AppResult<T>) -> AppResult<T> {
-        self.run_update(None, operation)
-    }
-    /// `update` for an operation that changes no message except those whose id
-    /// is in `emails` (see `StoreRepository::transaction_on_emails`): a
-    /// single-message action then neither copies nor compares the mailbox.
-    /// Debug builds panic when the operation changes another message.
-    pub fn update_emails<T>(
-        &self,
-        emails: &[u64],
-        operation: impl FnOnce(&mut Store) -> AppResult<T>,
-    ) -> AppResult<T> {
-        self.run_update(Some(emails), operation)
-    }
-    fn run_update<T>(
-        &self,
-        emails: Option<&[u64]>,
-        operation: impl FnOnce(&mut Store) -> AppResult<T>,
-    ) -> AppResult<T> {
         // Maintenance (reconcile_storage, cache cleanup) is a background job of
         // its own — `application::maintenance::MaintenanceService`, ADR-0007
         // decision 2. No user write runs it in line, neither before nor after
@@ -78,10 +60,7 @@ impl ServiceContext {
             result = Some(operation(store)?);
             Ok(())
         };
-        match emails {
-            Some(emails) => self.repository.transaction_on_emails(emails, &mut attempt)?,
-            None => self.repository.transaction(&mut attempt)?,
-        }
+        self.repository.transaction(&mut attempt)?;
         result.ok_or_else(|| AppError::storage("Repository did not execute the transaction"))
     }
     /// Like `update`, and the only way a writer announces UI events: the closure
@@ -93,17 +72,6 @@ impl ServiceContext {
         operation: impl FnOnce(&mut Store) -> AppResult<(T, Vec<AppEvent>)>,
     ) -> AppResult<T> {
         let (value, events) = self.update(operation)?;
-        self.emit_all(events);
-        Ok(value)
-    }
-    /// `update_with_events` for an operation that changes no message except
-    /// those in `emails` (see `update_emails`).
-    pub fn update_emails_with_events<T>(
-        &self,
-        emails: &[u64],
-        operation: impl FnOnce(&mut Store) -> AppResult<(T, Vec<AppEvent>)>,
-    ) -> AppResult<T> {
-        let (value, events) = self.update_emails(emails, operation)?;
         self.emit_all(events);
         Ok(value)
     }

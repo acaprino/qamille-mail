@@ -2,10 +2,12 @@
 use super::files;
 use crate::application::{
     AppError, AppResult, ServiceContext,
+    answer_mail::confirmed,
     drafts::DraftService,
-    mail::{ExportFormat, MailQuery, MailService},
+    mail::{EmailSummary, ExportFormat, MailPage, MailQuery, MailService},
     ports::AssistantGateway,
 };
+use crate::domain::{emails::Parts, glance::mark};
 use crate::domain::activity::{ActivityKind, ActivitySource, LOGGED_MAIL_ACTIONS, NewActivity};
 use crate::domain::meeting::*;
 use crate::infrastructure::portable_files;
@@ -539,47 +541,82 @@ fn hash(v: &Value) -> String {
         Sha256::digest(serde_json::to_vec(v).unwrap_or_default())
     )
 }
+fn page_limit(a: &Value) -> usize {
+    a["limit"].as_u64().or_else(|| a["page_size"].as_u64()).unwrap_or(20).clamp(1, 100) as usize
+}
+fn page_offset(a: &Value, limit: usize) -> usize {
+    let before = a["page"].as_u64().unwrap_or(1).max(1) - 1;
+    before.saturating_mul(limit as u64).min(usize::MAX as u64) as usize
+}
+fn cursor_expired() -> AppError {
+    AppError::new("cursor_expired", "The result set or query changed. Restart from its first page")
+}
+/// A page of a folder. Only its own messages are read: its cursor says where it ended, not everything the
+/// list held.
+fn folder_page(a: &Value, list: impl Fn(usize, usize, Option<String>) -> AppResult<MailPage>) -> AppResult<Value> {
+    let limit = page_limit(a);
+    let found = match arg(a, "cursor") {
+        Some(cursor) => {
+            let cursor = cursor.strip_prefix("v2:").ok_or_else(cursor_expired)?;
+            list(0, limit, Some(cursor.into())).map_err(|e| if e.code == "list_changed" { cursor_expired() } else { e })?
+        }
+        None => {
+            let offset = page_offset(a, limit);
+            let found = list(offset, limit, None)?;
+            if offset > found.total {
+                return Err(AppError::validation("Cursor is beyond the result set"));
+            }
+            found
+        }
+    };
+    let next = found.cursor.map(|cursor| format!("v2:{cursor}"));
+    let items: Vec<Value> = found.items.into_iter().map(mail_row).collect();
+    Ok(output(json!({"items":items,"total":found.total,"total_kind":"exact","has_more":next.is_some(),"next_cursor":next})))
+}
+/// Which text a row stands for is the app's own business: it can change while mail is indexed, and would
+/// expire the cursor of a list that is still the same.
+fn mail_row(row: EmailSummary) -> Value {
+    let mut row = serde_json::to_value(row).unwrap_or(Value::Null);
+    if let Some(row) = row.as_object_mut() {
+        row.remove("revision");
+        row.remove("members_revision");
+    }
+    row
+}
 fn page(items: Vec<Value>, a: &Value, scope: &str) -> AppResult<Value> {
+    page_of(a, scope, |offset, limit| {
+        let (total, all) = (items.len(), json!(items));
+        Ok((items.into_iter().skip(offset).take(limit).collect(), total, all))
+    })
+}
+/// The page that `a` asks for. `rows` gives the rows from an offset, how many there are in all, and what
+/// tells their list from another one: a cursor lives as long as that stays the same.
+fn page_of(a: &Value, scope: &str, rows: impl FnOnce(usize, usize) -> AppResult<(Vec<Value>, usize, Value)>) -> AppResult<Value> {
+    let limit = page_limit(a);
+    let (offset, known) = match arg(a, "cursor") {
+        Some(cursor) => {
+            let (offset, known) = cursor.strip_prefix("v1:").and_then(|cursor| cursor.split_once(':')).ok_or_else(cursor_expired)?;
+            (offset.parse::<usize>().map_err(|_| cursor_expired())?, Some(known))
+        }
+        None => (page_offset(a, limit), None),
+    };
+    let (items, total, list) = rows(offset, limit)?;
     let mut q = a.clone();
     if let Some(m) = q.as_object_mut() {
         for k in ["cursor", "page", "page_size", "limit"] {
             m.remove(k);
         }
     }
-    let fingerprint = hash(&json!([scope, q, items]));
-    let limit = a["limit"]
-        .as_u64()
-        .or_else(|| a["page_size"].as_u64())
-        .unwrap_or(20)
-        .clamp(1, 100) as usize;
-    let offset = if let Some(cursor) = arg(a, "cursor") {
-        let parts: Vec<_> = cursor.split(':').collect();
-        if parts.len() != 3 || parts[0] != "v1" || parts[2] != fingerprint {
-            return Err(AppError::new(
-                "cursor_expired",
-                "The result set or query changed. Restart from its first page",
-            ));
-        }
-        parts[1]
-            .parse::<usize>()
-            .map_err(|_| AppError::validation("Invalid cursor"))?
-    } else {
-        a["page"]
-            .as_u64()
-            .unwrap_or(1)
-            .max(1)
-            .saturating_sub(1)
-            .saturating_mul(limit as u64)
-            .min(usize::MAX as u64) as usize
-    };
-    let total = items.len();
+    let fingerprint = hash(&json!([scope, q, list]));
+    if known.is_some_and(|known| known != fingerprint) {
+        return Err(cursor_expired());
+    }
     if offset > total {
         return Err(AppError::validation("Cursor is beyond the result set"));
     }
     let next = offset.saturating_add(limit);
-    let selected: Vec<_> = items.into_iter().skip(offset).take(limit).collect();
     Ok(output(
-        json!({"items":selected,"total":total,"total_kind":"exact","has_more":next<total,"next_cursor":(next<total).then(||format!("v1:{next}:{fingerprint}"))}),
+        json!({"items":items,"total":total,"total_kind":"exact","has_more":next<total,"next_cursor":(next<total).then(||format!("v1:{next}:{fingerprint}"))}),
     ))
 }
 fn text_page(text: &str, a: &Value) -> AppResult<Value> {
@@ -687,7 +724,11 @@ fn mail(context: Arc<ServiceContext>) -> AppResult<MailService> {
         .lock()
         .map_err(|_| AppError::storage("Mail runtime unavailable"))?;
     Ok(c.entry(key)
-        .or_insert_with(|| (context.clone(), MailService::new(context)))
+        .or_insert_with(|| {
+            // An assistant finds the words that the app finds, also those of a text that is only on the server.
+            let index = crate::infrastructure::gateways::LocalSearch::new(context.compute.clone());
+            (context.clone(), MailService::new(context).with_search_index(Arc::new(index)))
+        })
         .1
         .clone())
 }
@@ -712,7 +753,7 @@ pub(super) fn call_with_file_lease(
       "get_server_info"=>{let store=context.read()?;Ok(output(json!({"name":"qamille","version":env!("CARGO_PKG_VERSION"),"protocol_versions":["2026-07-28","2025-11-25","2025-06-18"],"accounts":store.accounts.len(),"regional":context.clock.regional(&store.settings),"access":store.settings.mcp_access.label(),"recording_available":false})))},
       "list_accounts"|"get_account_status"=>{let store=context.read()?;let requested=account(a)?;if name=="get_account_status"&&requested.is_none(){return Err(AppError::validation("account_id required"));}let data:Vec<_>=store.accounts.iter().filter(|v|requested.is_none_or(|id|id==v.id)).map(|v|{let capabilities=context.mail.capabilities(v);json!({"id":v.id,"name":v.name,"email":v.email,"provider_id":capabilities.provider_id,"last_sync":v.last_sync,"offline_complete":v.offline_sync_complete,"offline_error":v.offline_sync_error,"capabilities":capabilities,"access":store.settings.mcp_access.label()})}).collect();if name=="get_account_status"&&data.is_empty(){return Err(AppError::missing("Account"));}page(data,a,name)}
       "sync_accounts"=>{let store=context.read()?;let requested=account(a)?;if requested.is_some_and(|id|store.account(id).is_none()){return Err(AppError::missing("Account"));}let results:Vec<_>=store.accounts.iter().filter(|v|requested.is_none_or(|id|id==v.id)).map(|v|match mail.sync_account(v.id){Ok(report)=>json!({"account_id":v.id,"status":"completed","report":report}),Err(e)=>json!({"account_id":v.id,"status":"failed","error":e})}).collect();Ok(output(json!({"items":results})))}
-      "list_folders"=>{let store=context.read()?;let requested=account(a)?;let mut counts=BTreeMap::<(u32,String),(usize,usize)>::new();for e in store.emails.iter().filter(|e|requested.is_none_or(|id|id==e.account_id)){let n=counts.entry((e.account_id,e.folder.clone())).or_default();n.0+=1;if !e.read{n.1+=1;}}page(counts.into_iter().map(|((id,name),(count,unread))|json!({"account_id":id,"name":name,"count":count,"unread":unread,"coverage":"local_observed"})).collect(),a,name)}
+      "list_folders"=>{let store=context.read()?;let requested=account(a)?;let mut counts=BTreeMap::<(u32,String),(usize,usize)>::new();store.emails.glances(requested,|e|{let n=counts.entry((e.account_id,e.folder.to_owned())).or_default();n.0+=1;if !e.has(mark::READ){n.1+=1;}})?;page(counts.into_iter().map(|((id,name),(count,unread))|json!({"account_id":id,"name":name,"count":count,"unread":unread,"coverage":"local_observed"})).collect(),a,name)}
       "list_labels"=>list_labels(context.clone(),a),
       "manage_label"=>manage_label(&context,a),
       "search_contacts"|"list_address_books"|"get_contact"|"find_duplicates"|"create_contact"|"update_contact"|"link_contacts"=>{let v=super::contacts::call(&context,name,a)?;match v.get("rows").and_then(|r|r.as_array()).cloned(){Some(rows)=>page(rows,a,name),None=>Ok(output(v["one"].clone()))}}
@@ -720,11 +761,11 @@ pub(super) fn call_with_file_lease(
       "save_signature"=>save_signature(context.clone(),a),
       "delete_signature"=>{let id=number(a,"id")?;context.update(|store|{let v=store.signatures.iter().find(|v|v.id==id).ok_or_else(||AppError::missing("Signature"))?;if v.modified.max(0) as u64!=revision(a)?{return Err(AppError::new("revision_conflict","Signature changed"));}store.remove_signature(id);Ok(())})?;Ok(output(json!({"id":id,"deleted":true})))}
       "list_emails"|"search_emails"=>search_mail(context.clone(), &mail, name, a),
-      "semantic_search" => semantic_mail(&context, &mail, a),
+      "semantic_search" => semantic_mail(&context, a),
       "read_email"=>read_email(&mail, a),
       "read_thread"=>{let id=number(a,"id")?;check_email_account(&mail.read(id)?,a)?;let members=if arg(a,"scope")==Some("local"){mail.conversation(id)?}else{mail.thread(id)?};page(members.into_iter().map(|e|json!({"id":e.id,"account_id":e.account_id,"date":e.date,"subject":e.subject,"from":e.from_addr,"snippet":e.snippet(500),"body_available":!e.remote_only})).collect(),a,name)}
       "list_attachments"|"read_attachment"|"download_attachment"=>{let id=number(a,"email_id")?;let email=mail.read(id)?;check_email_account(&email,a)?;if name=="list_attachments"{return page(email.attachments.into_iter().map(|v|serde_json::to_value(v).unwrap_or(Value::Null)).collect(),a,name);}let aid=number(a,"attachment_id")?;if name=="read_attachment"{return Ok(output(text_page(&mail.attachment_text(id,aid)?,a)?));}let document=mail.attachment_document(id,aid)?;Ok(output(files::write_scoped(&document.name,"application/octet-stream",&document.bytes,&[email.account_id])?))}
-      "export_emails"=>{let selected=ids(a)?;for id in &selected{check_email_account(&mail.read(*id)?,a)?;}let f=match required(a,"format")?{"eml"=>ExportFormat::Eml,"mbox"=>ExportFormat::Mbox,_=>return Err(AppError::validation("Use eml or mbox"))};let e=mail.export(&selected,f)?;let accounts:Vec<_>=context.read()?.emails.iter().filter(|e|selected.contains(&e.id)).map(|e|e.account_id).collect();let mut v=files::write_scoped(&e.filename,"application/octet-stream",&e.bytes,&accounts)?;v["count"]=json!(e.count);Ok(output(v))}
+      "export_emails"=>{let selected=ids(a)?;for id in &selected{check_email_account(&mail.read(*id)?,a)?;}let f=match required(a,"format")?{"eml"=>ExportFormat::Eml,"mbox"=>ExportFormat::Mbox,_=>return Err(AppError::validation("Use eml or mbox"))};let e=mail.export(&selected,f)?;let accounts:Vec<_>=context.read()?.emails.pick(&selected,Parts::Heads)?.iter().map(|e|e.account_id).collect();let mut v=files::write_scoped(&e.filename,"application/octet-stream",&e.bytes,&accounts)?;v["count"]=json!(e.count);Ok(output(v))}
       "email_action"=>{let action=required(a,"action")?;if !crate::actions::ACTIONS.contains(&action){return Err(AppError::validation("Unknown email action"));}let mut selected=ids(a)?;for id in selected.clone(){let email=mail.read(id)?;check_email_account(&email,a)?;if arg(a,"scope")==Some("thread"){selected.extend(mail.conversation(id)?.into_iter().map(|e|e.id));}}selected.sort_unstable();selected.dedup();if selected.len()>100{return Err(AppError::validation("Expanded conversation exceeds 100 messages"));}let mut results=Vec::new();let mut succeeded=Vec::new();for id in selected{let info=mail.read(id).ok().map(|e|(e.account_id,e.subject.clone()));match mail.act(id,action,arg(a,"value")){Ok(())=>{if let Some((account,subject))=info{succeeded.push((id,account,subject));}results.push(json!({"id":id,"status":"succeeded"}))}Err(e)=>results.push(json!({"id":id,"status":"failed","error":e}))}}if let Some(entry)=assistant_mail_activity(action,&succeeded){crate::application::activity::record(&context,entry);}Ok(output(json!({"items":results})))}
       "undo_operation"=>{let undo=crate::application::undo::UndoService::new(context.clone(),mail,drafts);Ok(output(encode(undo.undo(number(a,"id")?)?)?))}
       "list_drafts"=>{let requested=account(a)?;page(drafts.list()?.into_iter().filter(|d|requested.is_none_or(|id|id==d.account_id)).map(|d|json!({"id":d.id,"account_id":d.account_id,"to":d.to,"subject":d.subject,"revision":d.updated,"send_at":d.send_at,"remote_id":d.remote_id,"attachment_count":d.attachments.len()})).collect(),a,name)},
@@ -750,31 +791,35 @@ fn check_email_account(e: &crate::model::Email, a: &Value) -> AppResult<()> {
         Ok(())
     }
 }
-fn semantic_workspace(mut store: Store, requested: Option<u32>) -> AppResult<Store> {
+fn semantic_workspace(mut shared: Arc<Store>, requested: Option<u32>) -> AppResult<Arc<Store>> {
     if let Some(id) = requested {
-        if store.account(id).is_none() {
+        if shared.account(id).is_none() {
             return Err(AppError::missing("Account"));
         }
+        let store = Arc::make_mut(&mut shared);
         store.accounts.retain(|account| account.id == id);
-        store.emails.retain(|email| email.account_id == id);
+        store.emails.restrict(&[id]);
     }
-    Ok(store)
+    Ok(shared)
 }
 
-fn semantic_mail(context: &ServiceContext, mail: &MailService, args: &Value) -> AppResult<Value> {
-    let store = semantic_workspace(context.read()?, account(args)?)?;
+fn semantic_mail(context: &ServiceContext, args: &Value) -> AppResult<Value> {
+    let requested = account(args)?;
+    let store = semantic_workspace(context.repository.read_pinned()?, requested)?;
+    let query = crate::infrastructure::search_support::parse(&store, required(args, "query")?, None, context.clock.now()).map_err(AppError::validation)?;
     let gateway = crate::infrastructure::gateways::LocalSearch::new(context.compute.clone());
-    let (hits, unavailable) = gateway.search_reported(&store, required(args, "query")?, 100)?;
-    let mut rows = Vec::with_capacity(hits.len());
-    for hit in hits {
-        let current = mail.read(hit.email_id)?;
-        let passage = hit.passage;
-        rows.push(json!({"attachment":hit.attachment,"email_id":current.id,"account_id":current.account_id,"subject":current.subject,
-            "score":hit.score,"source_verified":!passage.is_empty(),"passage":passage}));
-    }
+    let report = gateway.search_reported(&store, &query, 100)?;
+    // The search asked a server meanwhile: only what this profile may still see, as it was searched.
+    let now = semantic_workspace(context.repository.read_pinned()?, requested)?;
+    let rows = confirmed(report.hits, &query, &store.emails, &now.emails)?
+        .into_iter()
+        .map(|(hit, current)| json!({"attachment":hit.attachment,"email_id":current.id,"account_id":current.account_id,"subject":current.subject,
+            "score":hit.score,"source_verified":!hit.passage.is_empty(),"passage":hit.passage}))
+        .collect();
     let mut result = page(rows, args, "semantic_search")?;
     result["meta"]["coverage"] = json!("indexed_content_only");
-    if let Some(error) = unavailable {
+    result["meta"]["searched"] = json!(report.coverage);
+    if let Some(error) = report.missing {
         result["meta"]["semantic"] = json!(if error.code == crate::application::compute::INDEX_UNREADABLE { "partial" } else { "unavailable" });
         result["meta"]["notice"] = json!(crate::application::compute::mcp_semantic_notice(error.code));
     }
@@ -842,40 +887,31 @@ fn search_mail(
     } else {
         None
     };
-    let mut offset = 0;
-    let mut items = Vec::new();
-    let info;
-    loop {
-        let result = mail.list(MailQuery {
+    let list = |offset: usize, limit: usize, cursor: Option<String>| {
+        mail.list(MailQuery {
             folder: arg(a, "folder").unwrap_or("Inbox").into(),
             account_id: requested,
             search: query.clone(),
             offset,
-            limit: 100,
+            limit,
             threads: a["threads"].as_bool().unwrap_or(false),
             sort: arg(a, "sort").unwrap_or("date_desc").into(),
-        })?;
-        items.extend(result.items.into_iter().map(|e| {
-            let mut row = serde_json::to_value(e).unwrap_or(Value::Null);
-            // Which text a row stands for is the app's own business: it can change while mail is indexed, and
-            // would expire the cursor of a list that is still the same.
-            if let Some(row) = row.as_object_mut() {
-                row.remove("revision");
-                row.remove("members_revision");
-            }
-            row
-        }));
-        if let Some(next) = result.next_offset {
-            offset = next;
-        } else {
-            info = result.search;
-            break;
-        }
-    }
+            cursor,
+        })
+    };
+    let mut info = None;
+    let mut result = if query.trim().is_empty() {
+        folder_page(a, list)?
+    } else {
+        page_of(a, name, |offset, limit| {
+            let page = list(offset, limit, None)?;
+            info = page.search;
+            Ok((page.items.into_iter().map(mail_row).collect(), page.total, json!(page.results)))
+        })?
+    };
     let complete = info.as_ref().is_some_and(|v| v.coverage == "complete")
         && (scope == "local" || incapable.is_empty())
         && remote.as_ref().is_none_or(|r| r.errors.is_empty());
-    let mut result = page(items, a, name)?;
     result["meta"]["scope"] = json!(scope);
     result["meta"]["coverage"] = json!(if complete {
         "complete_for_scope"
@@ -950,14 +986,10 @@ fn list_labels(context: Arc<ServiceContext>, a: &Value) -> AppResult<Value> {
         return Ok(result);
     }
     let mut labels = HashSet::new();
-    for e in store
-        .emails
-        .iter()
-        .filter(|e| requested.is_none_or(|id| id == e.account_id))
-    {
-        for l in &e.labels {
-            labels.insert((e.account_id, l.clone()));
-        }
+    for account in store.accounts.iter().filter(|account| requested.is_none_or(|id| id == account.id)) {
+        let mut own = store.emails.clone();
+        own.restrict(&[account.id]);
+        labels.extend(own.labels()?.into_iter().map(|label| (account.id, label)));
     }
     let state = state_read()?;
     for (id, names) in state.labels {
@@ -2064,6 +2096,7 @@ mod tests {
         let mut store = context().read().unwrap();
         store.accounts.push(crate::model::Account { id: 2, ..Default::default() });
         store.emails.push(crate::model::Email { id: 9, account_id: 2, ..Default::default() });
+        let store = Arc::new(store);
         assert!(semantic_workspace(store.clone(), Some(99)).is_err());
         let selected = semantic_workspace(store, Some(2)).unwrap();
         assert_eq!(selected.accounts.len(), 1);

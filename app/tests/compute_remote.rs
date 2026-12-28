@@ -7,19 +7,22 @@
 //! Tests that index write under `QAMILLE_DATA`, which is process-wide: they run inside one test
 //! function; the others never touch the data folder.
 use serde_json::{Value, json};
-use qamille::application::compute::{self, ComputeGateway, codes};
+use qamille::application::compute::{self, ComputeGateway, EmbeddingItem, codes};
 use qamille::application::events::AppEvent;
 use qamille::application::indexing::MailIndexService;
 use qamille::application::indexing_ports::IndexSource;
 use qamille::application::ports::*;
 use qamille::application::{AppResult, ServiceContext};
+use qamille::domain::embedding::{Role, VectorSpace};
 use qamille::domain::indexing::FolderProgress;
 use qamille::domain::model::{Access, Account, AccountKind, ComputeMode, Email, Store};
+use qamille::domain::search::ParsedQuery;
 use qamille::infrastructure::compute_factory::{ComputeFactory, Route};
-use qamille::infrastructure::fake_compute::bag_of_words;
+use qamille::infrastructure::fake_compute::{self, bag_of_words};
 use qamille::infrastructure::gateways::LocalSearch;
 use qamille::infrastructure::http_compute::HttpCompute;
 use qamille::infrastructure::repository::{JsonStoreRepository, MemoryRepository};
+use qamille::infrastructure::vector_index;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read, Write};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -47,7 +50,7 @@ impl ComputeServer {
     fn start(keys: &[&str]) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        let state = Arc::new(Mutex::new(ServerState { keys: keys.iter().map(|k| k.to_string()).collect(), model: compute::EMBEDDING_MODEL_ID.into(), ..Default::default() }));
+        let state = Arc::new(Mutex::new(ServerState { keys: keys.iter().map(|k| k.to_string()).collect(), model: "a-model".into(), ..Default::default() }));
         let shared = state.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
@@ -123,7 +126,7 @@ fn serve(mut stream: std::net::TcpStream, state: &Mutex<ServerState>) {
                     *left -= 1;
                 }
                 let inputs: Vec<String> = body["input"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
-                let data: Vec<Value> = inputs.iter().enumerate().map(|(i, text)| json!({"object": "embedding", "index": i, "embedding": bag_of_words(text)})).collect();
+                let data: Vec<Value> = inputs.iter().enumerate().map(|(i, text)| json!({"object": "embedding", "index": i, "embedding": bag_of_words(text, 256)})).collect();
                 (200, json!({"object": "list", "data": data}))
             }
             _ => (404, json!({"error": {"code": "not_found", "message": "Not found."}})),
@@ -185,6 +188,12 @@ fn factory(repository: Arc<dyn StoreRepository>, vault: Arc<Vault>) -> Arc<Compu
     Arc::new(ComputeFactory::with(repository, vault).with_remote_builder(|source, _ca| Ok(Arc::new(HttpCompute::new(source)) as Arc<dyn ComputeGateway>)))
 }
 
+/// The vector of a question, asked as the search does.
+fn ask(gateway: &dyn ComputeGateway, question: &str) -> AppResult<Vec<f32>> {
+    let profile = gateway.embedding_profile()?;
+    Ok(gateway.embed(&profile, Role::Query, &[EmbeddingItem { title: "", text: question }])?.remove(0))
+}
+
 #[test]
 fn without_consent_or_session_nothing_is_sent() {
     let server = ComputeServer::start(&[KEY]);
@@ -193,14 +202,14 @@ fn without_consent_or_session_nothing_is_sent() {
     // A session, server mode, no consent for its address (INV-10).
     let repository = Arc::new(MemoryRepository::new(remote_store(&server.url, false)));
     let unconsented = factory(repository.clone(), vault.clone());
-    let error = unconsented.current().embed_query("fattura").unwrap_err();
+    let error = ask(&*unconsented.current(), "fattura").unwrap_err();
     assert_eq!(error.code, codes::NOT_CONNECTED);
     assert!(compute::is_transient(error.code), "a pause: nothing to retry until the person signs in");
     assert!(unconsented.current().health().is_err());
     assert!(server.log().is_empty(), "no request without consent: {:?}", server.log());
     // Server mode without a session.
     let empty = factory(Arc::new(MemoryRepository::new(remote_store(&server.url, true))), Arc::new(Vault::default()));
-    assert_eq!(empty.current().chunk_text("a. b").unwrap_err().code, codes::NOT_CONNECTED);
+    assert_eq!(empty.current().chunk_text(&fake_compute::profile("a-model", 256, false), "a. b").unwrap_err().code, codes::NOT_CONNECTED);
     assert!(server.log().is_empty());
 }
 
@@ -213,7 +222,7 @@ fn with_mode_off_nothing_is_sent() {
     store.settings.compute_mode = ComputeMode::Off;
     let factory = factory(Arc::new(MemoryRepository::new(store)), vault);
     assert_eq!(factory.route(), Route::Off);
-    assert_eq!(factory.current().embed_query("x").unwrap_err().code, codes::NOT_CONNECTED);
+    assert_eq!(ask(&*factory.current(), "x").unwrap_err().code, codes::NOT_CONNECTED);
     assert!(server.log().is_empty(), "INV-10: nothing leaves the process: {:?}", server.log());
     assert_eq!(factory.status().route, "off");
 }
@@ -223,7 +232,7 @@ fn mode_server_without_a_session_is_not_connected_and_sends_nothing() {
     let server = ComputeServer::start(&[KEY]);
     let factory = factory(Arc::new(MemoryRepository::new(remote_store(&server.url, true))), Arc::new(Vault::default()));
     assert_eq!(factory.route(), Route::NotConnected);
-    assert_eq!(factory.current().embed_query("x").unwrap_err().code, codes::NOT_CONNECTED);
+    assert_eq!(ask(&*factory.current(), "x").unwrap_err().code, codes::NOT_CONNECTED);
     assert!(server.log().is_empty());
     assert_eq!(factory.status().route, "not_connected");
 }
@@ -241,7 +250,7 @@ fn the_device_key_goes_only_to_the_session_address_and_consent_is_checked_at_eve
     let gateway = factory.routed();
     assert!(gateway.is_remote());
     assert_eq!(gateway.identity(), server.url);
-    assert_eq!(gateway.embed_query("fattura pagata").unwrap().len(), 256);
+    assert_eq!(ask(&*gateway, "fattura pagata").unwrap().len(), 256);
     assert!(gateway.health().unwrap().embedding_ready());
     for (path, auth) in server.log() {
         assert_eq!(auth, format!("Bearer {KEY}"), "{path}");
@@ -255,7 +264,7 @@ fn the_device_key_goes_only_to_the_session_address_and_consent_is_checked_at_eve
         Ok(())
     }).unwrap();
     let before = server.log().len();
-    assert_eq!(pinned.embed_query("x").unwrap_err().code, codes::NOT_CONNECTED);
+    assert_eq!(ask(&*pinned, "x").unwrap_err().code, codes::NOT_CONNECTED);
     assert_eq!(server.log().len(), before);
 }
 
@@ -269,12 +278,12 @@ fn a_401_with_a_session_changed_meanwhile_is_tried_once_with_the_new_one() {
     let factory = factory(repository, vault.clone());
     factory.set_notices(events.clone());
     let gateway = factory.current();
-    gateway.embed_query("prima").unwrap();
+    ask(&*gateway, "prima").unwrap();
     // The window signed in again («Accedi di nuovo»): new key in the vault, old one revoked.
     server.revoke_all();
     server.accept(NEW_KEY);
     vault.set("server-session", &session(&server.url, NEW_KEY)).unwrap();
-    gateway.embed_query("dopo").unwrap();
+    ask(&*gateway, "dopo").unwrap();
     let log = server.log();
     let last: Vec<_> = log.iter().rev().take(2).rev().map(|(_, auth)| auth.as_str()).collect();
     assert_eq!(last, [format!("Bearer {KEY}"), format!("Bearer {NEW_KEY}")]);
@@ -283,7 +292,7 @@ fn a_401_with_a_session_changed_meanwhile_is_tried_once_with_the_new_one() {
     // Revoked with no new session: refused once, said once, the session stays.
     server.revoke_all();
     for _ in 0..3 {
-        let error = factory.current().embed_query("x").unwrap_err();
+        let error = ask(&*factory.current(), "x").unwrap_err();
         assert_eq!(error.code, codes::UNAUTHORIZED);
         assert_eq!(error.message, compute::UNLINKED_MESSAGE);
         assert!(!compute::is_transient(error.code));
@@ -405,9 +414,9 @@ fn indexing_search_model_identity_and_mcp_with_a_remote_server() {
     assert_eq!(server.log().len(), before);
 
     // Search: words only, with the notice of D8 once.
-    let hits = search.search(&after, "Cefalù", 10).unwrap();
+    let hits = search.search(&after, &ParsedQuery::parse(&after, "Cefalù", 0).unwrap(), 10).unwrap().hits;
     assert_eq!(hits.first().map(|h| h.email_id), Some(2));
-    search.search(&after, "fornitore", 10).unwrap();
+    search.search(&after, &ParsedQuery::parse(&after, "fornitore", 0).unwrap(), 10).unwrap().hits;
     assert_eq!(events.notices(compute::SEMANTIC_UNAVAILABLE_MESSAGE), 1);
 
     // The window signs in again: the new session is read at the next step and indexing resumes.
@@ -420,11 +429,11 @@ fn indexing_search_model_identity_and_mcp_with_a_remote_server() {
     assert!(after.emails.iter().all(|e| e.search_index.version == qamille::domain::indexing::VERSION && !e.search_index.semantic_pending), "{:?}", after.emails.iter().map(|e| (e.id, e.search_index.version, e.search_index.semantic_pending)).collect::<Vec<_>>());
     assert_eq!(attempts(&after), [0, 0, 0, 0]);
     assert_eq!(events.notices(compute::UNLINKED_MESSAGE), 1);
-    let hits = search.search(&after, "pagamento ottobre bonifico", 10).unwrap();
+    let hits = search.search(&after, &ParsedQuery::parse(&after, "pagamento ottobre bonifico", 0).unwrap(), 10).unwrap().hits;
     assert_eq!(hits.first().map(|h| h.email_id), Some(1));
-    // Old passage files (before D4) and new ones: the local model, recorded.
-    let identity = qamille::infrastructure::rag_segments::index_identity(&root).unwrap();
-    assert_eq!(identity, compute::EmbeddingIdentity::local());
+    // The index records the space that the server's model stands for.
+    let space = |model: &str| VectorSpace::named(model, 256);
+    assert_eq!(vector_index::confirmed_spaces(&root).unwrap(), [space("a-model")]);
 
     // D4: the server now serves another model. Indexing stops with one notice; search falls back.
     server.state.lock().unwrap().model = "other-model".into();
@@ -442,29 +451,31 @@ fn indexing_search_model_identity_and_mcp_with_a_remote_server() {
     assert_eq!(after.emails[4].search_index.version, 0, "nothing is indexed with another model");
     assert_eq!(events.notices(compute::MODEL_MISMATCH_MESSAGE), 1);
     let status = factory.status();
-    assert_eq!(status.model_mismatch.as_ref().map(|m| m.server.model.as_str()), Some("other-model"));
+    assert_eq!(status.model_mismatch.as_ref().map(|m| m.server.as_str()), Some("other-model@256"));
     assert_eq!(status.search.as_ref().map(|m| m.state.as_str()), Some("ready"));
     assert_eq!(status.transcription.as_ref().map(|m| m.percent), Some(Some(40)));
     assert_eq!(status.assistant, None, "not one of the server's own models");
     let before = server.log().iter().filter(|(path, _)| path == "/v1/embeddings").count();
-    let hits = search.search(&after, "Cefalù", 10).unwrap();
+    let hits = search.search(&after, &ParsedQuery::parse(&after, "Cefalù", 0).unwrap(), 10).unwrap().hits;
     assert_eq!(hits.first().map(|h| h.email_id), Some(2), "words only");
     assert_eq!(server.log().iter().filter(|(path, _)| path == "/v1/embeddings").count(), before, "no query vector of another model");
     clock.0.fetch_add(61, Ordering::SeqCst);
     assert!(indexer.step().unwrap());
     assert_eq!(events.notices(compute::MODEL_MISMATCH_MESSAGE), 1, "said once");
 
-    // «Reindex»: the vectors go, every message is embedded again with the server's model.
+    // «Reindex»: every message is embedded again with the server's model, and keeps the vectors
+    // it had until then.
+    assert_eq!(indexer.status().unwrap()[0].vectors.ready, 4);
     indexer.reindex_vectors().unwrap();
-    assert!(qamille::infrastructure::rag_segments::index_identity(&root).is_none());
+    let vectors = indexer.status().unwrap()[0].vectors;
+    assert_eq!((vectors.ready, vectors.other_space, vectors.unreadable), (0, 4, false));
     while indexer.step().unwrap() {}
     let after = repository.read().unwrap();
     assert!(after.emails.iter().all(|e| e.search_index.version == qamille::domain::indexing::VERSION && !e.search_index.semantic_pending));
     assert_eq!(attempts(&after), [0, 0, 0, 0, 0]);
-    let identity = qamille::infrastructure::rag_segments::index_identity(&root).unwrap();
-    assert_eq!(identity.model, "other-model");
-    assert_eq!(identity.dimensions, 256);
-    assert_eq!(identity.quantization, "q4f16");
+    assert_eq!(vector_index::confirmed_spaces(&root).unwrap(), [space("other-model")]);
+    let vectors = indexer.status().unwrap()[0].vectors;
+    assert_eq!((vectors.ready, vectors.other_space), (5, 0));
     // MCP with the session revoked (last: the MCP process may move the store to its database):
     // lexical results and the words of A11; the vault is only read.
     server.revoke_all();
@@ -528,7 +539,7 @@ fn the_certificate_authority_goes_only_with_its_own_address_and_names_the_gatewa
         seen.lock().unwrap().push(ca.map(str::to_owned));
         Ok(Arc::new(HttpCompute::new(source)) as Arc<dyn ComputeGateway>)
     }));
-    factory.current().embed_query("x").unwrap();
+    ask(&*factory.current(), "x").unwrap();
     assert_eq!(built.lock().unwrap().as_slice(), [None], "the old authority never covers the new address");
     // The authority saved for this address: a gateway of its own, built with it.
     repository.transaction(&mut |store| {
@@ -553,18 +564,18 @@ fn a_401_does_not_move_a_gateway_to_another_server() {
     let factory = factory(Arc::new(MemoryRepository::new(store)), vault.clone());
     factory.set_notices(events.clone());
     let gateway = factory.current();
-    gateway.embed_query("prima").unwrap();
+    ask(&*gateway, "prima").unwrap();
     // «Change server» meanwhile: the vault holds the second server; the first revokes the key.
     vault.set("server-session", &session(&second.url, NEW_KEY)).unwrap();
     first.revoke_all();
     // The job's gateway asks the vault before sending: the address changed, nothing is sent
     // (a 401 racing the change is final for it too: `renew` never switches address).
     let before = first.log().len();
-    assert_eq!(gateway.embed_query("dopo").unwrap_err().code, codes::NOT_CONNECTED);
+    assert_eq!(ask(&*gateway, "dopo").unwrap_err().code, codes::NOT_CONNECTED);
     assert_eq!(first.log().len(), before);
     assert!(second.log().is_empty(), "the job's gateway stays with its own server");
     assert_eq!(events.notices(compute::UNLINKED_MESSAGE), 0, "a replaced session is no unlinked device");
     assert!(!factory.unlinked());
-    factory.current().embed_query("nuovo").unwrap();
-    assert_eq!(second.log().len(), 1);
+    ask(&*factory.current(), "nuovo").unwrap();
+    assert_eq!(second.log().iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), ["/health", "/v1/embeddings"]);
 }

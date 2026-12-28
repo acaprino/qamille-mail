@@ -9,7 +9,7 @@
 
 use super::{AppResult, ServiceContext};
 use std::sync::{
-    Arc, Mutex, MutexGuard, PoisonError,
+    Arc, Mutex, MutexGuard, PoisonError, TryLockError,
     atomic::{AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
@@ -32,10 +32,10 @@ pub struct MaintenanceService {
     /// notice) never run `reconcile_storage` concurrently. This lock is owned
     /// by maintenance alone; no user write ever waits on it.
     pass: Mutex<()>,
-    /// When the last pass finished, successful or not: a failing pass must not
-    /// turn into a hot retry loop, the store keeps its durable pending marker
-    /// and the next scheduled pass picks it up. `None` until the first pass,
-    /// so one is due as soon as the service starts.
+    /// When the last pass started or finished, successful or not: a failing pass,
+    /// or one that panics, must not turn into a hot retry loop, the store keeps
+    /// its durable pending marker and the next scheduled pass picks it up. `None`
+    /// until the first pass, so one is due as soon as the service starts.
     completed: Mutex<Option<Instant>>,
     /// Passes run by this service instance, for the checkpoint cadence.
     passes: AtomicU64,
@@ -68,17 +68,15 @@ impl MaintenanceService {
     /// `CHECKPOINT_EVERY`-th pass also runs the store's log checkpoint; that
     /// is best-effort and never changes the pass's outcome. The conversations come last.
     pub fn run_once(&self) -> AppResult<()> {
-        let result = self.reconcile();
-        // No list reads them yet, so their failure is not the person's problem: the store
-        // keeps the reason and the next pass tries again.
-        if let Err(error) = self.maintain_conversations() {
-            eprintln!("The conversations wait for the next pass: {}", error.code);
-        }
-        result
+        let storage = self.reconcile();
+        // Also after a failure of the storage: the lists wait for them.
+        let conversations = self.maintain_conversations();
+        storage.and(conversations)
     }
 
     fn reconcile(&self) -> AppResult<()> {
         let _pass = self.pass_lock();
+        *self.completed_lock() = Some(Instant::now());
         let result = self.context.cleanup_mail_cache();
         let passes = self.passes.fetch_add(1, Ordering::AcqRel) + 1;
         if passes % CHECKPOINT_EVERY == 0 {
@@ -90,7 +88,12 @@ impl MaintenanceService {
 
     /// Every step there is to do, one after the other. A pass that finds another one at it leaves it to that one.
     fn maintain_conversations(&self) -> AppResult<()> {
-        let Ok(_alone) = self.conversations.try_lock() else { return Ok(()) };
+        let _alone = match self.conversations.try_lock() {
+            Ok(alone) => alone,
+            // An earlier pass panicked: the next one goes on from its last step.
+            Err(TryLockError::Poisoned(left)) => left.into_inner(),
+            Err(TryLockError::WouldBlock) => return Ok(()),
+        };
         while self.context.repository.maintain_conversations(self.context.clock.now())? {
             std::thread::sleep(CONVERSATION_PAUSE);
         }

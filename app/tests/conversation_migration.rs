@@ -3,6 +3,7 @@
 //! has a server, a network or a model to ask.
 use qamille::{
     application::{indexing_ports::IndexContent, ports::*},
+    domain::search::ParsedQuery,
     infrastructure::{
         fake_compute::{FakeCompute, Inferences},
         gateways::LocalSearch,
@@ -17,7 +18,8 @@ use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Write},
     path::Path,
-    sync::{Arc, Barrier, atomic::AtomicBool},
+    sync::{Arc, Barrier, atomic::{AtomicBool, Ordering}},
+    time::{Duration, Instant},
 };
 
 #[path = "support/conversation_sample.rs"]
@@ -46,8 +48,10 @@ fn change(repository: &dyn StoreRepository, mut change: impl FnMut(&mut Store)) 
 
 /// Every row of every table that existed before the conversations, but the version itself.
 fn rows_of_the_mail(db: &Path) -> BTreeMap<String, Vec<Vec<Value>>> {
-    const NEW: [&str; 6] =
-        ["conversations", "conversation_state", "conversation_members", "conversation_keys", "conversation_rows", "index_jobs"];
+    const NEW: [&str; 7] = [
+        "conversations", "conversation_state", "conversation_members", "conversation_keys", "conversation_rows", "index_jobs",
+        "message_glances",
+    ];
     let raw = Connection::open(db).unwrap();
     let mut statement = raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").unwrap();
     let tables: Vec<String> = statement.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
@@ -61,7 +65,7 @@ fn rows_of_the_mail(db: &Path) -> BTreeMap<String, Vec<Vec<Value>>> {
                 .query_map([], |row| (0..columns).map(|at| row.get(at)).collect())
                 .unwrap()
                 .map(Result::unwrap)
-                .filter(|row: &Vec<Value>| row[0] != Value::Text("schema_version".into()))
+                .filter(|row: &Vec<Value>| !["schema_version", "message_glances"].iter().any(|name| row[0] == Value::Text((*name).into())))
                 .collect();
             rows.sort_by_key(|row| format!("{row:?}"));
             (table, rows)
@@ -131,19 +135,23 @@ fn c9_an_archive_gets_its_conversations_and_keeps_everything_else() {
     }
     // Vectors nobody here can read, made by a model and in a length this version knows nothing
     // about, and the index of the first versions.
-    std::fs::write(root.join("search-index").join("1").join(format!("{}.bin", id::RETURNED)), [7u8; 1_021]).unwrap();
+    let old_vectors = root.join("search-index").join("1");
+    std::fs::create_dir_all(&old_vectors).unwrap();
+    std::fs::write(old_vectors.join(format!("{}.bin", id::RETURNED)), [7u8; 1_021]).unwrap();
     std::fs::write(root.join("rag_index.bin"), [9u8; 333]).unwrap();
     as_version_nine(&scratch.db());
     let mail_before = rows_of_the_mail(&scratch.db());
     let files_before = files(&root);
     let work = compute.inferences();
     assert!(work.documents >= embedded.len());
-    assert!(files_before.len() >= embedded.len() + 3, "{:?}", files_before.keys());
+    for vectors in ["search-vectors/1.sqlite", "rag_index.bin"] {
+        assert!(files_before.contains_key(vectors), "{vectors}: {:?}", files_before.keys());
+    }
 
     // The update: the shape changes at once, the conversations come in steps, across restarts.
     let opened = start(&root);
     assert!(opened.report.upgrade_postponed.is_none() && !opened.report.migrated, "{:?}", opened.report);
-    assert_eq!(version(&scratch.db()), "10");
+    assert_eq!(version(&scratch.db()), "13");
     assert!(saved(&scratch.db()).is_empty(), "the opening does not make the person wait for the whole mailbox");
     let before = json(&opened.repository.read().unwrap());
     drop(opened);
@@ -176,7 +184,7 @@ fn c9_an_archive_gets_its_conversations_and_keeps_everything_else() {
     // `i64::MAX`, which the ids given out one by one never reach.
     let mut kept = kept;
     kept.emails.retain(|email| i64::try_from(email.id).is_ok());
-    let hits = search.search(&kept, "totale del preventivo PRV-418", 10).unwrap();
+    let hits = search.search(&kept, &ParsedQuery::parse(&kept, "totale del preventivo PRV-418", 0).unwrap(), 10).unwrap().hits;
     assert!(hits.iter().any(|hit| hit.email_id == id::QUOTE), "{:?}", hits.iter().map(|hit| hit.email_id).collect::<Vec<_>>());
     assert_eq!(compute.inferences(), Inferences { queries: work.queries + 1, ..work });
 }
@@ -186,6 +194,7 @@ fn c9_an_interruption_and_a_write_of_the_assistant_lose_and_repeat_nothing() {
     let scratch = archive();
     // Some steps in, the window closes.
     let window = SqliteStoreRepository::open(scratch.db()).unwrap();
+    glanced(&window, &scratch.db());
     for _ in 0..4 {
         assert!(window.conversation_step(NOW, 25).unwrap());
     }
@@ -241,6 +250,44 @@ fn writes_of_every_kind_during_the_building_are_repeated() {
     assert!(states(&scratch.db()).values().all(|state| *state == ("ready".to_string(), 1)));
 }
 
+/// Like an index being filled beside it: more is written during the comparison at the end than one step repeats.
+#[test]
+fn the_building_ends_while_the_mail_goes_on_changing() {
+    let scratch = Scratch::new();
+    let mut store = sample::store();
+    store.emails.extend((30_000..32_000).map(|id| mail(id, WORK, "Inbox", &format!("<{id}@many.example>"), "", NOW - id as i64)));
+    save(&SqliteStoreRepository::open(scratch.db()).unwrap(), &store);
+    as_version_nine(&scratch.db());
+    let window = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let other = SqliteStoreRepository::open_shared(scratch.db()).unwrap();
+    glanced(&window, &scratch.db());
+    // Every message of the account has its conversation: only the comparison is left.
+    let raw = Connection::open(scratch.db()).unwrap();
+    let left = "SELECT EXISTS (SELECT 1 FROM emails WHERE account_id = 1 AND seq > COALESCE((SELECT after_seq FROM conversation_state WHERE account_id = 1), 0))";
+    while raw.query_row(left, [], |row| row.get(0)).unwrap() {
+        assert!(window.conversation_step(NOW, 500).unwrap());
+    }
+    let going = AtomicBool::new(true);
+    let end = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while going.load(Ordering::Relaxed) {
+                change(&other, |store| {
+                    let email = store.email_mut(id::START).unwrap();
+                    email.read = !email.read;
+                });
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let started = Instant::now();
+        let end = std::iter::repeat_with(|| window.conversation_step(NOW, 2)).find(|more| !matches!(more, Ok(true)) || started.elapsed() > Duration::from_secs(60));
+        going.store(false, Ordering::Relaxed);
+        end
+    });
+    assert!(matches!(end, Some(Ok(false))), "after a minute: {end:?}");
+    assert!(states(&scratch.db()).values().all(|state| *state == ("ready".to_string(), 1)));
+    assert_saved(&scratch.db(), &window.read().unwrap(), NOW);
+}
+
 /// The process the next test kills. A normal run does nothing.
 #[test]
 #[ignore = "child process of the interrupted building; started by it, not by hand"]
@@ -257,6 +304,7 @@ fn building_child() {
 #[test]
 fn a_building_that_is_killed_goes_on_from_its_last_step() {
     let scratch = archive();
+    glanced(&SqliteStoreRepository::open(scratch.db()).unwrap(), &scratch.db());
     let mut reached = 0;
     for steps in [3, 20, 45] {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -338,6 +386,7 @@ fn two_processes_can_build_at_the_same_time() {
 fn an_account_whose_changes_were_forgotten_starts_again() {
     let scratch = archive();
     let repository = SqliteStoreRepository::open(scratch.db()).unwrap();
+    glanced(&repository, &scratch.db());
     assert!(repository.conversation_step(NOW, 25).unwrap());
     let first = repository.read().unwrap().emails.iter().find(|email| email.account_id == WORK).unwrap().id;
     change(&repository, |store| store.email_mut(first).unwrap().pinned = true);
@@ -357,6 +406,7 @@ fn an_account_whose_changes_were_forgotten_starts_again() {
 fn conversations_that_do_not_match_are_never_used_and_are_built_again_later() {
     let scratch = archive();
     let repository = SqliteStoreRepository::open(scratch.db()).unwrap();
+    glanced(&repository, &scratch.db());
     assert!(repository.conversation_step(NOW, 1_000).unwrap());
     let raw = Connection::open(scratch.db()).unwrap();
     let spoiled = "UPDATE conversation_rows SET unread = unread + 1 WHERE conversation_id = (SELECT MIN(conversation_id) FROM conversations)";
@@ -403,7 +453,7 @@ fn the_archive_keeps_its_shape_while_an_earlier_version_uses_it() {
     drop(earlier);
     let opened = start(&root);
     assert!(opened.report.upgrade_postponed.is_none());
-    assert_eq!(version(&scratch.db()), "10");
+    assert_eq!(version(&scratch.db()), "13");
     while opened.repository.maintain_conversations(NOW).unwrap() {}
     assert_saved(&scratch.db(), &opened.repository.read().unwrap(), NOW);
 }

@@ -244,6 +244,10 @@ export function serveImap(socket, google) {
     let name = String(first ?? '').toUpperCase();
     let args = rest;
     google.imapLog.push(line.replace(/^\S+ (LOGIN|AUTHENTICATE) .*/i, '$1 …').slice(0, 300));
+    if (google.holdMail?.test(line)) {
+      google.holdMail = null;
+      answers = answers.then(() => new Promise((resolve) => google.held.push(resolve)));
+    }
     const ok = (text = `${name} completed`) => { announce(); send(`${tag} OK ${text} (Success)\r\n`); };
     if (name === 'CAPABILITY') { send(`* CAPABILITY ${capabilities()}${box ? '' : ' SASL-IR AUTH=XOAUTH2 AUTH=PLAIN'}\r\n`); return ok('Thats all she wrote!'); }
     if (name === 'NOOP') return ok();

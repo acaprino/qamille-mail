@@ -356,9 +356,10 @@ pub fn sync_account(a: &Account, attach_dir: &std::path::Path, first_id: u64) ->
     let store = crate::infrastructure::store_migration::read_active_store(&Store::data_dir()).map_err(|error| error.message)?;
     let measured = crate::infrastructure::rag::message_index_bytes(&Store::data_dir(), &store).map_err(|error| error.to_string())?;
     let drafts = crate::infrastructure::repository::draft_storage_bytes(&Store::data_dir(), &store).map_err(|error| error.message)?;
-    let max_bytes = a.storage_policy.admission_limit_bytes().map(|limit| {
-        limit.saturating_sub(crate::domain::storage::usage_with_storage_bytes(&store, a.id, &measured, &drafts).map_or(0, |usage| usage.used_bytes))
-    });
+    let max_bytes = a.storage_policy.admission_limit_bytes().map(|limit| -> Result<u64, String> {
+        let used = crate::domain::storage::used_bytes(&store, a.id, &measured, &drafts).map_err(|error| error.0)?;
+        Ok(limit.saturating_sub(used.unwrap_or(0)))
+    }).transpose()?;
     let outcome = super::mail_cache_download::sync_account_policy(a, attach_dir, &crate::application::ports::SyncRequest {
         max_bytes, known: &store.emails,
     })?;
@@ -471,11 +472,8 @@ pub(crate) use crate::infrastructure::attach::parse_message_inner;
 pub fn merge(store: &mut Store, account_id: u32, fresh: Vec<Email>) -> Vec<u64> {
     let mut added = Vec::new();
     for mut e in fresh {
-        if let Some(old) = store
-            .emails
-            .iter_mut()
-            .find(|o| o.account_id == account_id && crate::domain::mail_identity::same_message(o, &e))
-        {
+        let known = crate::domain::mail_identity::known(&store.emails, account_id, &e);
+        if let Some(old) = known.and_then(|id| store.emails.by_id_mut(id)) {
             old.read = old.read || e.read;
             old.uid = e.uid;
             old.remote_folder = e.remote_folder;
@@ -741,10 +739,10 @@ pub(super) fn search_in<T: std::io::Read + std::io::Write>(
     }
     let next = page.last().and_then(|(index, last)| {
         if found[*index].1.iter().any(|uid| uid < last) {
-            return Some(RemoteCursor { folder: folders[*index].0.clone(), uid_validity: found[*index].0, before_uid: *last });
+            return Some(RemoteCursor { folder: folders[*index].0.clone(), uid_validity: found[*index].0, before_uid: *last, ..Default::default() });
         }
         (index + 1..folders.len()).find(|i| !found[*i].1.is_empty())
-            .map(|i| RemoteCursor { folder: folders[i].0.clone(), uid_validity: found[i].0, before_uid: u32::MAX })
+            .map(|i| RemoteCursor { folder: folders[i].0.clone(), uid_validity: found[i].0, before_uid: u32::MAX, ..Default::default() })
     });
     let mut emails = Vec::new();
     for (index, (folder, logical)) in folders.iter().enumerate() {
@@ -935,8 +933,9 @@ pub(super) fn metadata_row(
         email.labels = placement.labels;
         email.starred |= placement.starred;
     }
-    if let Some(structure) = row.bodystructure() {
-        super::mail_cache_download::attachment_metadata(structure, &mut email.attachments);
+    match row.bodystructure() {
+        Some(structure) => super::mail_cache_download::attachment_metadata(structure, &mut email.attachments),
+        None => email.attachments_unknown = true,
     }
     if email.date_missing {
         if let Some(date) = row.internal_date() {
@@ -1165,7 +1164,7 @@ mod tests {
         assert!(!commands.contains("BODY.PEEK[]"), "never a body: {commands}");
         assert!(commands.contains("UID FETCH 12,9 "), "the newest first: {commands}");
         assert_eq!((page.total, page.mailbox_total), (3, 3000));
-        assert_eq!(page.next, Some(crate::application::ports::RemoteCursor { folder: "[Gmail]/Tutti i messaggi".into(), uid_validity: 5, before_uid: 9 }));
+        assert_eq!(page.next, Some(crate::application::ports::RemoteCursor { folder: "[Gmail]/Tutti i messaggi".into(), uid_validity: 5, before_uid: 9, ..Default::default() }));
         assert_eq!(page.emails.len(), 2);
         let inbox = page.emails.iter().find(|e| e.uid == Some(12)).unwrap();
         assert_eq!((inbox.folder.as_str(), inbox.labels.clone(), inbox.remote_global_id), ("Inbox", vec!["Clienti".to_string()], Some(112)));

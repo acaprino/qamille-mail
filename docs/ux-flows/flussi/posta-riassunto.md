@@ -104,8 +104,10 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 - Nell’anteprima `summarize_mail` estrae la seconda e la terza riga non vuota del testo. Non interroga il provider.
 - Se il provider chiede un consenso o una chiave che manca, l’errore rimanda alle impostazioni.
+- Se per l’account sono accesi i «Riassunti delle conversazioni», sopra il testo c’è anche «Riassunto della conversazione», chiuso. Ogni riga apre le email da cui viene.
 
 ## Codice
 
 - [`desktop/src/components/Reader.tsx`](../../../desktop/src/components/Reader.tsx)
+- [`desktop/src/components/ConversationSummary.tsx`](../../../desktop/src/components/ConversationSummary.tsx)
 - [`desktop/src/components/Settings.tsx`](../../../desktop/src/components/Settings.tsx)

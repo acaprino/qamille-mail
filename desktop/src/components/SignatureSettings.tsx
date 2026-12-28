@@ -4,6 +4,7 @@ import { call, errorText } from '../lib/api';
 import { accountHex } from '../lib/account-color';
 import { tr } from '../lib/i18n';
 import { isPec } from '../lib/pec';
+import { releasePictures } from '../lib/remote-images';
 import { useReactive } from '../lib/store';
 import type { Account, SenderAlias, SenderSettings, Signature, SignatureBinding, Workspace } from '../lib/types';
 import { chosenName } from '../lib/user-name';
@@ -162,7 +163,8 @@ export default function SignatureSettings({ workspace, changed, notify }: Props)
     if (!edit) return;
     await write(async () => {
       if (edit.kind === 'signature') {
-        const signature = { ...edit.signature, body: sanitizeEditorHtml(edit.signature.body) };
+        // Text copied from a draft has a grey box in the place of each picture not loaded yet.
+        const signature = { ...edit.signature, body: sanitizeEditorHtml(releasePictures(edit.signature.body)) };
         if (!signature.body.trim()) throw new Error('Enter a signature');
         await call('save_signature', { signature });
         return tr('Firma salvata', 'Signature saved');

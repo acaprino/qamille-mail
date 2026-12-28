@@ -160,6 +160,7 @@ fn moved_workspace_keeps_mail_draft_outbox_and_legacy_audio_paths_readable() {
         owner_pid: None,
         requires_mcp_send: false,
         source_profile: None,
+        attempt: None,
     });
     std::fs::write(
         first.join("store.json"),

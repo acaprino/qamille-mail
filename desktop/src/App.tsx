@@ -1,7 +1,9 @@
 import { Activity as KeepMounted, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { CommandPalette, CommandsProvider, useCommand, useCommandPalette, useMotionChoiceCommands } from './ui/Commands';
 import Empty from './ui/Empty';
-import { mailSearchQuery, mailSearchSort, rememberSearch } from './lib/search';
+import { mailSearchQuery, mailSearchSort, rememberSearch, todayISO } from './lib/search';
+import { ruleFrom, type RuleDraft } from './lib/mail-rules';
+import { isOpen, proposal, savedRun } from './lib/saved-searches';
 import { useLand } from './ui/motion';
 import Button from './ui/Button';
 import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
@@ -28,6 +30,10 @@ import SearchBar, { SearchResults } from './components/SearchBar';
 import Reader from './components/Reader';
 import PrintPreview from './components/PrintPreview';
 import HistoryUnreadDialog from './components/HistoryUnreadDialog';
+import SavedSearchDialog from './components/SavedSearchDialog';
+import OriginalDialog from './components/OriginalDialog';
+import RuleDialog from './components/RuleDialog';
+import ConfirmDialog from './ui/ConfirmDialog';
 import { queueSelection } from './lib/undo-notices';
 import Onboarding from './components/Onboarding';
 import LegacyLocalNotice from './components/LegacyLocalNotice';
@@ -54,7 +60,7 @@ import UndoStack from './components/UndoStack';
 import { refreshActivity } from './lib/activity-center';
 import ActivityPage from './components/ActivityPage';
 import { applyActivityEvent, type Activity } from './lib/activity';
-import { call, desktop, errorText } from './lib/api';
+import { call, CommandError, desktop, errorText } from './lib/api';
 import { syncGoogleCalendars } from './lib/calendar';
 import { readPreference, savePreference } from './lib/preferences';
 import { appearancePreference, resolvedAppearance, saveAppearance, systemPrefersDark, type Appearance } from './lib/appearance';
@@ -66,6 +72,7 @@ import { draftRecipients, personIndex, type PersonIndex } from './lib/people';
 import { ownAddresses, replyAllRecipients } from './lib/reply-all';
 import { installMailtoRouting, mailtoDraft, type MailtoFields } from './lib/mailto';
 import { savedFileActions, savedFileNotice } from './lib/saved-file';
+import { PROTECTED, Reading } from './lib/reading';
 import { canArchive, rowCanArchive, rowMenuAction, rowMenuEntries, showRowMenu } from './lib/row-menu';
 import { patchExtraRead, repliesOf, threadState } from './lib/groups';
 import { useStore } from './lib/store';
@@ -95,6 +102,7 @@ import type {
   MailPage,
   MailboxConnection,
   MailRow,
+  SavedSearch,
   SyncPhase,
   Workspace,
   UndoAction,
@@ -154,6 +162,15 @@ interface AppState {
   remoteQuery: string;
   remoteAccount: number | null;
   searchUndo: SearchUndo | null;
+  /** The search being kept or changed, and the kept one about to be deleted. */
+  searchEditor: SavedSearch | null;
+  /** The message whose original is open. */
+  original: { id: number; subject: string } | null;
+  /** The rule being made from a message. */
+  rule: RuleDraft | null;
+  /** How many times the backend said that the rules changed: their settings read them again. */
+  rulesVersion: number;
+  searchRemoval: SavedSearch | null;
   loading: boolean;
   // Messages whose triage action the backend has not accepted yet (INV-006). Only the controls
   // of these messages are disabled; the set is replaced, never mutated, so views update.
@@ -264,6 +281,11 @@ function MainWindow() {
     remoteQuery: '',
     remoteAccount: null,
     searchUndo: null,
+    searchEditor: null,
+    original: null,
+    rule: null,
+    rulesVersion: 0,
+    searchRemoval: null,
     loading: false,
     busyIds: new Set(),
     manualSyncing: false,
@@ -326,7 +348,7 @@ function MainWindow() {
       creatingDrafts: new Set<string>(),
       // The last workspace reload that a composer asked for (it saved or queued something): the lists it
       // rebuilds settle when this is done.
-      workspaceSettling: Promise.resolve(),
+      workspaceSettling: Promise.resolve() as Promise<unknown>,
       searchTimer: undefined as ReturnType<typeof setTimeout> | undefined,
       // What the last preparation was about, and where the open message stood in the list then.
       preloadScope: '',
@@ -344,6 +366,9 @@ function MainWindow() {
 
   const settingsPanel = useRef<SettingsHandle>(null);
   const searchElement = useRef<HTMLInputElement>(null);
+  const searchOpener = useRef<HTMLElement | null>(null);
+  const originalOpener = useRef<HTMLElement | null>(null);
+  const ruleOpener = useRef<HTMLElement | null>(null);
   const content = useRef<HTMLDivElement>(null);
   // An attachment open over the message the reader shows (Reader says when).
   const attachmentOpen = useRef(false);
@@ -441,6 +466,15 @@ function MainWindow() {
       s.outputBusy = false;
     }
   }
+  function showOriginal(id: number, opener: HTMLElement | null) {
+    originalOpener.current = opener;
+    const subject = (s.selected?.id === id ? s.selected : s.page.items.find((item) => item.id === id))?.subject ?? '';
+    s.original = { id, subject };
+  }
+  function createRule(message: Pick<EmailSummary, 'account_id' | 'from_addr'>, opener: HTMLElement | null) {
+    ruleOpener.current = opener;
+    s.rule = ruleFrom(message);
+  }
   async function exportEmails(ids: number[], format: 'eml' | 'mbox') {
     if (s.outputBusy) return;
     s.outputBusy = true;
@@ -470,7 +504,8 @@ function MainWindow() {
       s.outputBusy = false;
     }
   }
-  async function loadWorkspace() {
+  /** Answers what it read, also when a later reading came first and is the one on screen. */
+  async function loadWorkspace(): Promise<Workspace> {
     const request = ++v.workspaceRequest;
     v.snapshotsRunning++;
     try {
@@ -493,6 +528,7 @@ function MainWindow() {
           }
         }
       }
+      return result;
     } finally {
       v.snapshotsRunning--;
     }
@@ -547,7 +583,12 @@ function MainWindow() {
               () => request !== v.listRequest,
             )
           : await call<MailPage>('list_mail', {
-              query: { ...query, offset: append ? s.page.next_offset || 0 : 0, limit: pageSize },
+              query: {
+                ...query,
+                offset: append ? s.page.next_offset || 0 : 0,
+                cursor: append ? s.page.cursor ?? null : null,
+                limit: pageSize,
+              },
             });
       if (!result || request !== v.listRequest) return;
       v.appending = 0;
@@ -575,6 +616,9 @@ function MainWindow() {
         void open(id, resume.reveal, 'resume');
       }
     } catch (e) {
+      // Rows came or went above the next page: the list is read again from the top, a page longer.
+      if (append && request === v.listRequest && e instanceof CommandError && e.code === 'list_changed')
+        return await loadMail(false, true);
       if (request === v.listRequest) {
         if (s.search) s.searchError = errorText(e);
         else if (!s.page.items.length) s.listError = errorText(e);
@@ -726,6 +770,7 @@ function MainWindow() {
     if (event.kind === 'notice') return notify(backendText(event.text));
     // The synchronization changed the mailboxes: take the snapshot again.
     if (event.kind === 'accounts-changed') return void refreshWorkspace();
+    if (event.kind === 'rules-changed') return void s.rulesVersion++;
     if (event.kind === 'history-unread')
       return void (s.historyUnread = enqueueHistoryNotice(s.historyUnread, { accountId: event.account_id, count: event.count }));
     // The first batch after a request is written: the folder shows what the server has.
@@ -1235,6 +1280,67 @@ function MainWindow() {
       if (list) list.scrollTop = previous.scroll;
     });
   }
+  const mailToday = () => todayISO(regionalTimeZone());
+  /** The kept search the list shows now. */
+  const openSearch = () => {
+    const { workspace } = s;
+    if (!workspace || !isMailView() || !s.search) return undefined;
+    const shown = { query: s.search, accountId: s.accountId, sort: s.searchSort };
+    const open = workspace.saved_searches.filter((search) => isOpen(search, shown, workspace.accounts, mailToday()));
+    // Of two with the same filters in another order, the one written as the text on screen.
+    return open.find((search) => savedRun(search, workspace.accounts, mailToday()).query === s.search) ?? open[0];
+  };
+  /** Runs a kept search. One that cannot run as it was kept opens in its editor: it never becomes a wider search. */
+  function runSearch(search: SavedSearch) {
+    if (search.problem) return editSearch(search);
+    if (!isMailView()) return navigate('Inbox', undefined, () => runSearch(search));
+    const run = savedRun(search, s.workspace?.accounts ?? [], mailToday());
+    clearTimeout(v.searchTimer);
+    setShowReader(false);
+    setSidebarOpen(false);
+    s.filtersOpen = false;
+    s.searchError = '';
+    s.searchInput = s.search = run.query;
+    s.searchSort = search.sort;
+    selectAccount(run.accountId);
+  }
+  function editSearch(search: SavedSearch, opener = document.activeElement as HTMLElement | null) {
+    searchOpener.current = opener;
+    s.filtersOpen = false;
+    s.searchEditor = search;
+  }
+  function keepSearch() {
+    const accounts = s.workspace?.accounts ?? [];
+    editSearch(
+      openSearch() ?? proposal({ query: s.search, accountId: s.accountId, sort: s.searchSort }, accounts, mailToday(), regionalLocale()),
+      searchElement.current,
+    );
+  }
+  async function searchSaved(saved: SavedSearch) {
+    const before = s.searchEditor;
+    const run = !before?.id || !!before.problem || openSearch()?.id === saved.id;
+    s.searchEditor = null;
+    await loadWorkspace();
+    if (run && openSearch()?.id !== saved.id) runSearch(saved);
+  }
+  async function searchAction(search: SavedSearch, action: string) {
+    if (action === 'open') return runSearch(search);
+    if (action === 'edit') return editSearch(search);
+    if (action === 'delete') return void (s.searchRemoval = search);
+    const ids = (s.workspace?.saved_searches ?? []).map(({ id }) => id);
+    const from = ids.indexOf(search.id);
+    ids.splice(from + (action === 'up' ? -1 : 1), 0, ...ids.splice(from, 1));
+    await changeSearches('order_searches', { ids });
+  }
+  async function changeSearches(command: 'order_searches' | 'delete_search', args: Record<string, unknown>) {
+    try {
+      await call(command, args);
+    } catch (error) {
+      notify(errorText(error), true);
+    }
+    // Also after a refusal: something else changed them, and the sidebar shows what they are now.
+    await loadWorkspace();
+  }
   async function searchRemote(more = false) {
     if (s.remoteBusy || !s.search || s.search !== s.searchInput.trim()) return;
     s.remoteBusy = true;
@@ -1446,6 +1552,12 @@ function MainWindow() {
   async function rowsChoice(id: number, rowIds: number[], choice: string, moveFocus: boolean) {
     if (choice === 'reply' || choice === 'reply-all' || choice === 'forward') {
       await compose(id, choice === 'forward', choice === 'reply-all');
+      return;
+    }
+    if (choice === 'original') return showOriginal(id, mailRowButton(id));
+    if (choice === 'rule') {
+      const [row] = listedRows([id]);
+      if (row) createRule(row, mailRowButton(id));
       return;
     }
     const command = rowMenuAction(choice);
@@ -2081,7 +2193,7 @@ function MainWindow() {
   const update = useUpdateReady();
 
   return (
-    <>
+    <Reading.Provider value={workspace?.settings ?? PROTECTED}>
       {desktop && s.startup.phase === 'checking' && (
         <TitleBar
           className="startup-window-bar"
@@ -2257,6 +2369,8 @@ function MainWindow() {
                 openActivity={openActivity}
                 showAllActivity={() => navigate('Activity')}
                 openAccounts={() => openSettings('Accounts')}
+                openSearch={openSearch()}
+                onSearch={(search, action) => void searchAction(search, action)}
               />
             }
           >
@@ -2276,6 +2390,8 @@ function MainWindow() {
                 onquery={applySearch}
                 onsort={sortSearch}
                 focusSearch={() => searchElement.current?.focus()}
+                saved={openSearch()}
+                onsave={s.search && s.search === s.searchInput.trim() && s.search === s.displayedQuery && !s.searchError ? keepSearch : undefined}
               />
             )}
             <div className="workspace-content" ref={content}>
@@ -2356,6 +2472,8 @@ function MainWindow() {
                     outputBusy={s.outputBusy}
                     printEmail={(id, thread) => void printEmails([id], thread)}
                     exportEmail={(id) => void exportEmails([id], 'eml')}
+                    showOriginal={showOriginal}
+                    createRule={createRule}
                     email={s.selected}
                     conversation={s.threads ? s.threadEmails : []}
                     people={s.people}
@@ -2369,6 +2487,7 @@ function MainWindow() {
                     position={readerPosition()}
                     total={s.visibleOrder.length}
                     step={stepReader}
+                    openMessage={(id) => void open(id)}
                     notify={notify}
                     attachmentShown={(open) => {
                       attachmentOpen.current = open;
@@ -2395,6 +2514,7 @@ function MainWindow() {
                     s.settingsDirty = dirty;
                   }}
                   workspace={workspace}
+                  rulesVersion={s.rulesVersion}
                   singleKeyShortcuts={singleKeyShortcuts}
                   singleKeyShortcutsChanged={(enabled) => {
                     setSingleKeyShortcuts(enabled);
@@ -2556,6 +2676,48 @@ function MainWindow() {
           }}
         />
       )}
+      {workspace && s.searchEditor && (
+        <SavedSearchDialog
+          key={s.searchEditor.id}
+          search={s.searchEditor}
+          workspace={workspace}
+          today={mailToday()}
+          opener={searchOpener}
+          onsaved={(saved) => void searchSaved(saved)}
+          onreload={async () => {
+            const id = s.searchEditor?.id;
+            return (await loadWorkspace()).saved_searches.find((search) => search.id === id);
+          }}
+          onclose={() => (s.searchEditor = null)}
+        />
+      )}
+      {workspace && s.original && (
+        <OriginalDialog
+          key={s.original.id}
+          message={s.original}
+          opener={originalOpener}
+          notify={notify}
+          rebuild={(id) => void exportEmails([id], 'eml')}
+          onclose={() => (s.original = null)}
+        />
+      )}
+      {workspace && s.rule && (
+        <RuleDialog rule={s.rule} workspace={workspace} opener={ruleOpener} notify={notify} onclose={() => (s.rule = null)} />
+      )}
+      {s.searchRemoval && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => { if (!open) s.searchRemoval = null; }}
+          title={tr(`Eliminare la ricerca «${s.searchRemoval.name}»?`, `Delete the search “${s.searchRemoval.name}”?`)}
+          description={tr('I messaggi che trova restano dove sono.', 'The messages it finds stay where they are.')}
+          confirmLabel={tr('Elimina ricerca', 'Delete search')}
+          onConfirm={() => {
+            const removal = s.searchRemoval;
+            s.searchRemoval = null;
+            if (removal) void changeSearches('delete_search', { id: removal.id, revision: removal.revision });
+          }}
+        />
+      )}
       {workspace && unreadNotice && (
         <HistoryUnreadDialog
           key={unreadNotice.accountId}
@@ -2581,6 +2743,6 @@ function MainWindow() {
         <PrintPreview emails={s.printPreview.emails} title={s.printPreview.title} close={() => (s.printPreview = null)} />
       )}
       <Toaster label={tr('Notifiche', 'Notifications')} closeLabel={tr('Chiudi la notifica', 'Dismiss notification')} />
-    </>
+    </Reading.Provider>
   );
 }

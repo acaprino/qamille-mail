@@ -15,5 +15,7 @@ Modifica il codice di Gmail in `app/src/infrastructure/providers/gmail/` e prova
 
 Ogni richiesta alla Gmail API passa dal client comune in `api/` di quella cartella: permessi, unità, pause, banda e ripetizioni
 stanno solo lì. Un metodo nuovo si aggiunge in `method.rs` con prezzo e permessi, e nella tabella di `docs/provider/gmail.md`.
-Le prove sono in `app/tests/gmail_api.rs` e `app/tests/gmail_shared.rs`. Lanciano `serve.mjs` del simulatore come programma a parte.
-Nessuna casella reale va spostata sul nuovo trasporto prima dei passi del piano che lo prevedono.
+Una casella letta per identità passa dalla porta `app/src/application/mailbox_ports.rs`; i servizi sono in `app/src/application/mail/`.
+Le prove sono in `app/tests/gmail_api.rs` (client), `app/tests/gmail_mailbox/` (elenco, contenuti, azioni, invio, passaggio) e
+`app/tests/gmail_shared.rs` (con IMAP). Lanciano `serve.mjs` del simulatore come programma a parte.
+Nessuna casella reale va spostata sul nuovo trasporto senza l'autorizzazione del proprietario: `MailService::move_to` lo chiamano solo i test.

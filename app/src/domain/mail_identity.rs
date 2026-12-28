@@ -1,5 +1,8 @@
 //! A header Message-ID is not proof that two provider messages are identical.
-use super::model::{Email, RemoteLocation};
+use super::{
+    emails::{Emails, Parts, Which},
+    model::{Email, RemoteLocation},
+};
 
 pub fn same_folder(left: &str, right: &str) -> bool {
     left == right || (left.eq_ignore_ascii_case("INBOX") && right.eq_ignore_ascii_case("INBOX"))
@@ -112,6 +115,28 @@ pub fn members_revision<'a>(members: impl IntoIterator<Item = &'a Email>) -> Str
     format!("{:016x}", hash.finish())
 }
 
+/// The recipients of a line: a comma or a semicolon outside quotes and angle brackets ends one.
+pub fn addresses(s: &str) -> Vec<String> {
+    let (mut quoted, mut escaped, mut angle) = (false, false, false);
+    s.split(|ch| {
+        if escaped {
+            escaped = false;
+        } else if quoted && ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            quoted = !quoted;
+        } else if !quoted {
+            match ch {
+                '<' => angle = true,
+                '>' => angle = false,
+                ',' | ';' if !angle => return true,
+                _ => {}
+            }
+        }
+        false
+    }).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
+}
+
 /// A recipient as a draft holds it: an address, or `name <address>` where the name may contain any
 /// character. One grammar for checking, sending, and recognising a sent message.
 pub fn parse_recipient(text: &str) -> Result<lettre::message::Mailbox, String> {
@@ -140,6 +165,18 @@ pub fn parse_recipient(text: &str) -> Result<lettre::message::Mailbox, String> {
     let address = address.trim().parse::<lettre::Address>().map_err(|e| e.to_string())?;
     let name = name.trim();
     Ok(lettre::message::Mailbox::new((!name.is_empty()).then(|| name.to_string()), address))
+}
+
+/// The copy of `sent`, written here, that `raw` is at the provider: same sender, recipients, subject, text and files.
+/// The Message-ID is not among them, because a provider can give one of its own.
+pub fn sent_content(sent: &Email, raw: &[u8]) -> Option<Email> {
+    if sent.outgoing_fingerprint.is_empty() { return None; }
+    let parsed = super::message::Message::parse(raw)?;
+    let mut incoming = parsed.email(sent.id, sent.account_id);
+    // Its line in the message does not keep every space, and a subject without text is read as a stand-in: it stays as it was written.
+    if same_words(parsed.subject().unwrap_or_default(), &sent.subject) { incoming.subject.clone_from(&sent.subject); }
+    incoming.outgoing_fingerprint = outgoing_fingerprint(&incoming, &parsed.file_digests());
+    (incoming.outgoing_fingerprint == sent.outgoing_fingerprint).then_some(incoming)
 }
 
 /// Stable across provider-added MIME headers and transfer encodings. Callers
@@ -427,39 +464,34 @@ pub fn assign_attachment_ids(email: &Email, attachments: &mut [crate::model::Att
     }
 }
 
+/// The message of `account_id` that is the same as `email` (`same_message`): the one with the same Gmail
+/// identity, else the first that has a place at the provider, else the first.
+pub fn known(emails: &Emails, account_id: u32, email: &Email) -> Option<u64> {
+    let mut found: Option<(bool, u64)> = None;
+    let read = emails.walk(Some(account_id), Which::Same(email), Parts::Heads, |old| {
+        let certain = old.remote_global_id.is_some() && old.remote_global_id == email.remote_global_id;
+        if certain || found.is_none_or(|(local, _)| local && !old.local_sent) {
+            found = Some((old.local_sent, old.id));
+        }
+        !certain
+    });
+    emails.note(read);
+    found.map(|(_, id)| id)
+}
+
 /// Inserts or enriches metadata-only rows of one account in `store`: a known
 /// message (by `same_message`) keeps its local state and gains identity and
 /// location; a new one gets an id and no content. Returns (inserted, enriched).
 pub fn merge_rows(store: &mut crate::model::Store, account_id: u32, rows: &[Email]) -> (Vec<u64>, Vec<u64>) {
     let (mut inserted, mut enriched) = (Vec::new(), Vec::new());
-    // Rows of the account by Gmail identity: a batch of 500 does not scan the store 500 times.
-    // A row without one, or not found by it, falls back to the full comparison.
-    let mut by_global: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
-    let mut without_global = Vec::new();
-    for (index, email) in store.emails.iter().enumerate() {
-        if email.account_id == account_id {
-            match email.remote_global_id {
-                Some(global) => by_global.entry(global).or_default().push(index),
-                None => without_global.push(index),
-            }
-        }
-    }
     for row in rows {
         let mut row = row.clone();
         row.account_id = account_id;
-        let indexed = row.remote_global_id.and_then(|global| by_global.get(&global)).and_then(|candidates| {
-            candidates.iter().copied().find(|&index| same_message(&store.emails[index], &row))
-        });
-        // Two Gmail identities decide by themselves (`same_message`): only rows lacking one
-        // on either side need the full comparison.
-        let found = indexed.or_else(|| match row.remote_global_id {
-            Some(_) => without_global.iter().copied().find(|&index| same_message(&store.emails[index], &row)),
-            None => store.emails.iter().position(|old| old.account_id == account_id && same_message(old, &row)),
-        });
-        if let Some(index) = found {
-            let existing = &mut store.emails[index];
-            merge_remote(existing, &row);
-            enriched.push(existing.id);
+        if let Some(id) = known(&store.emails, account_id, &row) {
+            if let Some(existing) = store.emails.by_id_mut(id) {
+                merge_remote(existing, &row);
+                enriched.push(id);
+            }
             continue;
         }
         row.id = store.new_id();
@@ -472,10 +504,6 @@ pub fn merge_rows(store: &mut crate::model::Store, account_id: u32, rows: &[Emai
         row.body_html.clear();
         row.remote_only = true;
         inserted.push(row.id);
-        match row.remote_global_id {
-            Some(global) => by_global.entry(global).or_default().push(store.emails.len()),
-            None => without_global.push(store.emails.len()),
-        }
         store.emails.push(row);
     }
     (inserted, enriched)

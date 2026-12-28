@@ -15,6 +15,8 @@ export const FOLDERS = [
   { name: '[Gmail]/Cestino', role: '\\Trash', place: 'trash' },
 ];
 
+const SYSTEM = { '\\Inbox': 'INBOX', '\\Sent': 'SENT', '\\Draft': 'DRAFT', '\\Important': 'IMPORTANT' };
+
 // Beyond 2^53 from the first one: an identifier that passes through a JavaScript number is a wrong one.
 let nextId = 1_700_000_000_000_000_000n;
 
@@ -30,10 +32,64 @@ export class Mailbox {
     this.uids = new Map(); // folder -> { next, of: Map(message, uid), revision, view }
     this.listeners = new Set();
     this.revision = 0;
+    this.journal = []; // what changed, for history.list: { id, message, thread, added, deleted, labelsAdded, labelsRemoved }
+    this.told = null; // message id -> the labels the journal knows it with; null until somebody asks for the history
+    this.oldest = 0; // the journal goes back to here
   }
   addLabel(name) {
     if (!this.userLabels.has(name)) this.userLabels.set(name, `Label_${this.userLabels.size + 1}`);
   }
+  /** The ids the API gives the labels of a message. Unread, starred, spam and bin are labels there. */
+  labelIds(message) {
+    const ids = [...message.labels].map((label) => SYSTEM[label] ?? this.userLabels.get(label)).filter(Boolean);
+    if (!message.flags.has('\\Seen')) ids.push('UNREAD');
+    if (message.flags.has('\\Flagged')) ids.push('STARRED');
+    if (message.place !== 'all') ids.push(message.place.toUpperCase());
+    return ids;
+  }
+  /** What the ids of labels do to a message. `false` for one that nobody may give or take. */
+  relabel(message, add = [], remove = []) {
+    const names = new Map([...this.userLabels].map(([name, id]) => [id, name]));
+    const known = (id) => names.has(id) || ['INBOX', 'UNREAD', 'STARRED', 'IMPORTANT', 'SPAM', 'TRASH'].includes(id);
+    if (![...add, ...remove].every(known)) return false;
+    const system = Object.fromEntries(Object.entries(SYSTEM).map(([name, id]) => [id, name]));
+    const set = (id, on) => {
+      const put = (all, value, yes) => (yes ? all.add(value) : all.delete(value));
+      if (id === 'UNREAD') put(message.flags, '\\Seen', !on);
+      else if (id === 'STARRED') put(message.flags, '\\Flagged', on);
+      else if (id === 'SPAM' || id === 'TRASH') {
+        const place = id.toLowerCase();
+        if (on) { message.place = place; message.labels.delete('\\Inbox'); } else if (message.place === place) message.place = 'all';
+      } else put(message.labels, system[id] ?? names.get(id), on);
+    };
+    for (const id of remove) set(id, false);
+    for (const id of add) set(id, true);
+    this.changed();
+    return true;
+  }
+  get historyId() { return 1_000_000 + this.revision * 3; }
+  /** Writes in the journal what has changed since the last time, one record for every message. */
+  settle() {
+    if (this.settled === this.revision) return;
+    this.settled = this.revision;
+    const now = new Map(this.messages.map((message) => [message.id, message]));
+    if (this.told) {
+      for (const [id, before] of this.told) {
+        const message = now.get(id);
+        if (!message) this.journal.push({ id: this.historyId, message: id, thread: before.thread, deleted: true });
+        else {
+          const labels = this.labelIds(message);
+          const labelsAdded = labels.filter((label) => !before.labels.includes(label));
+          const labelsRemoved = before.labels.filter((label) => !labels.includes(label));
+          if (labelsAdded.length || labelsRemoved.length) { message.history = this.historyId; this.journal.push({ id: this.historyId, message: id, thread: message.thread, labelsAdded, labelsRemoved }); }
+        }
+      }
+      for (const [id, message] of now) if (!this.told.has(id)) { message.history = this.historyId; this.journal.push({ id: this.historyId, message: id, thread: message.thread, added: true }); }
+    } else this.oldest = this.historyId;
+    this.told = new Map([...now].map(([id, message]) => [id, { thread: message.thread, labels: this.labelIds(message) }]));
+  }
+  /** Google keeps the history for as long as it likes: from now on it begins here. */
+  forgetHistory() { this.settle(); this.journal = []; this.settled = ++this.revision; this.oldest = this.historyId; }
   folders() {
     return [...FOLDERS, ...[...this.userLabels.keys()].filter((name) => !this.hiddenLabels.has(name)).map((name) => ({ name, label: name }))];
   }
@@ -60,16 +116,18 @@ export class Mailbox {
     return known.view = { next: known.next, rows: [...known.of].map(([message, uid]) => ({ uid, message })) };
   }
   /** Adds a message; `labels` are Gmail's (`\Inbox`, `\Sent`, or a user label). */
-  add(raw, { labels = ['\\Inbox'], flags = [], place = 'all', date = new Date() } = {}) {
+  add(raw, { labels = ['\\Inbox'], flags = [], place = 'all', date = new Date(), id = nextId++ } = {}) {
     const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw.replace(/\r?\n/g, '\r\n'));
-    const id = nextId++;
     const message = { id, thread: id, raw: bytes, mime: parseMime(bytes), labels: new Set(labels), flags: new Set(flags), place, date };
     const parents = `${message.mime.get('in-reply-to')} ${message.mime.get('references')}`.match(/<[^>]+>/g) ?? [];
     const parent = parents.map((of) => this.byMessageId.get(of)).find(Boolean);
     if (parent) message.thread = parent.thread;
     for (const label of labels) if (!label.startsWith('\\')) this.addLabel(label);
+    return this.put(message);
+  }
+  put(message) {
     this.messages.push(message);
-    this.byId.set(id, message);
+    this.byId.set(message.id, message);
     const messageId = message.mime.get('message-id');
     if (messageId && !this.byMessageId.has(messageId)) this.byMessageId.set(messageId, message);
     this.changed();
@@ -156,12 +214,14 @@ export function compose({ from, to, cc, subject, body = '', html, date = new Dat
     const boundary = `b${crypto.randomBytes(8).toString('hex')}`;
     return `Content-Type: multipart/${type}; boundary="${boundary}"\r\n\r\n${parts.map((p) => `--${boundary}\r\n${p}\r\n`).join('')}--${boundary}--\r\n`;
   };
-  const written = () => pictures.length
+  const page = () => pictures.length
     ? multipart('related', [textPart('text/html', html), ...pictures.map((p) => `Content-Type: ${p.type}\r\nContent-ID: <${p.id}>\r\nContent-Disposition: inline; filename="${p.name}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64(p.bytes)}`)])
     : textPart('text/html', html);
-  let content = html === undefined ? textPart('text/plain', body) : multipart('alternative', [textPart('text/plain', body), written()]);
+  let content = html === undefined ? textPart('text/plain', body) : multipart('alternative', [textPart('text/plain', body), page()]);
   if (files.length) {
-    content = multipart('mixed', [content, ...files.map((f) => `Content-Type: ${f.type ?? 'application/octet-stream'}; name="${encode(f.name)}"\r\nContent-Disposition: attachment; filename="${encode(f.name)}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64(f.bytes)}`)]);
+    // A message inside another travels as it is (RFC 2046, 5.2.1).
+    const written = (f) => (f.type === 'message/rfc822' ? `\r\n${f.bytes}` : `Content-Transfer-Encoding: base64\r\n\r\n${base64(f.bytes)}`);
+    content = multipart('mixed', [content, ...files.map((f) => `Content-Type: ${f.type ?? 'application/octet-stream'}; name="${encode(f.name)}"\r\nContent-Disposition: attachment; filename="${encode(f.name)}"\r\n${written(f)}`)]);
   }
   const lines = [
     `From: ${from}`, `To: ${to}`, cc && `Cc: ${cc}`, `Subject: ${encode(subject)}`, `Date: ${date.toUTCString().replace('GMT', '+0000')}`,

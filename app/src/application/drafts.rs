@@ -1,6 +1,7 @@
 use super::{AppError, AppResult, ServiceContext, events::AppEvent, ports::{OutgoingMessage, RegionalSettings}};
 use crate::domain::{
-    mail_identity::parse_recipient,
+    emails::{Parts, SharedEmail, Which},
+    mail_identity::{known, merge_remote, parse_recipient},
     message::NO_SUBJECT,
     model::{Draft, Email, NO_SIGNATURE, SignatureBinding, Store},
     outbox::SendWarning,
@@ -8,26 +9,7 @@ use crate::domain::{
 };
 use std::sync::{Arc, Mutex};
 
-pub fn addresses(s: &str) -> Vec<String> {
-    let (mut quoted, mut escaped, mut angle) = (false, false, false);
-    s.split(|ch| {
-        if escaped {
-            escaped = false;
-        } else if quoted && ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            quoted = !quoted;
-        } else if !quoted {
-            match ch {
-                '<' => angle = true,
-                '>' => angle = false,
-                ',' | ';' if !angle => return true,
-                _ => {}
-            }
-        }
-        false
-    }).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
-}
+pub use crate::domain::mail_identity::addresses;
 
 /// The worker rechecks the exact version the compose window approved, under the write lock.
 /// Entries from older versions without a revision require a fresh user confirmation.
@@ -119,21 +101,23 @@ fn ancestors(store: &Store, parent: &Email) -> Vec<String> {
     const LONGEST_CHAIN: usize = 20;
     fn bare(id: &str) -> &str { id.trim().trim_matches(['<', '>']) }
     let own = bare(&parent.message_id);
-    let mut chain: Vec<&str> = Vec::new();
-    let mut message = Some(parent);
+    let mut chain: Vec<String> = Vec::new();
+    let mut message = Some(SharedEmail::from(parent.clone()));
     while let Some(email) = message {
         let known = chain.len();
         for id in std::iter::once(&email.in_reply_to).chain(email.references.iter().rev()).map(|id| bare(id)) {
-            if !id.is_empty() && id != own && !chain.contains(&id) {
-                chain.push(id);
+            if !id.is_empty() && id != own && !chain.iter().any(|above| above == id) {
+                chain.push(id.to_owned());
             }
         }
         // Its References name everything above it, also what is not saved here: only a message without them
         // (sent from here, or saved before they were kept) is followed through its own parent.
         let followed = email.references.is_empty() && chain.len() > known && chain.len() < LONGEST_CHAIN;
-        message = followed
-            .then(|| store.emails.iter().find(|e| e.account_id == parent.account_id && bare(&e.message_id) == bare(&email.in_reply_to)))
-            .flatten();
+        let above = bare(&email.in_reply_to);
+        let link = [above.to_owned()].into();
+        let found = followed
+            .then(|| store.emails.select(Some(parent.account_id), Which::Linked(&link), Parts::Heads, |e| bare(&e.message_id) == above));
+        message = found.and_then(|found| store.emails.note(found).into_iter().next());
     }
     if chain.len() > LONGEST_CHAIN {
         // The first message is the one that names the conversation: a long chain loses those after it.
@@ -141,7 +125,7 @@ fn ancestors(store: &Store, parent: &Email) -> Vec<String> {
         chain.truncate(LONGEST_CHAIN - 1);
         chain.extend(first);
     }
-    chain.into_iter().rev().map(String::from).collect()
+    chain.into_iter().rev().collect()
 }
 
 /// Start desktop and assistant drafts with the same sender, signature and quoted conversation.
@@ -192,6 +176,64 @@ pub(crate) fn new_message(
         }
     }
     Ok(draft)
+}
+
+/// Writes that the message of `draft` has left: its copy among the sent, and what follows for the draft, for the message
+/// it answers and for the signature.
+pub(super) fn has_left(store: &mut Store, draft: &Draft, mut sent: Email, by_assistant: bool) -> Vec<AppEvent> {
+    let (id, account_id) = (draft.id, sent.account_id);
+    // Preserve an external edit made while SMTP was running.
+    let had_draft = store.drafts.iter().any(|d| d.id == id);
+    store.drafts.retain(|d| d.id != id || d.updated != draft.updated);
+    let draft_removed = had_draft && !store.drafts.iter().any(|d| d.id == id);
+    let listed = known(&store.emails, account_id, &sent);
+    let sent_id = listed.unwrap_or_else(|| store.new_id());
+    sent.id = sent_id;
+    sent.thread_id = draft.reply_to.and_then(|r| store.email(r)).map(|e| e.thread_id.clone()).unwrap_or_else(|| sent.message_id.trim_matches(['<', '>']).to_string());
+    // thread_id copies the parent's thread, which is one level too high for a reply to a
+    // reply, so the direct parent is recorded on its own (ADR-0010).
+    sent.in_reply_to = draft.reply_to.and_then(|r| store.email(r)).map(|e| e.message_id.trim_matches(['<', '>']).to_string()).unwrap_or_default();
+    for (index, attachment) in sent.attachments.iter_mut().enumerate() { attachment.id = sent_id.saturating_mul(1000).saturating_add(index as u64); }
+    match listed.and_then(|id| store.emails.by_id_mut(id)) {
+        // The provider listed it before this write: one message, one row, with the text and the files written here.
+        // Where the mailbox is read by identity, all the rest is as the provider says.
+        Some(row) if row.remote_generation > 0 => {
+            row.local_sent = true;
+            row.outgoing_fingerprint = sent.outgoing_fingerprint;
+            row.body = sent.body;
+            row.attachments = sent.attachments;
+            (row.remote_only, row.storage_evicted, row.attachments_unknown) = (false, false, false);
+        }
+        Some(row) => {
+            merge_remote(&mut sent, row);
+            *row = sent.into();
+        }
+        None => store.emails.push(sent),
+    }
+    let mut touched = vec![sent_id];
+    if let Some(e) = draft.reply_to.and_then(|r| store.email_mut(r)) {
+        e.replied = true;
+        touched.push(e.id);
+    }
+    if draft.from_alias.is_none() {
+        // «None» is remembered only where the person could choose: not without signatures, nor for a mailbox
+        // bound to one, nor for what an assistant sends.
+        let has_signatures = !store.signatures.is_empty();
+        if let Some(a) = store.accounts.iter_mut().find(|a| a.id == account_id) {
+            if draft.signature_id.is_some() {
+                a.last_signature = draft.signature_id;
+            } else if has_signatures && !by_assistant && a.signature == SignatureBinding::MostRecent {
+                a.last_signature = Some(NO_SIGNATURE);
+            }
+        }
+    }
+    let mut events = Vec::new();
+    if draft_removed {
+        events.push(AppEvent::DraftsChanged { ids: vec![id] });
+    }
+    events.push(AppEvent::EmailChanged { account_id, ids: touched });
+    events.push(AppEvent::CountsChanged { account_id });
+    events
 }
 
 #[derive(Clone)]
@@ -403,87 +445,47 @@ impl DraftService {
             .map_err(|_| AppError::delivery_not_started("Draft operation lock failed"))?;
         let before_send = |error: AppError| AppError::delivery_not_started(error.message);
         let store = self.context.read_shared().map_err(before_send)?;
-        let id = draft.id;
-        let draft = draft.clone();
-        let to = self.validate(&store, &draft).map_err(before_send)?;
+        let to = self.validate(&store, draft).map_err(before_send)?;
         let account = self.context.account(&store, draft.account_id).map_err(before_send)?;
-        let from_addr = account.sender_address(draft.from_alias.as_deref())
-            .ok_or_else(|| AppError::delivery_not_started("Choose a sender configured for this account"))?;
+        let mut sent = self.sent_copy(&store, draft, plain, sender_name).map_err(before_send)?;
         let rendered = richtext::Rendered { plain:plain.to_string(), html };
-        let message_id = super::mcp_outbox::message_id(&draft, self.context.attachments.as_ref()).map_err(before_send)?;
+        let message = Self::outgoing(&store, draft, to, sent.message_id.clone(), rendered);
+        let remote = draft.remote_id.as_deref().map(|id| (id, draft.remote_revision.as_deref().unwrap_or_default()));
+        let accepted = self.context.mail.deliver(&account, sender_name, message, remote)?;
+        sent.remote_global_id = accepted.id;
+        sent.remote_thread = accepted.thread;
+        self.context.update_with_events(|current| Ok(((), has_left(current, draft, sent, by_assistant))))
+            .map_err(|e| AppError::new("sent_not_saved", format!("Message was sent but the local copy could not be saved. Do not send it again. {}", e.message)))
+    }
+
+    /// The copy that stays among the sent, with its text, its files and what proves which message it is.
+    pub(super) fn sent_copy(&self, store: &Store, draft: &Draft, plain: &str, sender_name: &str) -> AppResult<Email> {
+        let account = store.account(draft.account_id).ok_or_else(|| AppError::missing("Account"))?;
+        let from_addr = account.sender_address(draft.from_alias.as_deref())
+            .ok_or_else(|| AppError::validation("Choose a sender configured for this account"))?;
         // Snapshot references are immutable and must be readable before sending.
         // Keep their original filenames and bytes available to local Sent/export.
         let mut attachments = Vec::new();
         let mut digests = Vec::new();
         for path in &draft.attachments {
             let name = std::path::Path::new(path).file_name().and_then(|n| n.to_str())
-                .ok_or_else(|| AppError::delivery_not_started("Attachment filename is invalid"))?.to_string();
+                .ok_or_else(|| AppError::validation("Attachment filename is invalid"))?.to_string();
             let mut attachment = crate::model::Attachment { name: name.clone(), mime: "application/octet-stream".into(), path: Some(path.clone()), ..Default::default() };
-            let bytes = self.context.attachments.read_bytes(&attachment).map_err(before_send)?;
+            let bytes = self.context.attachments.read_bytes(&attachment)?;
             attachment.size = bytes.len() as u64;
             use sha2::{Digest, Sha256};
             digests.push((name, format!("{:x}", Sha256::digest(&bytes))));
             attachments.push(attachment);
         }
         let mut sent = Email {
-            account_id: account.id, folder: "Sent".into(), message_id: message_id.clone(), local_sent: true,
-            from_name: sender_name.to_string(), from_addr: from_addr.to_owned(), to: to.clone(), cc: addresses(&draft.cc),
-            subject: draft.subject.clone(), body: rendered.plain.clone(), date: self.context.clock.now(),
+            account_id: account.id, folder: "Sent".into(), local_sent: true,
+            message_id: super::mcp_outbox::message_id(draft, self.context.attachments.as_ref())?,
+            from_name: sender_name.to_string(), from_addr: from_addr.to_owned(), to: addresses(&draft.to), cc: addresses(&draft.cc),
+            subject: draft.subject.clone(), body: plain.to_owned(), date: self.context.clock.now(),
             read: true, classified: true, attachments, ..Default::default()
         };
         sent.outgoing_fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&sent, &digests);
-        let message = Self::outgoing(&store, &draft, to, message_id, rendered);
-        if let Some(remote)=&draft.remote_id {
-            self.context.mail.send_remote_draft(&account,sender_name,message,remote,draft.remote_revision.as_deref().unwrap_or_default())?;
-        } else {
-            self.context.mail.send(&account, sender_name, message)?;
-        }
-        self.context.update_with_events(|current| {
-            // Preserve an external edit made while SMTP was running.
-            let had_draft = current.drafts.iter().any(|d| d.id == id);
-            current.drafts.retain(|d| d.id != id || d.updated != draft.updated);
-            let draft_removed = had_draft && !current.drafts.iter().any(|d| d.id == id);
-            let listed = current.emails.iter().position(|row| crate::domain::mail_identity::same_message(row, &sent));
-            let sent_id = match listed { Some(at) => current.emails[at].id, None => current.new_id() };
-            sent.id = sent_id;
-            sent.thread_id = draft.reply_to.and_then(|r| current.email(r)).map(|e| e.thread_id.clone()).unwrap_or_else(|| sent.message_id.trim_matches(['<', '>']).to_string());
-            // thread_id copies the parent's thread, which is one level too high for a reply to a
-            // reply, so the direct parent is recorded on its own (ADR-0010).
-            sent.in_reply_to = draft.reply_to.and_then(|r| current.email(r)).map(|e| e.message_id.trim_matches(['<', '>']).to_string()).unwrap_or_default();
-            for (index, attachment) in sent.attachments.iter_mut().enumerate() { attachment.id = sent_id.saturating_mul(1000).saturating_add(index as u64); }
-            match listed {
-                // Gmail listed it before this write: one message, one row, with the text and the files written here.
-                Some(at) => {
-                    crate::domain::mail_identity::merge_remote(&mut sent, &current.emails[at]);
-                    current.emails[at] = sent;
-                }
-                None => current.emails.push(sent),
-            }
-            let mut touched = vec![sent_id];
-            if let Some(e) = draft.reply_to.and_then(|r| current.email_mut(r)) {
-                e.replied = true;
-                touched.push(e.id);
-            }
-            if draft.from_alias.is_none() {
-                // «None» is remembered only where the person could choose: not without signatures, nor for a mailbox
-                // bound to one, nor for what an assistant sends.
-                let has_signatures = !current.signatures.is_empty();
-                if let Some(a) = current.accounts.iter_mut().find(|a| a.id == account.id) {
-                    if draft.signature_id.is_some() {
-                        a.last_signature = draft.signature_id;
-                    } else if has_signatures && !by_assistant && a.signature == SignatureBinding::MostRecent {
-                        a.last_signature = Some(NO_SIGNATURE);
-                    }
-                }
-            }
-            let mut events = Vec::new();
-            if draft_removed {
-                events.push(AppEvent::DraftsChanged { ids: vec![id] });
-            }
-            events.push(AppEvent::EmailChanged { account_id: account.id, ids: touched });
-            events.push(AppEvent::CountsChanged { account_id: account.id });
-            Ok(((), events))
-        }).map_err(|e| AppError::new("sent_not_saved", format!("Message was sent but the local copy could not be saved. Do not send it again. {}", e.message)))
+        Ok(sent)
     }
     fn outgoing(store: &Store, draft: &Draft, to: Vec<String>, message_id: String, rendered: richtext::Rendered) -> OutgoingMessage {
         let parent = draft.reply_to.and_then(|id| store.email(id));
@@ -498,6 +500,9 @@ impl DraftService {
             html: rendered.html,
             in_reply_to: parent.map(|e| e.message_id.clone()),
             references: parent.map(|e| ancestors(store, e)).unwrap_or_default(),
+            // A reply with a subject of its own begins another conversation, as one from another mailbox does.
+            thread: parent.filter(|e| e.account_id == draft.account_id && !e.remote_deleted && !e.remote_thread.is_empty() && send_review::same_subject(&e.subject, &draft.subject))
+                .map(|e| e.remote_thread.clone()),
             attachments: draft.attachments.clone(),
         }
     }

@@ -19,6 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "support/conversation_sample.rs"]
+mod sample;
+
 struct ClockStub;
 impl Clock for ClockStub {
     fn now(&self) -> i64 {
@@ -3935,4 +3938,159 @@ fn idle_indicator_uses_the_recovery_index_and_drops_deleted_recordings() {
     assert_eq!(f.service.interrupted_capture().unwrap().meeting_id, Some(id));
     f.service.delete(id).unwrap();
     assert!(f.service.interrupted_capture().is_none());
+}
+
+/// The mail and the meeting of the guide (`support/conversation_sample.rs`), and an assistant that keeps what it reads.
+mod answers {
+    use super::{sample::id, *};
+    use qamille::{
+        application::assistant::{Answer, AssistantService, SOURCES_CHANGED},
+        domain::search::ParsedQuery,
+    };
+
+    /// Finds the offer and the agreement, whatever the question.
+    struct Found;
+    impl SearchGateway for Found {
+        fn search(&self, store: &Store, query: &ParsedQuery, _: usize) -> AppResult<SearchReport> {
+            let hit = |id: u64| {
+                let email = store.email(id).filter(|email| query.may_answer(email))?;
+                Some(SearchHit { email_id: id, score: 0.0, passage: String::new(), subject: Some(email.subject.clone()), attachment: None })
+            };
+            Ok([id::AGREEMENT, id::QUOTE].into_iter().filter_map(hit).collect::<Vec<_>>().into())
+        }
+        fn installed(&self) -> bool {
+            false
+        }
+    }
+    type Act = Box<dyn Fn(usize) + Send + Sync>;
+    struct Reader {
+        given: Mutex<Vec<String>>,
+        /// Done while the answer number … is written.
+        meanwhile: Act,
+    }
+    impl AssistantGateway for Reader {
+        fn summarize(&self, _: &Settings, _: &str, _: &str) -> AppResult<String> {
+            unreachable!()
+        }
+        fn reply(&self, _: &Settings, _: &Email, _: &str) -> AppResult<String> {
+            unreachable!()
+        }
+        fn ask(&self, _: &Settings, _: &str, context: &str) -> AppResult<String> {
+            let mut given = self.given.lock().unwrap();
+            given.push(context.into());
+            (self.meanwhile)(given.len());
+            Ok("answer".into())
+        }
+        fn classify(&self, _: &Settings, _: &Email, _: &[String]) -> AppResult<(Category, Vec<String>)> {
+            unreachable!()
+        }
+    }
+
+    const COMPARE: &str = "Quale sconto abbiamo proposto in riunione per il preventivo PRV-418?";
+
+    fn fixture() -> Fixture {
+        let f = Fixture::new();
+        f.context
+            .update(|store| {
+                *store = Store { meetings: vec![], ..sample::store() };
+                Ok(())
+            })
+            .unwrap();
+        f.repo.create(&sample::meeting(1)).unwrap();
+        f
+    }
+    /// The answer, and what was read for it each time.
+    fn ask(f: &Fixture, question: &str, meanwhile: Act) -> (AppResult<Answer>, Vec<String>) {
+        let reader = Arc::new(Reader { given: Mutex::default(), meanwhile });
+        let assistant = AssistantService::new(f.context.clone(), reader.clone(), Arc::new(Found)).with_meetings(f.service.clone());
+        let answer = assistant.ask(question);
+        let given = reader.given.lock().unwrap().clone();
+        (answer, given)
+    }
+    fn correct(repo: &FileMeetingRepository, change: impl Fn(&mut MeetingDetail)) {
+        repo.update(8_001, &mut |d| {
+            change(d);
+            Ok(())
+        })
+        .unwrap();
+    }
+    fn second_version(d: &mut MeetingDetail) {
+        let new = sample::meeting(2);
+        (d.transcripts, d.active_transcript) = (new.transcripts, new.active_transcript);
+    }
+
+    #[test]
+    fn a_question_about_mail_reads_no_meeting_and_a_comparison_reads_both() {
+        let f = fixture();
+        let (answer, given) = ask(&f, "Quale email conferma il preventivo PRV-418?", Box::new(|_| {}));
+        assert!(answer.unwrap().meeting_sources.is_empty());
+        assert!(given[0].contains("12.500 €") && !given[0].contains("Meeting ["), "{}", given[0]);
+
+        let (answer, given) = ask(&f, COMPARE, Box::new(|_| {}));
+        let answer = answer.unwrap();
+        let hit = answer.meeting_sources.iter().find(|hit| hit.text.contains("2.000 €")).unwrap();
+        assert_eq!((hit.meeting_id, hit.kind.as_str(), hit.at_ms), (8_001, "transcript", Some(125_000)));
+        assert_eq!((hit.version.as_deref(), hit.segment_id.as_deref()), (Some("trascrizione-1"), Some("trascrizione-1-2")));
+        assert_eq!(hit.date, sample::meeting(1).meeting.date);
+        assert!(given[0].contains("Meeting [8001] Riunione cantiere on Thu 05 Mar 2026"), "{}", given[0]);
+        assert!(given[0].contains("trascrizione-1-2 / versione trascrizione-1 / posizione audio 125000 ms"), "{}", given[0]);
+        assert_eq!(answer.sources.iter().map(|hit| hit.email_id).collect::<Vec<_>>(), [id::QUOTE, id::AGREEMENT], "each source keeps its own place");
+    }
+
+    #[test]
+    fn c7_a_transcript_corrected_during_the_answer_is_read_again() {
+        let f = fixture();
+        let repo = f.repo.clone();
+        let (answer, given) = ask(&f, COMPARE, Box::new(move |answer| {
+            if answer == 1 {
+                correct(&repo, second_version);
+            }
+        }));
+        assert_eq!(given.len(), 2);
+        assert!(given[0].contains("2.000 €") && !given[1].contains("2.000 €") && given[1].contains("2.500 €"), "{}", given[1]);
+        assert!(answer.unwrap().meeting_sources.iter().filter(|hit| hit.kind == "transcript").all(|hit| hit.version.as_deref() == Some("trascrizione-2")));
+    }
+
+    #[test]
+    fn c7_a_meeting_left_out_or_deleted_during_the_answer_is_not_a_source() {
+        for change in [(|d: &mut MeetingDetail| d.included_in_search = false) as fn(&mut MeetingDetail), |d| d.deleted = true] {
+            let f = fixture();
+            let repo = f.repo.clone();
+            let (answer, given) = ask(&f, COMPARE, Box::new(move |answer| {
+                if answer == 1 {
+                    correct(&repo, change);
+                }
+            }));
+            assert!(answer.unwrap().meeting_sources.is_empty());
+            assert!(!given[1].contains("Meeting ["), "{}", given[1]);
+        }
+    }
+
+    #[test]
+    fn an_answer_from_sources_that_keep_changing_is_not_given() {
+        let f = fixture();
+        let context = f.context.clone();
+        let (answer, given) = ask(&f, COMPARE, Box::new(move |answer| {
+            context
+                .update(|store| {
+                    store.emails.by_id_mut(id::QUOTE).unwrap().body = format!("Totale corretto {answer} volte.");
+                    Ok(())
+                })
+                .unwrap();
+        }));
+        assert_eq!(answer.err().unwrap().code, SOURCES_CHANGED);
+        assert_eq!(given.len(), 2);
+    }
+
+    #[test]
+    fn the_passages_with_more_words_of_the_question_come_before_the_first_word_of_it() {
+        let mut others: Vec<MeetingDetail> = (0..12)
+            .map(|n| MeetingDetail::legacy(Meeting { id: 100 + n, title: "Riunione".into(), notes: "Quale preventivo?".into(), date: 2_000_000_000, ..Default::default() }))
+            .collect();
+        others.push(sample::meeting(1));
+        let words = ["preventivo", "sconto", "proponiamo"].map(String::from);
+        let hits = qamille::application::meetings::evidence(&others, &words, 8);
+        assert_eq!(hits.len(), 8);
+        assert_eq!((hits[0].meeting_id, hits.iter().any(|hit| hit.text.contains("2.000 €"))), (8_001, true), "the oldest first");
+    }
 }

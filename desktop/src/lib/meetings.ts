@@ -154,6 +154,8 @@ export interface AudioCleanup {
 export interface MeetingHit {
   meeting_id: number;
   title: string;
+  /** When the meeting was. */
+  date?: number;
   kind: string;
   text: string;
   at_ms: number | null;

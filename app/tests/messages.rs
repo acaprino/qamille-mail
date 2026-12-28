@@ -2,7 +2,7 @@
 //! words the application can find, including a real SQLite FTS round trip.
 use qamille::infrastructure::providers::imap::protocol;
 use qamille::{
-    domain::{attached_message, mail_identity::assign_attachment_ids, message::{FileRole, Message, Size}, pec},
+    domain::{attached_message, mail_identity::assign_attachment_ids, message::{FileRole, Message, Size}, pec, retrieval::Search, search::{Order, ParsedQuery}},
     infrastructure::{lexical_index, mail, mail_index_source},
     model::{Account, Attachment, Email, Store},
 };
@@ -104,7 +104,12 @@ fn a_signed_invoice_is_found_by_words_only_in_the_xml_after_the_source_is_evicte
     let mut store = Store::default();
     store.accounts.push(Account { id: 2, ..Default::default() });
     store.emails.push(email);
-    let search = |word| lexical_index::search(&root.0, &store, word, Some(2), 0, "").unwrap().unwrap();
+    let search = |word| {
+        let query = ParsedQuery::parse(&store, word, 0).unwrap();
+        let words = lexical_index::words(&root.0, &[2], &query, false).unwrap();
+        let found = Search { store: &store, query: &query, account: Some(2), words: &words, text: &|_| None }.run(Order::Newest, false).unwrap();
+        found.matches.iter().map(|found| found.id).collect::<Vec<_>>()
+    };
     assert_eq!(search(query), [7]);
     assert!(search("ViolettaCinquantadue").is_empty());
 }

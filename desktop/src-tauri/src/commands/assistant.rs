@@ -1,6 +1,6 @@
 use crate::runtime::{DesktopState, blocking};
-use qamille::application::{AppResult, assistant::{Answer, ConversationTurn}};
-use tauri::State;
+use qamille::application::{AppResult, assistant::{Answer, ConversationTurn}, summaries::{ShownSummary, SummaryStatus}};
+use tauri::{AppHandle, Emitter, State};
 #[tauri::command]
 pub async fn summarize_mail(state: State<'_, DesktopState>, id: u64) -> AppResult<String> {
     let s = state.assistant.clone();
@@ -14,6 +14,26 @@ pub async fn ask_assistant(
 ) -> AppResult<Answer> {
     let s = state.assistant.clone();
     blocking(move || s.ask_with_history(&question, history.as_deref().unwrap_or_default())).await
+}
+
+#[tauri::command]
+pub async fn summaries_status(state: State<'_, DesktopState>) -> AppResult<Vec<SummaryStatus>> {
+    let s = state.summaries.clone();
+    blocking(move || s.status()).await
+}
+/// `service`: the one that the person read on the page, `None` to turn the summaries of the account off.
+#[tauri::command]
+pub async fn configure_summaries(app: AppHandle, state: State<'_, DesktopState>, account_id: u32, service: Option<String>, paused: bool) -> AppResult<()> {
+    let s = state.summaries.clone();
+    blocking(move || s.configure(account_id, service, paused)).await?;
+    // The open message stops showing what was just turned off.
+    let _ = app.emit("summaries-changed", ());
+    Ok(())
+}
+#[tauri::command]
+pub async fn conversation_summary(state: State<'_, DesktopState>, id: u64) -> AppResult<Option<ShownSummary>> {
+    let s = state.summaries.clone();
+    blocking(move || s.of(id)).await
 }
 
 #[tauri::command]

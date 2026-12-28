@@ -1,5 +1,5 @@
 //! Durable delivery records shared by every host. A claimed delivery is never retried blindly.
-use super::model::{Draft, Signature};
+use super::{model::{Draft, Signature}, remote_sync::Transport};
 use serde::{Deserialize, Serialize};
 
 impl Draft {
@@ -48,6 +48,21 @@ pub enum DeliveryStatus {
     NeedsReview,
 }
 
+/// The one time a delivery was handed to the provider. It stays bound to the way it took, also when the mailbox has
+/// taken another one since.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attempt {
+    pub transport: Transport,
+    pub started_at: i64,
+}
+
+/// What the provider says of a message it has taken: its identity there, if it gives one, and its conversation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Accepted {
+    pub id: Option<u64>,
+    pub thread: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Delivery {
     pub id: u64,
@@ -76,6 +91,9 @@ pub struct Delivery {
     pub requires_mcp_send: bool,
     #[serde(default)]
     pub source_profile: Option<String>,
+    /// `None` until it is handed over, and for what older versions sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<Attempt>,
 }
 
 impl Delivery {

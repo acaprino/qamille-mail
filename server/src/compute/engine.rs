@@ -179,6 +179,10 @@ impl ComputeBackend for OnnxBackend {
         self.with_model(false, |model| model.chunk_text(text))
     }
 
+    fn chunk_spans(&self, text: &str) -> Result<Vec<(usize, usize)>, ComputeError> {
+        self.with_model(false, |model| model.chunk_spans(text))
+    }
+
     fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, ComputeError> {
         self.embed_counted(inputs).map(|(vectors, _)| vectors)
     }

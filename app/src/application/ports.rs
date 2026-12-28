@@ -2,7 +2,11 @@ use super::{AppError, AppResult};
 use crate::domain::activity::{
     ACTIVITY_RETENTION_MS, ActivityEntry, ActivityFilter, ActivityOutcome, NewActivity,
 };
+use crate::domain::contact_view::Correspondents;
+use crate::domain::embedding::VectorSpace;
 use crate::domain::model::{Account, Attachment, Category, Email, Settings, Store};
+use crate::domain::retrieval::{Coverage, WordIndex};
+use crate::domain::summary::{Generator, Source, Summary};
 
 /// Atomic read-modify-write of the mail aggregate. An adapter must invoke the
 /// operation once and commit only on Ok. Network work must stay outside it.
@@ -10,37 +14,30 @@ pub trait StoreRepository: Send + Sync {
     fn read(&self) -> AppResult<Store>;
     /// Only a workspace-wide grant includes its shared (unowned) address book.
     fn includes_local_contacts(&self) -> bool { true }
-    /// The committed store, shared and read-only. Adapters that can keep it
-    /// between writes (SQLite: until `PRAGMA data_version` moves) avoid a full
-    /// read per call; the default reads.
+    /// The committed store, shared and read-only: an adapter that can keep it between writes avoids
+    /// a read per call. The messages of a store may still be in the archive (`Emails`): read later,
+    /// they are as they are then, perhaps newer than the rest.
     fn read_shared(&self) -> AppResult<std::sync::Arc<Store>> {
         self.read().map(std::sync::Arc::new)
+    }
+    /// The committed store with its messages as they are now, however long it is kept: for work that
+    /// plans on them, asks a server and then compares. Not to be kept longer, because the store cannot
+    /// fold its log meanwhile.
+    fn read_pinned(&self) -> AppResult<std::sync::Arc<Store>> {
+        self.read_shared()
     }
     /// A number that moves with every committed change, by any process, read without the store:
     /// a process that only waits for work looks at this instead of at the mailbox. `None` when the
     /// adapter has no such number, and the caller has to read.
     fn version(&self) -> AppResult<Option<i64>> { Ok(None) }
+    /// The people seen in the mail of each account.
+    fn correspondents(&self) -> AppResult<std::sync::Arc<Correspondents>> {
+        Ok(std::sync::Arc::new(Correspondents::of(&self.read_shared()?.emails)?))
+    }
     /// Lets go of the committed store kept for `read_shared` when nothing asked for it for `idle`;
     /// the next read loads it again. For a process nobody is using right now.
     fn release_memory(&self, _idle: std::time::Duration) {}
     fn transaction(&self, operation: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()>;
-    /// `transaction` for an operation that changes no message except those
-    /// whose id is in `emails` (it may change or remove them); everything else
-    /// in the store (accounts, undo actions, drafts, settings…) it may change
-    /// freely. Adding messages or reordering them stays correct but forfeits
-    /// the benefit. An adapter may then skip copying and comparing the whole
-    /// mailbox (SQLite: the committed snapshot is changed in place and only the
-    /// listed messages are compared), so a change to an unlisted message may
-    /// be lost: debug builds check the promise and panic when it is broken.
-    /// The default runs `transaction`.
-    fn transaction_on_emails(
-        &self,
-        emails: &[u64],
-        operation: &mut dyn FnMut(&mut Store) -> AppResult<()>,
-    ) -> AppResult<()> {
-        let _ = emails;
-        self.transaction(operation)
-    }
     /// Inserts or enriches metadata-only rows of one account (history,
     /// indexing, server search): a known message, by `same_message`, keeps its
     /// local state and gains identity and location (`merge_remote`); a new one
@@ -431,6 +428,8 @@ pub struct OutgoingMessage {
     pub in_reply_to: Option<String>,
     /// The Message-IDs above `in_reply_to`, oldest first.
     pub references: Vec<String>,
+    /// The conversation of the provider a reply belongs to, when the mailbox knows it.
+    pub thread: Option<String>,
     pub attachments: Vec<String>,
 }
 
@@ -460,11 +459,21 @@ pub trait MailGateway: Send + Sync {
     }
     fn configure(&self, _account: &mut Account) -> AppResult<()> { Ok(()) }
     fn index_source(&self, _account: &Account) -> Option<&dyn super::indexing_ports::IndexSource> { None }
+    /// The mailbox by the identity of its messages, for a provider that gives them one and an account that can ask so.
+    fn mailbox(&self, _account: &Account) -> Option<&dyn super::mailbox_ports::MailboxSource> { None }
     fn list_sender_aliases(&self, _account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {
         Err(AppError::new("unsupported_capability", "Sender import is unavailable for this account"))
     }
     fn send_remote_draft(&self,_account:&Account,_sender_name:&str,_message:OutgoingMessage,_id:&str,_revision:&str)->AppResult<()> {
         Err(super::AppError::new("unsupported_capability","Sending synchronized cloud drafts is unavailable for this provider"))
+    }
+    /// Sends a message, or the provider's own copy of its draft with these words: `draft` is its id and the revision
+    /// last seen here. Answers which message it has become, as far as the provider says it.
+    fn deliver(&self, account: &Account, sender_name: &str, message: OutgoingMessage, draft: Option<(&str, &str)>) -> AppResult<crate::domain::outbox::Accepted> {
+        match draft {
+            Some((id, revision)) => self.send_remote_draft(account, sender_name, message, id, revision),
+            None => self.send(account, sender_name, message),
+        }.map(|()| Default::default())
     }
     /// Revalidate a persisted MCP grant immediately before a remote delivery.
     fn authorize_mcp_delivery(&self,profile:Option<&str>,_account_id:u32)->AppResult<()> {
@@ -581,12 +590,30 @@ pub struct SearchHit {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attachment: Option<SearchAttachment>,
 }
+/// What a search found, and how much of the mail it is about was looked at.
+#[derive(Clone, Default)]
+pub struct SearchReport {
+    pub hits: Vec<SearchHit>,
+    pub coverage: Coverage,
+    /// Why some messages were not compared by meaning.
+    pub missing: Option<super::AppError>,
+    /// The vector of the question, when one was made: nobody has to ask for it again.
+    pub question: Option<(VectorSpace, Vec<f32>)>,
+}
+impl From<Vec<SearchHit>> for SearchReport {
+    fn from(hits: Vec<SearchHit>) -> Self {
+        Self { hits, ..Default::default() }
+    }
+}
 pub trait SearchGateway: Send + Sync {
-    fn lexical_search(&self, _store:&Store, _query:&crate::domain::search::ParsedQuery, _account:Option<u32>, _sort:&str)->AppResult<Option<Vec<u64>>> {Ok(None)}
+    /// What the word indexes of `accounts` know about `query`, with how well each message answers when
+    /// it is `ranked`.
+    fn words(&self, _accounts: &[u32], _query: &crate::domain::search::ParsedQuery, _ranked: bool) -> AppResult<WordIndex> {
+        Ok(WordIndex::new())
+    }
+    /// The words and the vectors of one message.
     fn index_document(&self, store: &Store, content: &super::indexing_ports::IndexContent, cancel: &std::sync::atomic::AtomicBool) -> AppResult<super::indexing_ports::DocumentIndexReport> {
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) { return Err(super::AppError::external("Indexing paused")); }
-        self.index_with_content(store, std::slice::from_ref(&content.email))?;
-        Ok(super::indexing_ports::DocumentIndexReport { indexed: true, warnings: content.warnings.clone() })
+        self.index_lexical(store, content, cancel)
     }
     /// Words only (BM25), without vectors: the search model is missing (EX-9).
     /// Sources without a word index have nothing to write.
@@ -594,27 +621,39 @@ pub trait SearchGateway: Send + Sync {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) { return Err(super::AppError::new("index_paused", "Indexing paused")); }
         Ok(super::indexing_ports::DocumentIndexReport { indexed: true, warnings: content.warnings.clone() })
     }
-    fn search(&self, store: &Store, query: &str, limit: usize) -> AppResult<Vec<SearchHit>>;
-    fn index(&self, store: &Store) -> AppResult<String>;
-    /// Content is temporary and must not be charged as persisted mail data.
-    fn index_with_content(&self, store: &Store, _content: &[Email]) -> AppResult<String> {
-        self.index(store)
-    }
+    /// The messages of `store` that answer `query` by their words or their meaning, the best first.
+    fn search(&self, store: &Store, query: &crate::domain::search::ParsedQuery, limit: usize) -> AppResult<SearchReport>;
     fn installed(&self) -> bool;
     /// There is no server to make the vectors (the gateway says `compute_not_connected`): the
     /// account shows `needs_server` and not «waiting for the model».
     fn needs_server(&self) -> bool {
         false
     }
-    /// Whether vectors can be made now: `Ok(false)` means words only for now. An error stops
-    /// the account's indexing without touching any message: `compute_unauthorized` (the server
+    /// Whether the vectors of an account can be made now: `Ok(false)` means words only for now. An
+    /// error stops its indexing without touching any message: `compute_unauthorized` (the server
     /// no longer knows this device, A8) or `model_mismatch` (D4).
-    fn semantic_readiness(&self) -> AppResult<bool> {
+    fn semantic_readiness(&self, _account: u32) -> AppResult<bool> {
         Ok(self.installed())
     }
-    /// Removes every vector, so that the messages are embedded again (D4 «reindex»).
-    fn reset_vectors(&self) -> AppResult<()> {
-        Ok(())
+    /// Moves some of the vectors that an older version saved into the index of this one, without
+    /// making any; `false` when there is nothing left to move.
+    fn adopt_vectors(&self) -> AppResult<bool> {
+        Ok(false)
+    }
+    /// What the search by meaning covers in an account.
+    fn vector_coverage(&self, _account: u32) -> crate::domain::indexing::VectorCoverage {
+        Default::default()
+    }
+    /// Up to `limit` messages of an account with images that the service can embed now and could
+    /// not before.
+    fn images_to_embed(&self, _account: u32, _limit: usize) -> AppResult<Vec<u64>> {
+        Ok(Vec::new())
+    }
+    /// The person agrees to make the vectors of every account in the space of the server connected
+    /// now (D4 «reindex»). `redo` gets the messages that already have them and marks the others;
+    /// only then is the new space accepted, so that a stop in between asks again.
+    fn rebuild_vectors(&self, redo: &mut dyn FnMut(&std::collections::HashSet<u64>) -> AppResult<()>) -> AppResult<()> {
+        redo(&std::collections::HashSet::new())
     }
     fn install_status(&self) -> ModelInstallStatus {
         ModelInstallStatus { installed: self.installed(), ..Default::default() }
@@ -635,12 +674,84 @@ pub trait AssistantGateway: Send + Sync {
     fn summarize(&self, settings: &Settings, kind: &str, text: &str) -> AppResult<String>;
     fn reply(&self, settings: &Settings, email: &Email, instruction: &str) -> AppResult<String>;
     fn ask(&self, settings: &Settings, question: &str, context: &str) -> AppResult<String>;
+    /// The service that would write a summary in the background now, for the person to know where the mail goes.
+    /// `None` without one: the built-in rules write none.
+    fn generator(&self, _settings: &Settings) -> Option<Generator> {
+        None
+    }
+    /// How many characters of question and context `ask` can use with the service of `settings`.
+    fn room(&self, _settings: &Settings) -> usize {
+        48_000
+    }
     fn classify(
         &self,
         settings: &Settings,
         email: &Email,
         labels: &[String],
     ) -> AppResult<(Category, Vec<String>)>;
+}
+
+/// A conversation that waits for its summary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SummaryJob {
+    /// One of its messages.
+    pub email: u64,
+    /// `summary::revision` when it was queued.
+    pub revision: String,
+    /// Of its latest message.
+    pub date: i64,
+    pub due: i64,
+    /// Requests that failed.
+    pub attempts: u32,
+}
+/// What the summaries of an account did and have to do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SummaryProgress {
+    pub ready: usize,
+    pub waiting: usize,
+    /// Conversations that wait for a change after too many failures.
+    pub failed: usize,
+    /// Requests of the day.
+    pub today: usize,
+    pub retry_at: i64,
+    pub notice: Option<String>,
+}
+/// The saved summaries and their queue, by account. All of it can be deleted and written again.
+pub trait SummaryStore: Send + Sync {
+    /// The accounts that something is saved for.
+    fn accounts(&self) -> AppResult<Vec<u32>>;
+    /// Deletes all that is saved for an account: summaries, vectors and queue.
+    fn remove(&self, account: u32) -> AppResult<()>;
+    /// The queue holds these `jobs` for `generator` and no others. One that was there keeps its time and its attempts.
+    fn queue(&self, account: u32, generator: &str, jobs: &[SummaryJob]) -> AppResult<()>;
+    /// The next one to do at `now`: the latest conversation, before the ones that something went wrong with. `None`
+    /// also when the day had `daily` requests, or while the account rests after a failure ([`Self::pause`]).
+    fn next(&self, account: u32, now: i64, daily: usize) -> AppResult<Option<SummaryJob>>;
+    /// A request of `day` is about to be made.
+    fn asked(&self, account: u32, day: i64) -> AppResult<()>;
+    /// The request for `revision` failed. `retry` `None`: never again for that revision.
+    fn failed(&self, account: u32, revision: &str, retry: Option<i64>, reason: &str) -> AppResult<()>;
+    /// The job of `revision` waits until then. No request was made for it, so no attempt is counted.
+    fn postpone(&self, account: u32, revision: &str, until: i64, reason: &str) -> AppResult<()>;
+    /// Nothing is asked for this account until then, for a `reason` that lasts until a summary is written or nothing
+    /// is left to write.
+    fn pause(&self, account: u32, until: i64, reason: &str) -> AppResult<()>;
+    fn drop_job(&self, account: u32, revision: &str) -> AppResult<()>;
+    /// Saves a summary in place of those about the same messages, and ends its job.
+    fn publish(&self, account: u32, summary: &Summary) -> AppResult<()>;
+    fn summary(&self, account: u32, revision: &str) -> AppResult<Option<Summary>>;
+    /// Every summary, one at a time.
+    fn each(&self, account: u32, each: &mut dyn FnMut(Summary)) -> AppResult<()>;
+    /// The messages of every summary, by its revision.
+    fn sources(&self, account: u32) -> AppResult<Vec<(String, Vec<Source>)>>;
+    /// The revisions that `generator` already summarised.
+    fn revisions(&self, account: u32, generator: &str) -> AppResult<std::collections::HashSet<String>>;
+    /// Deletes some summaries, and the oldest ones above `kept`.
+    fn forget(&self, account: u32, revisions: &[String], kept: usize) -> AppResult<()>;
+    /// Up to `limit` summaries without a vector of `space`.
+    fn without_vector(&self, account: u32, space: &VectorSpace, limit: usize) -> AppResult<Vec<Summary>>;
+    fn set_vector(&self, account: u32, revision: &str, space: &VectorSpace, vector: &[f32]) -> AppResult<()>;
+    fn progress(&self, account: u32, day: i64) -> AppResult<SummaryProgress>;
 }
 
 /// What a finished Google sign-in opened. One consent covers the mail, the calendar and the contacts, and the person
@@ -699,11 +810,15 @@ pub use crate::domain::search_remote::RemoteScope;
 
 /// Where a provider search stopped: the folder, its generation and the lowest
 /// UID already shown. A changed generation starts again from the first page.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct RemoteCursor {
     pub folder: String,
     pub uid_validity: u32,
     pub before_uid: u32,
+    /// Where a mailbox read by identity goes on, in the words of its provider, instead of the three above.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub page: String,
 }
 
 #[derive(Clone, Debug, Default)]

@@ -1,6 +1,6 @@
 //! Read the alternatives in this envelope. Explicit HTML attachments
 //! must never replace a message's body.
-use super::Message;
+use super::{Message, Part};
 use mail_parser::{MessagePart, PartKind};
 use std::borrow::Cow;
 
@@ -26,6 +26,16 @@ impl Message<'_> {
             }));
         }
         root.parts().find(|p| named_alternative(*p))?.text()
+    }
+
+    /// The places of the texts this message is shown with, the HTML ones first. One can come twice.
+    pub(crate) fn shown(&self) -> Vec<Vec<u32>> {
+        let root = self.inner.root();
+        let named = root.parts().filter(|part| named_alternative(*part));
+        root.html_body().chain(named).chain(root.text_body())
+            .filter(|part| part.is_text())
+            .map(|part| Part { part, index: 0 }.section())
+            .collect()
     }
 
     pub(super) fn bodies(&self) -> (String, String) {

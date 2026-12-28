@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 const INDENT: &str = "    ";
 const INDENT_PX: usize = 24;
+/// A margin of the page can say any number: what is written for it stays a readable one.
+const MAX_INDENTS: usize = 20;
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Style {
@@ -511,7 +513,7 @@ impl Reader {
     }
 
     fn indent(&self) -> usize {
-        self.blocks.iter().map(|b| b.2).sum()
+        self.blocks.iter().fold(0usize, |levels, b| levels.saturating_add(b.2)).min(MAX_INDENTS)
     }
 
     /// Starts a line if none is open, writing its indent and list mark.

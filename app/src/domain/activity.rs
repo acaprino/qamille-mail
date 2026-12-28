@@ -166,6 +166,14 @@ pub mod code {
     pub const MODEL_FAILED: &str = "modelFailed";
     pub const CONTACTS_COMPLETE: &str = "contactsComplete";
     pub const CONTACTS_FAILED: &str = "contactsFailed";
+    /// What the person's rules did (`domain::message_rule`): one row for each new message…
+    pub const RULE_LABEL: &str = "ruleLabel";
+    pub const RULE_SEEN: &str = "ruleSeen";
+    pub const RULE_ARCHIVE: &str = "ruleArchive";
+    pub const RULE_FAILED: &str = "ruleFailed";
+    /// …and one, with the number of messages, for each application to earlier mail or its undoing.
+    pub const RULE_RUN: &str = "ruleRun";
+    pub const RULE_UNDO: &str = "ruleUndo";
 }
 
 /// The mail actions that enter the log; every other action string (read, pin,

@@ -2,9 +2,10 @@
 use super::contact_match::{MatchContext, certain_groups};
 use super::contact_merge::{merge_fields, rank};
 use super::contacts::*;
+use super::emails::{Emails, Parts, Unreadable, Which};
 use super::model::Email;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObservedPerson {
@@ -24,23 +25,60 @@ pub fn split_person(value: &str) -> (String, String) {
     }
 }
 
-/// People seen in mail per account: senders override earlier names, recipients never do.
-pub fn observed_people<E: std::borrow::Borrow<Email>>(emails: &[E]) -> Vec<ObservedPerson> {
-    let mut people: BTreeMap<(u32, String), String> = BTreeMap::new();
-    // The receipts of a certified mailbox come from the provider, not from a person.
-    for email in emails.iter().map(E::borrow).filter(|e| !e.pec.as_ref().is_some_and(|pec| pec.kind.is_receipt())) {
+/// Somebody seen in mail, by one account.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Correspondent {
+    pub name: String,
+    /// Messages written to them, and messages they appear in.
+    pub written: usize,
+    pub seen: usize,
+}
+
+/// The people seen in mail per account, gathered one message at a time in store order: senders
+/// override earlier names, recipients never do.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Correspondents(BTreeMap<(u32, String), Correspondent>);
+impl Correspondents {
+    pub fn of(emails: &Emails) -> Result<Self, Unreadable> {
+        let mut people = Self::default();
+        emails.visit(None, Which::All, Parts::Heads, |email| people.add(email))?;
+        Ok(people)
+    }
+    pub fn add(&mut self, email: &Email) {
+        // The receipts of a certified mailbox come from the provider, not from a person.
+        if email.pec.as_ref().is_some_and(|pec| pec.kind.is_receipt()) {
+            return;
+        }
+        let mut addresses = BTreeSet::new();
         let sender = email.from_addr.trim().to_lowercase();
         if !sender.is_empty() {
-            people.insert((email.account_id, sender), email.from_name.clone());
+            self.0.entry((email.account_id, sender.clone())).or_default().name = email.from_name.clone();
+            addresses.insert(sender);
         }
         for value in email.to.iter().chain(&email.cc) {
             let (name, address) = split_person(value);
             if !address.is_empty() {
-                people.entry((email.account_id, address)).or_insert(name);
+                self.0.entry((email.account_id, address.clone())).or_insert(Correspondent { name, ..Default::default() });
+                addresses.insert(address);
             }
         }
+        for address in addresses {
+            let person = self.0.entry((email.account_id, address)).or_default();
+            person.written += usize::from(email.folder == "Sent");
+            person.seen += 1;
+        }
     }
-    people.into_iter().map(|((account_id, address), name)| ObservedPerson { account_id, name, address }).collect()
+    /// Only those of `accounts`.
+    pub fn of_accounts(&self, accounts: &[u32]) -> Self {
+        Self(self.0.iter().filter(|((account, _), _)| accounts.contains(account)).map(|(key, person)| (key.clone(), person.clone())).collect())
+    }
+    /// Account, address and what is known of each one, by account and address.
+    pub fn iter(&self) -> impl Iterator<Item = (u32, &str, &Correspondent)> {
+        self.0.iter().map(|((account, address), person)| (*account, address.as_str(), person))
+    }
+    pub fn observed(&self) -> impl Iterator<Item = ObservedPerson> + '_ {
+        self.iter().map(|(account_id, address, person)| ObservedPerson { account_id, name: person.name.clone(), address: address.into() })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -177,18 +215,21 @@ mod tests {
 
     #[test]
     fn observed_people_are_per_account_and_senders_override_names() {
-        let emails = [
+        let emails: Vec<Email> = vec![
             email(1, ("", "ada@x.it"), &["Bea <bea@y.it>"], &["carla@z.it"]),
             email(1, ("Ada Lovelace", "ADA@x.it"), &["bea@y.it"], &[]),
             email(2, ("Dan", "dan@w.it"), &["bea@y.it"], &[]),
         ];
-        let people = observed_people(&emails);
+        let correspondents = Correspondents::of(&emails.into()).unwrap();
+        let people: Vec<ObservedPerson> = correspondents.observed().collect();
         let find = |account: u32, address: &str| people.iter().find(|p| p.account_id == account && p.address == address);
         assert_eq!(find(1, "ada@x.it").unwrap().name, "Ada Lovelace");
         assert_eq!(find(1, "bea@y.it").unwrap().name, "Bea");
         assert_eq!(find(2, "bea@y.it").unwrap().name, "");
         assert!(find(1, "carla@z.it").is_some());
         assert_eq!(people.iter().filter(|p| p.address == "ada@x.it").count(), 1);
+        let bea = correspondents.iter().find(|(account, address, _)| (*account, *address) == (1, "bea@y.it")).unwrap().2;
+        assert_eq!((bea.written, bea.seen), (0, 2));
     }
 
     #[test]

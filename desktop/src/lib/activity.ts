@@ -80,15 +80,15 @@ export function applyActivityEvent(current: Activity[], event: AppEvent, now: nu
               id: `index:${event.account_id}`,
               kind: 'index',
               accountId: event.account_id,
-              // A percent that moves ends a pause of the compute server.
+              // A percent that moves ends a pause.
               phase: 'indexing',
               percent: event.percent,
             },
             now,
           );
     case 'index-waiting': {
-      // A pause of the compute server is the state of the indexing activity (INV-6), never an
-      // error: the activity keeps its percent and says it waits.
+      // A pause of the compute server, or of the mail provider, is the state of the indexing activity
+      // (INV-6), never an error: the activity keeps its percent and says for whom it waits.
       const id = `index:${event.account_id}`;
       const previous = current.find((activity) => activity.id === id);
       if (!event.waiting && !previous) return current;
@@ -98,7 +98,7 @@ export function applyActivityEvent(current: Activity[], event: AppEvent, now: nu
           id,
           kind: 'index',
           accountId: event.account_id,
-          phase: event.waiting ? 'waiting' : 'indexing',
+          phase: !event.waiting ? 'indexing' : event.provider ? 'waiting-provider' : 'waiting',
           percent: previous?.percent ?? null,
         },
         now,

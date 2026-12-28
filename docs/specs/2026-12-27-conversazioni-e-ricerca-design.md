@@ -111,21 +111,31 @@ Rete, estrazione, embedding e generazione di testo avvengono fuori transazione.
 ### Scelte della realizzazione
 
 Lo schema 10 ([`sqlite_conversations.sql`](../../app/src/infrastructure/sqlite_conversations.sql))
-contiene tutte le relazioni della tabella tranne `context_sources`, che nasce con
-il contesto. [`conversation_store.rs`](../../app/src/infrastructure/conversation_store.rs)
+contiene tutte le relazioni della tabella tranne `context_sources`, che sta
+[con le sintesi](#scelte-della-realizzazione-delle-sintesi). [`conversation_store.rs`](../../app/src/infrastructure/conversation_store.rs)
 le mantiene con queste scelte.
 
 - **Scadenza.** Posticipi e promemoria spostano l'intera conversazione tra le viste.
   La prossima scadenza è quindi una sola per conversazione.
 - **Costruzione.** Ogni account si costruisce a lotti di 250 messaggi. Diventa
-  utilizzabile solo dopo il confronto con le regole del dominio. In caso di errore
-  si ricostruisce più tardi e la posta continua a essere scritta. Una ricostruzione
-  assegna ID nuovi, quindi un riferimento durevole usa sempre l'ID dell'email.
+  utilizzabile solo dopo il confronto con le regole del dominio. Le modifiche scritte
+  durante il confronto si ripetono subito dopo, quindi la costruzione finisce anche
+  mentre l'indice o un altro processo continua a scrivere. Un account nuovo che
+  arriva con al massimo 1.000 messaggi ha le conversazioni già nella prima scrittura.
+  In caso di errore si ricostruisce più tardi e la posta continua a essere scritta.
+  Un errore che ferma la manutenzione, come un disco pieno, viene mostrato alla
+  persona. Una ricostruzione assegna ID nuovi, quindi un riferimento durevole usa
+  sempre l'ID dell'email.
 - **Gruppi molto grandi.** Oggi un gruppo si legge e si confronta per intero nella
   stessa transazione. Il costo misurato è nel [piano](../superpowers/plans/2026-12-27-conversazioni-e-ricerca.md#evidenze-delle-fasi-0-e-1).
   La costruzione separata a lotti serve se una casella reale supera i 250 ms.
 - **Aggiornamento.** Il cambio di schema attende che nessun altro processo usi
   l'archivio. Fino ad allora la posta funziona con lo schema precedente.
+- **Messaggi in breve.** Lo schema 11 ([`sqlite_glances.sql`](../../app/src/infrastructure/sqlite_glances.sql))
+  aggiunge una riga breve per ogni messaggio, con cartella, data, stato, scadenze e
+  byte occupati. Da lì vengono le liste per singolo messaggio, i contatori, le quote e
+  la coda dell'indice. A indice completo la coda si rilegge solo quando l'archivio
+  cambia. Un archivio esistente la riempie a lotti, come le conversazioni.
 
 ## 3. Lista, lettore e memoria
 
@@ -143,11 +153,12 @@ le mantiene con queste scelte.
   le sezioni della vista e, a parità, data e ID stabili. L'unificata fonde pagine
   ordinate per account autorizzato con un limite complessivo. L'ordinamento SQL
   degli ID preserva l'ordine Rust `u64` anche oltre il massimo degli interi con segno.
-- **Cursore.** Un cursore opaco lega filtro, profilo di accesso, versione della
-  vista e ultima chiave completa. Su dati invariati ogni riga compare una volta.
-  Se l'ordine cambia si rinnova la pagina attorno al messaggio selezionato,
-  conservando selezione e posizione quando consentito. Una revoca invalida subito
-  i dati esclusi. Le API a offset restano compatibili tramite l'adattatore.
+- **Cursore.** Un cursore opaco lega filtro, profilo di accesso e ultima chiave
+  completa, con il numero di righe già date. Su dati invariati ogni riga compare una
+  volta. Se è cambiato il filtro, l'ambito di accesso o il numero di righe che
+  precedono la pagina, la risposta è `list_changed`. L'app rilegge allora le righe che
+  mostrava più una pagina e conserva selezione e posizione. Una revoca invalida subito
+  i dati esclusi. Le API a offset restano compatibili. Una ricerca usa ancora l'offset.
 - **Azioni.** Un comando conserva il bersaglio scelto e la sua revisione.
   Per gruppi grandi una selezione immutabile a pagine rappresenta i membri d'azione.
   Il servizio rivalida permessi e appartenenza. In caso di conflitto aggiorna la
@@ -213,6 +224,75 @@ pertinente alla domanda. Solo i riferimenti confermati vengono conservati come
 relazioni stabili. I suggerimenti restano distinti dai fatti. Una correzione della
 trascrizione invalida i riferimenti alla versione precedente. L'assistente distingue
 proposte, decisioni e smentite e riporta il disaccordo se le fonti non lo risolvono.
+
+### Scelte della realizzazione del contesto
+
+- **Una ricerca sola.** Lista, assistente e MCP usano
+  [`retrieval.rs`](../../app/src/domain/retrieval.rs). Chi chiede restringe prima
+  l'archivio a ciò che può vedere, quindi ciò che è escluso non viene letto,
+  ordinato né contato. Con un filtro si leggono prima le sole intestazioni e poi i testi
+  dei messaggi rimasti. Con le sole parole intestazioni e testi si leggono insieme.
+  Anche gli strumenti MCP leggono l'indice delle parole, quindi trovano un testo che è
+  rimasto sul server. Ogni pagina di `search_emails` costa una ricerca. Il suo cursore
+  scade quando cambiano i risultati, non quando un messaggio viene letto o etichettato.
+- **Parole di una domanda.** Se nessun messaggio contiene tutte le parole di una
+  domanda, la ricerca riprova con una qualsiasi di esse. I filtri scritti nella
+  domanda restano quelli.
+- **Limiti del contesto.** L'assistente cerca 24 messaggi e ne legge al massimo 8,
+  più altri 8 delle stesse conversazioni. Ogni conversazione ne porta al massimo 4.
+  Il numero di caratteri dipende dal servizio configurato. Le corrispondenze entrano
+  prima del contesto. I messaggi rimasti fuori sono elencati nella risposta. Di un
+  messaggio che non si può scaricare il servizio riceve la parte presente sul
+  dispositivo, con l'indicazione che non è intero.
+- **PEC.** La posta certificata è esclusa dalle domande generiche prima della
+  ricerca. Resta disponibile nelle azioni su un singolo messaggio aperto.
+- **Cambi durante la domanda.** Dopo la ricerca i messaggi si rileggono. Se uno manca
+  o dice altro, la ricerca riparte una volta sull'archivio aggiornato. Lo stesso
+  controllo si ripete su email e riunioni quando arriva la risposta. Se cambiano anche
+  la seconda volta, la domanda termina con `sources_changed` senza risposta.
+
+### Scelte della realizzazione delle sintesi
+
+Nell'interfaccia si chiamano «Riassunti delle conversazioni».
+[`domain/summary.rs`](../../app/src/domain/summary.rs) contiene le regole,
+[`application/summaries.rs`](../../app/src/application/summaries.rs) il lavoro in
+background e [`summary_store.rs`](../../app/src/infrastructure/summary_store.rs) un
+database per account in `conversation-summaries/`.
+
+- **Consenso.** Vale per un account e per il servizio mostrato, con il suo indirizzo.
+  Se il servizio cambia, il lavoro si ferma finché la persona non sceglie di nuovo.
+  La posta certificata resta esclusa. Spegnere elimina il database dell'account.
+- **Costo.** Si riassumono le conversazioni con almeno due messaggi degli ultimi 90
+  giorni, dopo 10 minuti senza novità, le più recenti prima. Il limite è di 50 richieste
+  al giorno per account, comprese quelle fallite, con 12.000 caratteri ciascuna. Il
+  conto comprende oggetti e mittenti. Di una conversazione lunga si leggono al massimo
+  gli ultimi 40 messaggi e solo quelli si scaricano.
+- **Errori.** Dopo un errore del servizio l'account riposa 15 minuti e la conversazione
+  attende da un'ora a tre giorni. Dopo cinque errori attende una modifica. Se invece è
+  la casella a non rispondere, l'account riposa 15 minuti, la conversazione attende
+  un'ora e nessun tentativo si consuma. Le conversazioni senza errori passano prima,
+  quindi un messaggio che non arriva mai non ferma le altre. Con l'indicizzazione
+  dell'account in pausa non si calcolano i vettori delle sue sintesi.
+- **Revisione.** Riassume ciò che i messaggi dicono. Lettura, etichette e spostamenti
+  non la cambiano. Bozze, Spam e Cestino ne sono fuori. `context_sources` conserva i
+  messaggi di ogni sintesi con la loro revisione. Se uno manca o dice altro, la sintesi
+  smette subito di comparire e viene poi cancellata.
+- **Pubblicazione.** Prima di salvare si controllano di nuovo consenso, servizio e
+  revisione. Una riga che non nomina messaggi letti viene scartata.
+- **Uso.** Una domanda può ricevere i messaggi di due conversazioni suggerite, tre per
+  ciascuna. Si leggono e si filtrano come gli altri. Il testo della sintesi non entra
+  nel contesto. Quando cambia lo spazio vettoriale si rifanno solo i vettori delle sintesi.
+
+### Scelte della realizzazione delle riunioni
+
+- **Ambito.** Una domanda che nomina solo la posta non legge riunioni. Le altre
+  ricevono al massimo otto passaggi delle riunioni incluse nella ricerca, scelti per
+  numero di parole della domanda.
+- **Riferimento.** Ogni passaggio porta riunione, data, versione, segmento e posizione
+  audio. Si legge solo la versione in uso della trascrizione.
+- **Collegamenti.** Nessuna relazione tra una riunione e una conversazione viene
+  salvata, perché oggi nessuna schermata permette di confermarla. Il confronto nasce
+  dalla domanda.
 
 ## 5. Consistenza, portabilità e controllo degli accessi
 

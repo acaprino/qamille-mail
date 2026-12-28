@@ -8,7 +8,8 @@
 //!
 //! Task 3.2 (decision 4): the worker is also the executor of the undo
 //! confirmation queue. `UndoService::commit_due` claims due actions and submits
-//! them as `Priority::UserAction` jobs; the worker runs them and hands the
+//! them as `Priority::UserAction` jobs, or `Priority::RuleAction` when a rule
+//! decided them; the worker runs them and hands the
 //! result back through [`CommitOutcome`], so the queue — not the worker — owns
 //! the retry policy (INV-010). Draft confirmations run on one dedicated drafts
 //! worker ([`DRAFTS_ACCOUNT`]) with the same structure: a slow SMTP delivery
@@ -26,7 +27,7 @@ use super::{
     AppError, AppResult, ServiceContext,
     drafts::DraftService,
     events::AppEvent,
-    mail::{MailQuery, MailService},
+    mail::{Act, Ends, MailQuery, MailService},
     ports::EventSink,
     workspace::SenderSettings,
 };
@@ -46,8 +47,8 @@ const QUEUE_CAPACITY: usize = 64;
 /// Priority-aware admission (controller addition 2026-11-05, review 3.1
 /// Important 1): once ~75% of the channel slots hold outstanding jobs, `Sync`
 /// and `Background` submissions are refused with `queue_throttled`, reserving
-/// the last quarter of the queue for `UserAction` and `ReadBody`, which are
-/// always admitted.
+/// the last quarter of the queue for `UserAction`, `RuleAction` and `ReadBody`,
+/// which are always admitted.
 const ADMISSION_LIMIT: usize = QUEUE_CAPACITY * 3 / 4;
 /// The thread wakes on channel arrival; this timeout only bounds how long an
 /// idle worker waits before re-checking the stop flag, so `stop()` can join.
@@ -67,17 +68,19 @@ const INDEX_PAGE_ROWS: usize = 60;
 /// `Store::new_id` from 1 upward and never reach `u32::MAX`.
 pub const DRAFTS_ACCOUNT: u32 = u32::MAX;
 
-/// Queue order: user actions first, then body reads, then sync, then
-/// indexing (ADR-0007 decision 3). Lower discriminant = higher
+/// Queue order: user actions first, then those of the rules, then body reads,
+/// then sync, then indexing (ADR-0007 decision 3). Lower discriminant = higher
 /// priority; the queue stores `Reverse` so the smallest pops first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
     UserAction = 0,
-    ReadBody = 1,
-    Sync = 2,
-    Background = 3,
+    /// What a rule of the person decided: nobody waits for it on screen.
+    RuleAction = 1,
+    ReadBody = 2,
+    Sync = 3,
+    Background = 4,
     /// The history backfill (W3.1): after everything else, every time.
-    History = 4,
+    History = 5,
 }
 
 /// One unit of work for a single account, executed through the public
@@ -95,6 +98,9 @@ pub enum Job {
         commands: Vec<(String, Option<String>)>,
         pending_ids: Vec<u64>,
     },
+    /// The queued actions of many messages of a mailbox that changes them together: `MailService::act_together`, which
+    /// says how each one ended.
+    ActTogether { acts: Vec<Act> },
     /// `MailService::sync_account` for this worker's account.
     Sync,
     /// Fetch verified Gmail aliases on this account's worker and return the number added.
@@ -123,7 +129,7 @@ pub enum Job {
 
 fn job_label(job: &Job) -> &'static str {
     match job {
-        Job::Act { .. } => "action",
+        Job::Act { .. } | Job::ActTogether { .. } => "action",
         Job::Sync => "sync",
         Job::ImportAliases { .. } => "import_aliases",
         Job::SaveSenders { .. } => "save_senders",
@@ -141,13 +147,14 @@ fn job_label(job: &Job) -> &'static str {
 /// [`CommitOutcome`] instead of the generic failure `Notice`, because the
 /// queue rows are what the UI reads (a retrying confirmation is not a failure
 /// to toast).
-fn job_pending_ids(job: &Job) -> &[u64] {
+fn job_pending_ids(job: &Job) -> Vec<u64> {
     match job {
         Job::Act { pending_ids, .. }
         | Job::SendDraft { pending_ids, .. }
         | Job::DiscardDraft { pending_ids, .. }
-        | Job::ScheduleDraft { pending_ids, .. } => pending_ids,
-        Job::Sync | Job::ImportAliases { .. } | Job::SaveSenders { .. } | Job::Backfill | Job::ReadBody { .. } | Job::Index { .. } => &[],
+        | Job::ScheduleDraft { pending_ids, .. } => pending_ids.clone(),
+        Job::ActTogether { acts } => acts.iter().flat_map(|act| &act.pending_ids).copied().collect(),
+        Job::Sync | Job::ImportAliases { .. } | Job::SaveSenders { .. } | Job::Backfill | Job::ReadBody { .. } | Job::Index { .. } => Vec::new(),
     }
 }
 
@@ -155,7 +162,8 @@ fn job_pending_ids(job: &Job) -> &[u64] {
 /// The worker executes; the confirmation queue settles: `UndoService`
 /// implements this and applies its own retry policy (INV-010) to the rows it
 /// claimed, so no undo state lives in the worker. Called exactly once per
-/// dispatched confirmation, on the worker thread, with the job's result — or
+/// dispatched confirmation, on the worker thread, with the job's result (once
+/// for each way its messages ended, when a job acts on many together) — or
 /// with a definitive `worker_crash` error when the job panicked (a crash mid
 /// mutation is a lost outcome and must never be retried, INV-008).
 pub trait CommitOutcome: Send + Sync + 'static {
@@ -335,7 +343,7 @@ enum Lane {
 }
 impl Lane {
     fn of(account_id: u32, priority: Priority) -> Self {
-        if account_id == DRAFTS_ACCOUNT || priority == Priority::UserAction { Self::Actions } else { Self::Downloads }
+        if account_id == DRAFTS_ACCOUNT || matches!(priority, Priority::UserAction | Priority::RuleAction) { Self::Actions } else { Self::Downloads }
     }
 }
 
@@ -505,11 +513,16 @@ fn run(
         if backfill && heap.iter().any(|Reverse(q)| matches!(q.job, Job::Backfill)) {
             continue;
         }
+        // Ten notices in a row are one look: the last one queued sees what all of them were for.
+        if matches!(job, Job::Sync) && heap.iter().any(|Reverse(q)| matches!(q.job, Job::Sync)) {
+            continue;
+        }
         let label = job_label(&job);
-        let pending = job_pending_ids(&job).to_vec();
+        let pending = job_pending_ids(&job);
+        let mut ends = Ends::new();
         // A failed or even panicking job never kills this account's worker.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_job(account_id, &mail, &drafts, &context, job)
+            run_job(account_id, &mail, &drafts, &context, job, &mut ends)
         }));
         let where_ = account_label(account_id);
         // The next history batch waits behind any other work (EX-10).
@@ -525,12 +538,15 @@ fn run(
                         announce(&events, format!("{where_}: {label} failed: {}", error.message));
                     }
                 } else {
+                    if ends.is_empty() {
+                        ends.push((pending, result.map(|_| ())));
+                    }
                     // The confirmation queue settles its own rows and announces
                     // them through its events; a guarded call, so a panicking
                     // handler cannot take the worker down either.
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        outcome.commit_finished(&pending, &result.map(|_| ()))
-                    }));
+                    for (ids, end) in &ends {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| outcome.commit_finished(ids, end)));
+                    }
                 }
             }
             Err(_) if pending.is_empty() => announce(
@@ -580,12 +596,14 @@ fn announce(events: &Arc<dyn EventSink>, text: String) {
 /// Execute one job through the public service APIs. The worker holds no lock
 /// here: `apply_actions` and `sync_account` take the per-account lock only for
 /// their short store phases, `DraftService` its operation lock (INV-001).
+/// `ends`: how the messages of a job that acts on many ended, when not all alike.
 fn run_job(
     account_id: u32,
     mail: &MailService,
     drafts: &DraftService,
     context: &Arc<ServiceContext>,
     job: Job,
+    ends: &mut Ends,
 ) -> AppResult<bool> {
     match job {
         // The sync writer (`MailService::sync_selected`) is the single emitter
@@ -598,7 +616,7 @@ fn run_job(
             let report = mail.sync_account(account_id)?;
             return Ok(report.added > 0 && super::history::due(context, account_id)?);
         }
-        Job::Backfill => return super::history::run_batch(context, account_id),
+        Job::Backfill => return mail.backfill(account_id),
         Job::ImportAliases { reply } => {
             let result = super::workspace::WorkspaceService::new(context.clone()).import_sender_aliases(account_id);
             // The command reports errors to the caller, without a second failure notice.
@@ -628,6 +646,10 @@ fn run_job(
                 .map(|(action, value)| (action.as_str(), value.as_deref()))
                 .collect();
             mail.apply_actions(email_id, &refs, &pending_ids)
+        }
+        Job::ActTogether { acts } => {
+            *ends = mail.act_together(account_id, acts);
+            Ok(())
         }
         Job::ReadBody { email_id } => mail.read(email_id).map(|_| ()),
         Job::Index { page } => mail

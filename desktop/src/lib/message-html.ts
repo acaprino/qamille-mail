@@ -65,8 +65,10 @@ function tangled(html: string): boolean {
   doc.open();
   // An ordinary message takes a tenth of this at most.
   const end = performance.now() + 300 + html.length / 2000;
+  // Each piece costs about the same whatever its length: in pieces of 512, a log of 2 MB took all the time it is allowed.
+  const piece = Math.max(512, html.length >> 10);
   for (let from = 0, to = 0; from < html.length; from = to) {
-    to = open > 150 ? html.indexOf('<', from + 1) : from + 512;
+    to = open > 150 ? html.indexOf('<', from + 1) : from + piece;
     if (to < 0) to = html.length;
     doc.write(html.slice(from, to));
     if (performance.now() > end) return true;

@@ -1,6 +1,7 @@
 // The Google of the tests shows one mailbox through the Gmail API, IMAP and SMTP. These checks are of
 // the fake itself: the clients that rely on it are tested in app/tests/gmail_api.rs and in live.mjs.
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import net from 'node:net';
 import { after, before, test } from 'node:test';
 import { fillArchive, HIDDEN_LABEL, SHARED_LABEL } from './support/fake-google/archive.mjs';
@@ -66,6 +67,19 @@ async function smtp(email) {
     assert.match(await session.say(`${raw.toString('latin1')}\r\n.`), /^250/);
   };
 }
+
+test('offline refuses connections before any upload, then the same ports come back', async () => {
+  const ports = Object.values(google.ports);
+  const connect = async (port) => {
+    const socket = net.connect(port, '127.0.0.1');
+    try { await once(socket, 'connect'); } finally { socket.destroy(); }
+  };
+  await google.goOffline();
+  try {
+    for (const port of ports) await assert.rejects(connect(port), { code: 'ECONNREFUSED' });
+  } finally { await google.goOnline(); }
+  for (const port of ports) await connect(port);
+});
 
 test('fifty thousand messages are the same over HTTP and IMAP, whatever their labels', async (t) => {
   const api = await signedIn(ME, scope('modify'));

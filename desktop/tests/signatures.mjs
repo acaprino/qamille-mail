@@ -34,7 +34,9 @@ try {
   const source = dialog.locator('[data-slot="rich-text-editor-source"]');
   await expect(source).toHaveValue(/<strong>Studio<\/strong>/);
   await expect(source).not.toHaveValue(/color:/);
-  await source.fill('<p><strong>Studio test</strong></p><script>void 0</script>');
+  // The logo copied from a draft that does not load its pictures yet.
+  const box = await page.evaluate(async () => (await import('/src/lib/remote-images.ts')).boxFor('https://logo.invalid/studio.png'));
+  await source.fill(`<p><strong>Studio test</strong><img src="${box}"></p><script>void 0</script>`);
   await dialog.getByText('Split', { exact: true }).click();
   await expect(visual.locator('strong')).toHaveText('Studio test');
   await button('Save signature').click();
@@ -52,6 +54,7 @@ try {
   const signature = state.signatures.find((s) => s.name === 'Studio test');
   expect(signature.body).not.toContain('<script');
   expect(signature.body).toContain('<strong>Studio test</strong>');
+  expect(signature.body, 'the picture and not its box').toContain('src="https://logo.invalid/studio.png"');
   const sender = state.accounts[0].aliases.find((a) => a.email === 'alias@studio.test');
   expect(sender.signature_id).toBe(signature.id);
   expect(sender.signature_after_quote).toBe(true);

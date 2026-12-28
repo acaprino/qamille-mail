@@ -28,18 +28,22 @@ const REMOTE_SOURCES: Record<RemoteContent, string> = {
 
 // The tags that the parser opens again in every block after the one where they were left open, each with its attributes.
 const REOPENED =
-  /<(?:big|code|em|font|nobr|small|strike|strong|tt|[bisu])(?=[\s/>])(?:[\s/]+|[^\s/>][^\s/>=]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?)*/gi;
+  /<(big|code|em|font|nobr|small|strike|strong|tt|[bisu])(?=[\s/>])(?:[\s/]+|[^\s/>][^\s/>=]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?)*/gi;
 
 /** Whether the parser of the browser would stop the window on `html`. What a message never closes costs it more with every tag
  *  that follows: 25 KB are enough for a minute. So it reads the message a little at a time, and may be too late. */
 function tangled(html: string): boolean {
-  // How many can be open at once: of the same tag, three.
+  // How many can be open at once: of the same tag, three. One that is closed right after its words is not open any more.
   const times = new Map<string, number>();
-  for (const tag of html.match(REOPENED) ?? []) times.set(tag, Math.min(3, (times.get(tag) ?? 0) + 1));
   let open = 0;
-  for (const count of times.values()) open += count;
-  // With a thousand open, a single tag takes most of a second.
-  if (open > 1000) return true;
+  for (const match of html.matchAll(REOPENED)) {
+    const [tag, name] = match;
+    const before = times.get(tag) ?? 0;
+    if (before === 3 || html.startsWith(`</${name}>`, html.indexOf('<', match.index + tag.length))) continue;
+    times.set(tag, before + 1);
+    // With a thousand open, a single tag takes most of a second.
+    if (++open > 1000) return true;
+  }
   const doc = document.implementation.createHTMLDocument('');
   doc.open();
   // An ordinary message takes a tenth of this at most.

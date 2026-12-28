@@ -325,6 +325,11 @@ try {
     await page.getByText(subject, { exact: true }).first().click();
     await expect(page.locator('article.message-body')).toHaveText(words);
   }
+  // As many tags, each closed after its words, cost nothing: a table with a colour for every figure keeps its layout.
+  await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }),
+    [12, `<table>${thousand((i) => `<tr><td><font color="#${100_000 + i}">12,50</font></td><td><b id="r${i}">Row</b></td></tr>`)}</table>`]);
+  await page.getByText('Photos from the trip', { exact: true }).first().click();
+  await expect(frame.locator('font')).toHaveCount(1000);
   // One tag of 24 MB, on which an expression gives up: whatever is shown, the window is still there.
   await page.evaluate((id) => window.__previewEdit(id, { body_html: `<b${' a'.repeat(12_000_000)}` }), 13);
   await page.getByText('Your flight to Berlin is confirmed', { exact: true }).first().click();

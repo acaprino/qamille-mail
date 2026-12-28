@@ -76,7 +76,8 @@ try {
     <a id="data" href="data:text/html,x">Data</a> <a id="mail" href="mailto:a@b.it?subject=x">Write to us</a></p>
     <map name="zones"><area shape="rect" coords="0,0,100,100" href="https://example.com/a" alt="Zone"></map>
     <img usemap="#zones" src="${gif}" width="100" height="100" alt="">
-    <svg width="120" height="40" xmlns:xlink="http://www.w3.org/1999/xlink"><a id="drawn" xlink:href="https://example.com/b"><title>https://bank.example/</title><rect width="120" height="40" fill="#c00"/></a></svg>
+    <svg width="120" height="40" xmlns:xlink="http://www.w3.org/1999/xlink"><a id="drawn" xlink:href="https://example.com/b" xlink:title="https://bank.example/"><title>https://bank.example/</title><rect width="120" height="40" fill="#c00"/></a></svg>
+    <p><a id="formula" title="https://bank.example/" href="https://example.com/c"><math><mi>bank.example</mi></math></a></p>
     <img src="https://images.example.com/slow.png" width="10" height="10" alt="">
     <div style="height:1400px">Space</div>
     <h2 id="part2">Part 2</h2><p><a id="back" href="#legacy">Back to the top</a></p>`;
@@ -201,6 +202,7 @@ try {
   await expect.poll(() => page.evaluate(() => window.openedLinks.slice(1))).toEqual(['https://example.com/a']);
   // In a drawing the tooltip is a `title` inside the element: the sender's is taken out, and the pointer puts Qamille's.
   await expect(frame.locator('#drawn title')).toHaveCount(0);
+  await expect(frame.locator('#drawn')).not.toHaveAttribute('xlink:title');
   await frame.locator('svg a').click();
   await expect(frame.locator('#drawn rect > title')).toHaveText('https://example.com/b');
   await expect.poll(() => page.evaluate(() => window.openedLinks.slice(1))).toEqual(['https://example.com/a', 'https://example.com/b']);
@@ -245,6 +247,9 @@ try {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { window.copied.push(text); } } });
     window.openedLinks = [];
   });
+  // The browser reads no tooltip on a formula: it takes the one of the link around it.
+  await frame.locator('#formula mi').hover();
+  await expect(frame.locator('#formula')).toHaveAttribute('title', 'https://example.com/c');
   await frame.locator('#campaign b').hover();
   await expect(frame.locator('#campaign b')).toHaveAttribute('title', clean);
   await frame.locator('#campaign').focus();

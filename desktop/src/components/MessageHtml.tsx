@@ -13,6 +13,7 @@ import Button from '../ui/Button';
 import Note from '../ui/Note';
 
 const SVG = 'http://www.w3.org/2000/svg';
+const MATHML = 'http://www.w3.org/1998/Math/MathML';
 // The keys that read and select stay in the frame, where they scroll the message and move the selection.
 const READING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Tab']);
 /** How many answers the pictures of one message can take: how many it asks for is up to its sender. */
@@ -116,9 +117,11 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
   }
   /** The tooltip of a link says where it leads, whatever its sender wrote there. */
   function sayDestination(event: Event) {
-    const target = event.target as Element;
+    let target = event.target as Element;
     const address = externalAddress(linkHref(target) ?? '');
     if (address === null) return;
+    // A formula has no tooltip: the browser shows the one of what it stands in.
+    while (target.namespaceURI === MATHML && target.parentElement) target = target.parentElement;
     if (target.namespaceURI !== SVG) {
       target.setAttribute('title', destination(address));
       return;

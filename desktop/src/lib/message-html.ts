@@ -88,9 +88,9 @@ export function messageDocument(html: string, dark: boolean, remote: RemoteConte
 function wrap(html: string, dark: boolean, remote: RemoteContent): MessageDocument {
   const clean = DOMPurify.sanitize(html, {
     WHOLE_DOCUMENT: true,
-    // `title`: in a drawing it is the tooltip, which says where a link leads (MessageHtml.tsx).
+    // `title`, and `xlink:title`: in a drawing they are the tooltip, which says where a link leads (MessageHtml.tsx).
     FORBID_TAGS: ['form', 'input', 'button', 'textarea', 'select', 'iframe', 'object', 'embed', 'base', 'meta', 'link', 'title'],
-    FORBID_ATTR: ['action', 'formaction'],
+    FORBID_ATTR: ['action', 'formaction', 'xlink:title'],
   });
   const parsed = new DOMParser().parseFromString(clean, 'text/html');
   const blocked = remote === 'none' && blockRemote(parsed);

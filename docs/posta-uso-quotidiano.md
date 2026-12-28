@@ -68,7 +68,8 @@ entra in coda. Un indirizzo errato o un file ancora in caricamento impediscono
 comunque l'invio.
 
 La domanda compare solo quando premi **Invia**, con la sua bozza davanti anche se nel
-frattempo ne hai aperta un'altra. I messaggi programmati, le riprove dopo un errore di
+frattempo ne hai aperta un'altra. Se aspettano una risposta due messaggi, le domande
+arrivano una alla volta. I messaggi programmati, le riprove dopo un errore di
 rete e gli invii chiesti da un [assistente](mcp-specifica.md) seguono le loro regole e
 non aprono finestre.
 

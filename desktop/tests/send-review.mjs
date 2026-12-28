@@ -69,6 +69,25 @@ try {
   await inQuestion('Back to draft').click();
   await expect(subject).toBeFocused();
   await expect(text).toContainText('Please find attached the contract');
+
+  // Two sent one after the other: the first question stays, over its own draft, and the other comes when it is answered.
+  await page.evaluate(() => { window.__previewCommandDelay = { queue_draft_action: 3000 }; });
+  await send.click();
+  await page.getByRole('tablist', { name: 'Draft tabs' }).getByRole('tab').last().click();
+  await composer.getByRole('combobox', { name: 'To', exact: true }).fill('sample@example.com');
+  await text.fill('See attached');
+  await page.evaluate(() => { window.__previewCommandDelay = {}; });
+  await send.click();
+  await expect(question).toBeVisible();
+  await expect(page.locator('.composer-dock [role="tab"]').first()).toHaveAttribute('title', /A question before the send$/);
+  const front = page.locator('[role="tabpanel"]:not([hidden]) [contenteditable="true"]');
+  await expect(front).toHaveText('See attached');
+  await expect(question).toHaveCount(1);
+  await inQuestion('Send anyway').click();
+  await expect(front).toContainText('Please find attached the contract');
+  await expect(inQuestion('Attach files')).toBeFocused();
+  await inQuestion('Back to draft').click();
+  await expect(question).toHaveCount(0);
   assert.deepEqual(errors, []);
   console.log('PASS one question before a send, its corrections, and one queued message');
 } finally {

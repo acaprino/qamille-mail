@@ -14,7 +14,7 @@ import Icon from './Icon';
 export type DraftTab = {
   value: string;
   label: string;
-  /** Changes not saved yet (`accent`) or a save that failed (`danger`). */
+  /** Changes not saved yet (`accent`), a save that failed or a question before the send (`danger`). */
   tone?: 'accent' | 'danger' | undefined;
   closeLabel: string;
   closeDisabled: boolean;

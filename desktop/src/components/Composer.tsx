@@ -193,8 +193,9 @@ export default function Composer(props: ComposerProps) {
       status: s.status,
       dirty: dirtyNow,
       busy: locked,
+      asking: !!question,
     });
-  }, [draft.subject, fullTo, s.status, dirtyNow, locked]);
+  }, [draft.subject, fullTo, s.status, dirtyNow, locked, question]);
 
   useEffect(() => {
     // A question that brought the draft in front has the focus.
@@ -808,7 +809,7 @@ export default function Composer(props: ComposerProps) {
           <Icon name="trash" size={18} />
         </Button>
       </footer>
-      {question && (
+      {question && active && (
         <SendReviewDialog
           warnings={question.warnings}
           attach={() => void attachAsked()}

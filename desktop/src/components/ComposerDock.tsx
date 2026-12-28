@@ -161,12 +161,21 @@ export default function ComposerDock(props: ComposerDockProps) {
     if (current !== null && current !== id) void handles.get(current)?.flush();
     setActiveId(id);
   }
+  // One question at a time, over its own draft: that of another draft waits until this one leaves the front.
+  function showAsking(id: number) {
+    const current = latest.current.activeId;
+    if (current === null || !states[current]?.asking) select(id);
+  }
+  const waiting = activeId === null ? drafts.find((draft) => states[draft.id]?.asking)?.id : undefined;
+  useEffect(() => {
+    if (waiting !== undefined) select(waiting);
+  }, [waiting]);
   const tabItems: DraftTab[] = drafts.map((draft) => {
     const state = states[draft.id];
     return {
       value: String(draft.id),
       label: tabTitle(draft),
-      tone: state?.status === 'failed' ? 'danger' : state?.dirty ? 'accent' : undefined,
+      tone: state?.status === 'failed' || state?.asking ? 'danger' : state?.dirty ? 'accent' : undefined,
       closeLabel: `${tr('Salva e chiudi', 'Save and close')} ${tabTitle(draft)}`,
       closeDisabled: !state || state.busy || windowClosing,
       onClose: () => void handles.get(draft.id)?.close(),
@@ -174,9 +183,11 @@ export default function ComposerDock(props: ComposerDockProps) {
         'aria-label': tabTitle(draft),
         'aria-expanded': activeId === draft.id,
         title: `${tabTitle(draft)}${state?.recipient ? ` — ${state.recipient}` : ''} · ${
-          state?.status
-            ? saveStatusLabel(state.status)
-            : tr('Apertura dell’editor…', 'Opening editor…')
+          state?.asking
+            ? tr('Una domanda prima dell’invio', 'A question before the send')
+            : state?.status
+              ? saveStatusLabel(state.status)
+              : tr('Apertura dell’editor…', 'Opening editor…')
         }`,
       },
     };
@@ -241,7 +252,7 @@ export default function ComposerDock(props: ComposerDockProps) {
               windowClosing={windowClosing}
               close={() => close(draft.id)}
               minimize={() => void minimize(draft.id)}
-              show={() => select(draft.id)}
+              show={() => showAsking(draft.id)}
               register={(handle) => register(draft.id, handle)}
               stateChanged={(state) => stateChanged(draft.id, generation, state)}
               changed={changed}

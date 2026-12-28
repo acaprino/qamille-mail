@@ -41,7 +41,7 @@ e [visualizzazione](visualizzazione-posta.md) per i percorsi comuni.
 | Casi | Prova | Che cosa resta da fare a mano |
 | --- | --- | --- |
 | PU01–PU03 e C4 | [mail_preload.rs](../../app/tests/mail_preload.rs) per limiti, revisioni, accessi, errori, zero rete e tempi. [preload.mjs](../../desktop/tests/preload.mjs) per l'ordine visibile e la generazione. | Passaggio del mouse, ritorno dalla tray e poca memoria nell'app vera. Contatore Gmail prima e dopo su una casella di prova. |
-| PU04–PU07 | [send_review.rs](../../app/tests/send_review.rs) per frasi, file, oggetti e revisioni. [send-review.mjs](../../desktop/tests/send-review.mjs) per tastiera, focus, Esc e la bozza davanti alla domanda, da lanciare a mano sull'anteprima. | Scelta di un file vero con **Allega file** e ritorno al testo. |
+| PU04–PU07 | [send_review.rs](../../app/tests/send_review.rs) per frasi, file, oggetti e revisioni. [send-review.mjs](../../desktop/tests/send-review.mjs) per tastiera, focus, Esc, la bozza davanti alla domanda e due domande insieme, da lanciare a mano sull'anteprima. | Scelta di un file vero con **Allega file** e ritorno al testo. |
 | PU08 | [pec.rs](../../app/tests/pec.rs) per i tre avvisi insieme e la modifica da un'altra finestra. [send-question.mjs](../../desktop/tests/send-question.mjs) per titolo e testi. | Dialogo con una casella PEC di prova. |
 | PU09 | [send_review.rs](../../app/tests/send_review.rs) per doppia conferma, annullamento, riavvio e riprova. | Doppio clic su una macchina lenta. |
 

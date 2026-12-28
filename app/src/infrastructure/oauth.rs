@@ -21,7 +21,7 @@ pub const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 pub const USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v3/userinfo";
 /// The scopes each service needs. Google's page asks for all of them at once (`every_scope`), whichever service
 /// the sign-in starts from; a service checks only its own.
-pub const SCOPE: &str = "https://mail.google.com https://www.googleapis.com/auth/userinfo.email";
+pub const SCOPE: &str = "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/userinfo.email";
 pub const CALENDAR_SCOPE: &str = "https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy";
 pub const CONTACTS_SCOPE: &str = "https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/contacts.other.readonly";
 pub const CONSOLE_URL: &str = "https://console.cloud.google.com/apis/credentials";
@@ -81,12 +81,13 @@ fn check_granted(requested: &str, granted: &str) -> Result<(), String> {
     let missing: Vec<&str> = requested
         .split_whitespace()
         .filter(|s| !s.ends_with("userinfo.email"))
+        .filter(|s| !s.ends_with("/gmail.modify") || !super::providers::gmail::api::covers_mail(granted))
         .filter(|s| !have.contains(&norm(s)))
         .collect();
     if missing.is_empty() {
         return Ok(());
     }
-    Err(if missing.iter().any(|s| s.starts_with("https://mail.google.com")) {
+    Err(if missing.iter().any(|s| s.ends_with("/gmail.modify") || s.starts_with("https://mail.google.com")) {
         "You didn't give Qamille access to Gmail. Try again and tick the Gmail box on Google's permissions page.".to_string()
     } else {
         "Google didn't grant every permission Qamille asked for. Try again and tick all the boxes on Google's permissions page.".to_string()
@@ -300,7 +301,12 @@ pub fn sign_in(client_id: &str, client_secret: &str, needed: &str, login_hint: &
 /// one under `key`, or the mail's, which a sign-in for everything or another computer may have left. Otherwise Google
 /// asks in the browser. The caller keeps the grant (`GoogleGrant::keep`).
 pub fn permission(secrets: &dyn SecretStore, account: &Account, key: &str, needed: &str) -> AppResult<GoogleGrant> {
-    permission_from(TOKEN_URL, secrets, account, key, needed, &|client_id, client_secret| sign_in(client_id, client_secret, needed, &account.email))
+    let mut grant = permission_from(TOKEN_URL, secrets, account, key, needed, &|client_id, client_secret| sign_in(client_id, client_secret, needed, &account.email))?;
+    // A calendar or contacts login with gmail.modify would replace the token that still opens IMAP.
+    if account.remote.keep_folders {
+        grant.mail = false;
+    }
+    Ok(grant)
 }
 
 /// [`permission`] with Google's address and the browser injected (tests).

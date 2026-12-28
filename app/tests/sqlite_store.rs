@@ -294,6 +294,7 @@ fn full_store(data: &Path) -> Store {
                 },
                 remote: RemoteSync {
                     transport: Transport::Identities,
+                    keep_folders: false,
                     generation: 3,
                     cursor: "1000042".into(),
                     inventory: Inventory { page: "page-2".into(), apart: vec![u64::MAX - 4], done: 500, walked: true, checked: true, complete: true, unverified: 2, since: Some(1_699_990_000) },

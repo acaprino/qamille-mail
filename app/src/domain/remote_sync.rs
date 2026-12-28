@@ -80,6 +80,9 @@ pub struct Inventory {
 #[serde(default)]
 pub struct RemoteSync {
     pub transport: Transport,
+    /// An explicit return to IMAP survives restarts. Older archives have no preference.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_folders: bool,
     /// One more at every new inventory and every change of transport: an answer asked for in another
     /// generation is not written.
     pub generation: u32,
@@ -336,7 +339,7 @@ pub fn go_back(account: &mut Account, to: Transport) {
 }
 
 /// The person signs in to `account` in another way. An app password opens folders only: a mailbox that was not going by them
-/// goes back there, and a later sign-in with Google does not take it away by itself.
+/// goes back there. The next sync after a Google sign-in can move it to the API.
 pub fn sign_in_with(account: &mut Account, client_id: String) {
     account.oauth_client_id = client_id;
     if !account.has_google_login() && account.remote.transport != Transport::Folders {

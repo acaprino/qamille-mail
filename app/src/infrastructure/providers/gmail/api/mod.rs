@@ -14,6 +14,7 @@ mod sending;
 pub use gateway::ApiGateway;
 pub use ledger::Urgency;
 pub use method::Method;
+pub(crate) use method::covers_mail;
 pub(super) use refusal::asks_to_wait;
 pub(super) use sending::can_go_later;
 

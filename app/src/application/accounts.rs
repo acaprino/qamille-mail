@@ -3,6 +3,7 @@ use super::{
     ports::{GoogleGrant, GoogleIdentity, SecretStore, SettingsCredentials, account_key, provider_account_key},
 };
 use crate::domain::model::{Account, AccountKind, SignatureBinding, Store};
+use crate::domain::remote_sync::Transport;
 use crate::domain::storage::{AccountStoragePolicy, StorageLimit};
 use std::sync::Arc;
 
@@ -237,6 +238,15 @@ impl AccountService {
             fetch_count: 200,
             ..Default::default()
         };
+        if account.has_google_login() {
+            let store = self.context.read_shared()?;
+            let pinned = store.accounts.iter().any(|old| {
+                old.has_google_login() && old.email.eq_ignore_ascii_case(&email) && old.remote.keep_folders
+            });
+            if !pinned {
+                account.remote.transport = Transport::Identities;
+            }
+        }
         self.context.mail.configure(&mut account)?;
         self.context.mail.check_login(&account)?;
         account.password.clear();

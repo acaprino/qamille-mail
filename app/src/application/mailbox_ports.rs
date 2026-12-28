@@ -77,6 +77,8 @@ pub struct Headers {
 }
 
 pub trait MailboxSource: Send + Sync {
+    /// Whether this same grant allows a final sync over folders before the switch.
+    fn opens_folders(&self, _account: &Account) -> AppResult<bool> { Ok(false) }
     fn start(&self, account: &Account) -> AppResult<Start>;
     fn labels(&self, account: &Account) -> AppResult<Vec<RemoteLabel>>;
     /// Everything that changed since `cursor`, in every folder. `CURSOR_EXPIRED` when the provider no longer knows.

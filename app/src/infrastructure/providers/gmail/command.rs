@@ -90,7 +90,7 @@ impl Command {
         let current = account.transport();
         match self.action {
             Action::Status => Ok(name(current)),
-            Action::Switch(to) if current == to => Ok(name(current)),
+            Action::Switch(to) if current == to && (to != Transport::Folders || account.remote.keep_folders) => Ok(name(current)),
             Action::Switch(to) => {
                 if to != Transport::Suspended && store.outbox.iter().any(|item| {
                     item.draft.account_id == self.id && matches!(item.status, DeliveryStatus::Sending | DeliveryStatus::Unknown | DeliveryStatus::SentNotSaved)

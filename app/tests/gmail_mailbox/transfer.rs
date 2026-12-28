@@ -83,6 +83,26 @@ fn automatic_transfer_keeps_the_archive_and_honours_the_explicit_way_after_resta
 }
 
 #[test]
+fn a_disabled_api_keeps_working_folders_and_a_different_profile_is_never_imported() {
+    alone("transfer::a_disabled_api_keeps_working_folders_and_a_different_profile_is_never_imported", || {
+        let bench = Bench::new();
+        let alba = bench.person_in(900, "alba", &["mail"]);
+        let bice = bench.person("bice", &["modify"]);
+        let app = App::new(&bench, &[&alba, &bice]);
+        arrive(&alba, "Ancora IMAP", json!({}));
+        google().order(json!({"do": "disable", "project": "900"}));
+        assert!(app.mail.sync_connected(alba.id).unwrap().errors.is_empty());
+        assert!(app.row(&alba, "Ancora IMAP").uid.is_some());
+        google().order(json!({"do": "profile", "email": bice.email, "shown": "altra@example.invalid"}));
+        assert_eq!(app.mail.sync_connected(bice.id).err().unwrap().code, "gmail_account_mismatch");
+        for account in [&alba, &bice] {
+            assert_eq!(app.account(account).remote.generation, 0);
+            assert_eq!(app.account(account).transport(), Transport::Folders);
+        }
+    });
+}
+
+#[test]
 fn automatic_transfer_with_modify_never_opens_folders_or_submission() {
     alone("transfer::automatic_transfer_with_modify_never_opens_folders_or_submission", || {
         let bench = Bench::new();

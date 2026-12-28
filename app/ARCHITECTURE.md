@@ -307,15 +307,18 @@ The answer is yes, no or unknown, and an unknown one never acts. The rules are t
   Each mailbox has its own room in the queue (`RUNNING`), so that one that cannot be
   reached does not hold the others. `feed` fills it, arrivals before earlier mail and
   before what is being taken back.
-- The queue hands over all that is due, and the mailbox carries it out one at a time. The
-  action of a rule is therefore looked at again when its turn comes (`plan_actions`,
-  `plan_together`), and is refused with `rule_stopped` if nobody wants it any more.
+- The queue hands over all that is due. An IMAP mailbox carries it out one message at a
+  time, and the action of a rule is looked at again when its turn comes (`plan_actions`):
+  one that nobody wants any more is refused with `rule_stopped`. A mailbox read by identity
+  takes the rows of a rule in one job and looks once, before its first request
+  (`plan_together`). What is stopped after that, or was already tried, still goes.
 - The queue carries out the person's rows first, and never in one batch with those of a
   rule: refused together, the person would see their own action fail.
-- `give_way` cancels what a rule had still to do or to decide about a message when the
-  person acts on the same part of it. A rule that was `Waiting` to ask for that very
-  thing stays open: the next look finds it done, or asks the rule after it. `drop_moot`
-  removes a row that the message no longer needs.
+- `give_way` ends what a rule had still to do, to decide or to take back about a message
+  when the person acts on the same part of it, and the message is not announced any more.
+  A rule that was `Waiting` to ask for that very thing stays open: the next look finds it
+  done, or asks the rule after it. `drop_moot` removes a row that the message no longer
+  needs.
 - A message that a rule may archive or mark read leaves the notification until the
   outcome. A failure or a lost answer announces it, together with the others that
   wait in that mailbox. One left alone because its rule was stopped is announced by

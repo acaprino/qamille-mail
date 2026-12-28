@@ -69,10 +69,11 @@ entra in coda. Un indirizzo errato o un file ancora in caricamento impediscono
 comunque l'invio.
 
 La domanda compare solo quando premi **Invia**, con la sua bozza davanti anche se nel
-frattempo ne hai aperta un'altra. Se aspettano una risposta due messaggi, le domande
-arrivano una alla volta, e Qamille non si chiude prima di averti mostrato l'ultima. I
-messaggi programmati, le riprove dopo un errore di rete e gli invii chiesti da un
-[assistente](mcp-specifica.md) seguono le loro regole e non aprono finestre.
+frattempo ne hai aperta un'altra. Se aspettano una risposta due messaggi, la seconda
+domanda resta segnata sulla scheda della sua bozza e arriva quando lasci la bozza davanti.
+Qamille non si chiude prima di avertela mostrata. I messaggi programmati, le riprove dopo
+un errore di rete e gli invii chiesti da un [assistente](mcp-specifica.md) seguono le loro
+regole e non aprono finestre.
 
 ## 4. Salvare una ricerca
 
@@ -143,8 +144,10 @@ In **Impostazioni → Posta → Regole** trovi l'elenco con gli esiti. Da lì pu
 - annullare ciò che ha cambiato, in tutte le volte che l'hai applicata, dove il messaggio
   è ancora come lo ha lasciato la regola. Tornano indietro anche il messaggio che il
   gestore stava cambiando in quel momento e quello di cui non era arrivata la risposta.
-  Quelli che hai spostato altrove restano dove sono. Se nel frattempo hai cambiato
-  l'azione, la domanda dice quante modifiche vengono da quella di prima.
+  Quest'ultimo può invece restare cambiato se hai premuto **Interrompi**, o spento o
+  cambiato la regola, e la posta si è già sincronizzata. Quelli che hai spostato o cambiato
+  tu restano come li hai lasciati. Se nel frattempo hai cambiato l'azione, la domanda dice
+  quante modifiche vengono da quella di prima.
 
 Se la regola non riesce, il messaggio resta dov'è e la notifica arriva lo stesso.
 Se elimini in Gmail l'etichetta che una regola applica, la regola la crea di nuovo:

@@ -155,8 +155,10 @@ quelli specifici del gestore, compresi quelli Aruba PEC. Denominazioni stabili
 distinguono `missing_attachment` e `missing_subject`. Il dialogo offre le correzioni
 pertinenti, **Torna alla bozza** e **Invia comunque**. Esc e chiusura tornano alla
 bozza. Il focus iniziale favorisce la correzione. La bozza di cui parla la domanda torna
-davanti, anche se intanto ne è stata aperta un'altra. Con due domande la seconda arriva
-appena la bozza davanti non ne ha una sua, e la chiusura dell'app la mostra prima di uscire.
+davanti, anche se intanto ne è stata aperta un'altra. Con due domande la seconda aspetta,
+segnata sulla scheda della sua bozza, finché quella davanti non lascia il posto: perché
+parte, si chiude, si riduce o se ne apre un'altra. Dopo **Torna alla bozza** quindi aspetta
+ancora. La chiusura dell'app porta davanti la domanda che nessuno ha visto e si ferma.
 La conferma è vincolata a ID, revisione, mittente e insieme degli avvisi. Ogni cambiamento
 invalida l'accettazione. Il compositore invia con la revisione e l'elenco degli avvisi
 accettati. Il motore li ricalcola e, se non coincidono, rifiuta con
@@ -245,7 +247,8 @@ del mittente, modificabili prima del salvataggio. Nessuna azione è preseleziona
   prima i nuovi arrivi, poi la posta precedente e ciò che si annulla. Le azioni
   dell'utente passano davanti e non viaggiano insieme con quelle di una regola, così il
   rifiuto dell'una non fa fallire l'altra. Un'azione dell'utente sulla stessa cosa, per
-  esempio la lettura, fa decadere quella che la regola aveva ancora da fare o da decidere.
+  esempio la lettura, fa decadere quella che la regola aveva ancora da fare, da decidere o
+  da annullare.
   Se l'utente fa proprio ciò che farebbe una regola in attesa di un dato, la decisione
   resta aperta e può toccare alla regola seguente.
 - **Controllo.** In **Impostazioni → Posta → Regole** si modifica ordine, stato e
@@ -259,8 +262,9 @@ del mittente, modificabili prima del salvataggio. Nessuna azione è preseleziona
   ancora reversibili, di ogni applicazione alla posta precedente. L'annullamento
   comprende ciò che il gestore sta svolgendo, che torna indietro appena risulta fatto, e
   ciò di cui manca la risposta. Quest'ultimo si ripristina alla sincronizzazione seguente
-  in ogni caso, perché la copia locale di un messaggio meno recente può non dire che cosa
-  ha fatto il gestore. Vale anche se intanto la regola è spenta. Dopo una modifica
+  qualunque cosa mostri la copia locale, che per un messaggio meno recente può essere
+  indietro. Vale anche se intanto la regola è spenta o interrotta, finché una
+  sincronizzazione non ha chiuso quel messaggio come lasciato stare. Dopo una modifica
   gli errori della versione prima si chiudono e l'annullamento dice quante modifiche
   vengono da quella. Un esito remoto incerto richiede riconciliazione prima del
   nuovo tentativo: lo stabilisce la sincronizzazione seguente dalla copia del

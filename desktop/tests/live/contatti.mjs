@@ -476,7 +476,7 @@ export default [
       await edit(app, 'Olga Rete', { Azienda: 'Con permesso' });
       await until('written without asking again', () => people(app, 'Olga Rete')[0].organizations?.[0]?.name === 'Con permesso');
 
-      google.goOffline();
+      await google.goOffline();
       await refresh(app);
       await toast(app, 'Rubriche non aggiornate').waitFor({ timeout: 60000 });
       assert.equal(await app.button('Consenti la lettura').count(), 0);
@@ -485,7 +485,7 @@ export default [
       assert.ok(await writable(app));
     } finally {
       google.oauth.lifetime = 3600;
-      google.goOnline();
+      await google.goOnline();
     }
     await refresh(app);
     await until('the change is on Google', () => people(app, 'Olga Rete')[0].organizations[0].name === 'Senza rete', { timeout: 60000 });

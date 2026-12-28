@@ -694,25 +694,25 @@ export default [
   }],
   ['Un messaggio inviato senza rete parte quando torna, una volta sola', async (app) => {
     await app.write({ to: FRIEND, subject: 'Dal treno', body: 'Scritto senza rete.' });
-    app.google.goOffline();
+    await app.google.goOffline();
     try {
       await app.send();
       await app.page.waitForTimeout(9000);
       assert.equal(times(app, 'Dal treno'), 0);
-    } finally { app.google.goOnline(); }
+    } finally { await app.google.goOnline(); }
     await app.sent('Dal treno', 120000);
     await app.page.waitForTimeout(5000);
     assert.equal(times(app, 'Dal treno'), 1);
   }],
   ['«Rinuncia» ferma un invio che aspetta la rete: la bozza resta e non parte nulla', async (app) => {
     await app.write({ to: FRIEND, subject: 'Rinunciato', body: 'Meglio di no.' });
-    app.google.goOffline();
+    await app.google.goOffline();
     try {
       await app.send();
       await app.button(/^Rinuncia: .*Rinunciato/, app.notices).click();
       await stored(app, 'Rinunciato', (d) => d.body.includes('Meglio di no.'));
       assert.ok(!(await app.invoke('workspace_snapshot')).undo_actions.some((action) => action.subject === 'Rinunciato'));
-    } finally { app.google.goOnline(); }
+    } finally { await app.google.goOnline(); }
     await forget(app, 'Rinunciato');
     assert.equal(times(app, 'Rinunciato'), 0);
   }],
@@ -731,7 +731,7 @@ export default [
     // The X, without waiting: the answer comes only after the question.
     const close = () => void app.page.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:window|close', { label: 'main' })).catch(() => {});
     await app.write({ to: FRIEND, subject: 'Rimasto in coda', body: 'Parto al prossimo avvio.' });
-    app.google.goOffline();
+    await app.google.goOffline();
     try {
       await app.send();
       close();
@@ -743,7 +743,7 @@ export default [
       await answer(app, QUESTION, [0x466, 1001]); // «Esci comunque»
       await until('Qamille quits', () => child.exitCode !== null);
       assert.equal(times(app, 'Rimasto in coda'), 0);
-    } finally { app.google.goOnline(); }
+    } finally { await app.google.goOnline(); }
     app.session = await app.session.relaunch();
     await app.sent('Rimasto in coda', 90000);
     assert.equal(times(app, 'Rimasto in coda'), 1);

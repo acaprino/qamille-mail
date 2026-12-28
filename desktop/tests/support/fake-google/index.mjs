@@ -9,6 +9,7 @@
 // What the program asks and the fake does not know is refused and written in `problems`: a test
 // reads the list at the end, so that a new request cannot pass unnoticed.
 import crypto from 'node:crypto';
+import { once } from 'node:events';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
@@ -131,7 +132,6 @@ export class FakeGoogle {
     this.refusedRecipients = new Set();
     this.uidValidity = 10;
     this.latency = 0; // ms before every IMAP and HTTPS answer
-    this.offline = false;
     this.sockets = new Set();
   }
   addPerson(email, name, { password } = {}) {
@@ -165,9 +165,15 @@ export class FakeGoogle {
     return sent;
   }
 
-  /** A connection lost, and back. */
-  goOffline() { this.offline = true; for (const socket of this.sockets) socket.destroy(); }
-  goOnline() { this.offline = false; }
+  /** Refuse the connection before a send can leave. A reset after connect is an uncertain delivery. */
+  goOffline() { return this.stop(); }
+  async goOnline() {
+    for (const [server, name] of this.servers) {
+      if (server.listening) continue;
+      await once(server.listen(this.ports[name], this.host), 'listening');
+      this.ports[name] = server.address().port;
+    }
+  }
   /** The answers kept back by a failure with `hold` leave now. */
   release() { for (const send of this.held.splice(0)) send(); }
 
@@ -191,21 +197,21 @@ export class FakeGoogle {
       submission: net.createServer((socket) => serveSmtp(socket, this, secure)),
     };
     this.servers = [];
-    this.ports = {};
-    for (const [name, port] of Object.entries(ports)) {
+    this.host = host;
+    this.ports = { ...ports };
+    for (const name of Object.keys(ports)) {
       const server = servers[name];
       const mail = { imap: 'imap', smtp: 'smtp', submission: 'smtp' }[name];
       server.on('connection', (socket) => {
         if (mail) this.connections[mail]++;
-        if (this.offline || (mail && this.denyMail)) return socket.destroy();
+        if (mail && this.denyMail) return socket.destroy();
         this.sockets.add(socket);
         socket.on('close', () => this.sockets.delete(socket));
       });
       server.on('tlsClientError', () => {});
-      await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
-      this.servers.push([server]);
-      this.ports[name] = server.address().port;
+      this.servers.push([server, name]);
     }
+    await this.goOnline();
     return this;
   }
   async stop() {

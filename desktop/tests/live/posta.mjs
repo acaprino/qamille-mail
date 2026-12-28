@@ -1149,7 +1149,7 @@ const steps = [
     await on(app, 'Letto senza rete', 'is unread before the network goes', (m) => !seen(m));
     await app.open('Caffè perché no');
     await app.reader.getByText('Però è già città').waitFor();
-    app.google.goOffline();
+    await app.google.goOffline();
     try {
       await app.open('Letto senza rete');
       await app.reader.getByText('Testo di «Letto senza rete».').waitFor();
@@ -1165,7 +1165,7 @@ const steps = [
       assert.ok(app.box.one('Caffè perché no').labels.has(inbox));
       assert.ok(!seen(app.box.one('Letto senza rete')));
       assert.equal(await app.notices.getByText(/^Impossibile confermare/).count(), 0);
-    } finally { app.google.goOnline(); }
+    } finally { await app.google.goOnline(); }
     await on(app, 'Caffè perché no', 'is archived once the network is back', archived, { timeout: 90000 });
     await on(app, 'Letto senza rete', 'is read once the network is back', seen, { timeout: 90000 });
     assert.ok(app.box.one('Da rinunciare').labels.has(inbox));

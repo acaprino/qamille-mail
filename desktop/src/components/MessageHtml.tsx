@@ -83,10 +83,21 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
     const missing = () => root.scrollHeight - root.clientHeight;
     // On the element, not in a state: what comes next depends on the layout this gives.
     const grow = () => { host.style.height = `${host.clientHeight + missing()}px`; };
-    if (missing() <= 0) return;
+    // What the page of the message holds behind a bar of its own.
+    const { body } = root.ownerDocument;
+    const hidden = () => body.scrollHeight - body.clientHeight;
+    if (missing() <= 0 && hidden() <= 0) return;
     const times = arrived ? 1 : (growths.current.get(root.clientWidth) ?? 0) + 1;
     if (times > OWN_GROWTHS) return;
     growths.current.set(root.clientWidth, times);
+    // A card placed on that page is placed on the window instead, and text longer than its box makes the page taller. What
+    // the page never reaches, however tall, stays behind the bar.
+    if (hidden() > 0) body.style.setProperty('position', 'static', 'important');
+    if (hidden() > 0) {
+      const taller = Number.parseFloat(getComputedStyle(body).height) + hidden() + body.offsetHeight - body.clientHeight;
+      body.style.setProperty('min-height', `${taller}px`, 'important');
+      if (hidden() > 0) body.style.setProperty('min-height', '0', 'important');
+    }
     const before = host.style.height;
     let last = missing();
     grow();

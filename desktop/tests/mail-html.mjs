@@ -311,15 +311,23 @@ try {
     assert.ok(settled.frame < most, `${css}: the frame stops growing: ${JSON.stringify(settled)}`);
     assert.ok(settled.hidden <= 1, `${css}: nothing scrolls inside the frame: ${JSON.stringify(settled)}`);
   }
-  // A card in the middle of its window, with nothing else but the picture that counts who reads: all of it is in sight.
-  await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }),
-    [13, `<body style="margin:0"><div id="card" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:360px;height:330px">Code 123456</div><img src="${gif}" width="1" height="1" alt=""></body>`]);
-  await page.getByText('Your flight to Berlin is confirmed', { exact: true }).first().click();
-  await expect(frame.locator('#card')).toHaveText('Code 123456');
-  await expect.poll(() => iframe.evaluate((element) => {
-    const card = element.contentDocument.getElementById('card').getBoundingClientRect();
-    return [Math.round(card.top), Math.round(card.bottom), element.clientHeight];
-  })).toEqual([0, 330, 330]);
+  // A card in the middle of its window, with nothing else but the picture that counts who reads: all of it is in sight, also
+  // when it is fixed there or the page is a place to stand on. So is a text longer than its box, at the end of the message.
+  const card = (position) => `<div id="card" style="position:${position};top:50%;left:50%;transform:translate(-50%,-50%);width:360px;height:330px">Code</div><img src="${gif}" width="1" height="1" alt="">`;
+  for (const [id, subject, html] of [
+    [13, 'Your flight to Berlin is confirmed', `<body style="margin:0">${card('absolute')}</body>`],
+    [7, 'Your monthly statement is ready', `<body style="margin:0">${card('fixed')}</body>`],
+    [10, 'Invitation: Partnership kickoff @ Tue 10:00', `<body style="margin:0;position:relative;height:100vh">${card('absolute')}</body>`],
+    [4, 'Design review moved to 3 pm', '<body style="margin:0;padding:0"><div style="height:60px"><div id="card" style="height:330px">Code</div></div></body>'],
+  ]) {
+    await page.evaluate(([target, body_html]) => window.__previewEdit(target, { body_html }), [id, html.replace('Code', `Code ${id}`)]);
+    await page.getByText(subject, { exact: true }).first().click();
+    await expect(frame.locator('#card')).toHaveText(`Code ${id}`);
+    await expect.poll(() => iframe.evaluate((element) => {
+      const card = element.contentDocument?.getElementById('card')?.getBoundingClientRect();
+      return card && [Math.round(card.top), Math.round(card.bottom), element.clientHeight];
+    }), html).toEqual([0, 330, 330]);
+  }
   // Written so that nothing sees the length before the browser does: the frame itself stops.
   await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }), [5, '<h1>Dinner</h1><p style="height:100\\76h">Part</p>']);
   await page.getByText('Dinner on Saturday?', { exact: true }).first().click();

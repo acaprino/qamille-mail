@@ -15,15 +15,23 @@ test('a length on the height of the window is one on a window of 600 pixels', ()
   ]) assert.equal(onFixedWindow(css), fixed);
 });
 
+test('what is fixed to the window is placed on it as the rest, and counts for the height of the message', () => {
+  for (const [css, placed] of [
+    ['.card{position : FIXED;top:50%}', '.card{position : absolute;top:50%}'],
+    ['top:0;position:fixed!important', 'top:0;position:absolute!important'],
+  ]) assert.equal(onFixedWindow(css), placed);
+});
+
 test('names, addresses, quoted texts and the other lengths stay as they are', () => {
   for (const css of [
     '.h-100vh{width:100vw}', '#a100vh{height:100%}', 'td{background:url(https://a.example/x-100vh.png)}', 'td{background:url( "a 100vh.png" )}',
     "p:after{content:'100vh'}", '/* 100vh */', 'p{height:100px;margin:2em}', 'p{height:100vhs}', '',
+    'td{background-attachment:fixed;--position:fixed}', '/* position:fixed */',
   ]) assert.equal(onFixedWindow(css), css);
 });
 
 test('a long style, whatever it leaves open, does not stop the window', () => {
-  for (const part of ['"', "'", 'url(', '/*', '1', '"\\', '1e', '-', '1.']) {
+  for (const part of ['"', "'", 'url(', '/*', '1', '"\\', '1e', '-', '1.', 'position', 'position ', 'position:']) {
     const started = performance.now();
     onFixedWindow(part.repeat(300_000));
     assert.ok(performance.now() - started < 1000, part);

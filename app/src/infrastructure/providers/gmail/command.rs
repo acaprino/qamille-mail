@@ -9,7 +9,7 @@ use crate::infrastructure::{
     meeting_repository::WorkspaceUiLock, provider_registry::ProviderRegistry,
     sqlite_store::{SqliteStoreRepository, schema_is_current}, store_migration, workspace_guard,
 };
-use crate::model::{Account, Draft, Store};
+use crate::model::{Account, BodyFormat, Draft, Store};
 use std::sync::Arc;
 
 pub struct Command {
@@ -148,6 +148,7 @@ fn probe(context: &ServiceContext, account: &Account, send: bool) -> AppResult<&
 }
 
 const SUBJECT: &str = "Qamille - prova Gmail API";
+const BODY: &str = "Messaggio sintetico inviato alla stessa casella per verificare la bozza e l'invio con Qamille.";
 
 fn unconfirmed() -> AppError {
     AppError::new("send_unconfirmed", "Check Drafts and Sent in Gmail before doing anything else")
@@ -158,7 +159,8 @@ fn send_to_self(context: &ServiceContext, account: &Account) -> AppResult<(u64, 
     // Distinct subjects let the read-back prove that Gmail used the uploaded MIME.
     let draft = Draft {
         account_id: account.id, to: address.to_string(), subject: "Qamille - bozza di prova Gmail API".into(),
-        body: "Messaggio sintetico inviato alla stessa casella per verificare la bozza e l'invio con Qamille.".into(),
+        // The draft editor converts plain text to HTML on import. Supply the exact HTML to compare.
+        format: BodyFormat::Html, body: format!("<p>{BODY}</p>"),
         cloud_sync_key: format!("gmail-probe-{}", context.clock.now_ms()),
         ..Default::default()
     };
@@ -176,7 +178,7 @@ fn send_to_self(context: &ServiceContext, account: &Account) -> AppResult<(u64, 
     let message = OutgoingMessage {
         from_alias: None, message_id: Some(message_id.clone()),
         to: vec![draft.to], cc: vec![], bcc: vec![],
-        subject: SUBJECT.into(), plain: draft.body, html: None,
+        subject: SUBJECT.into(), plain: BODY.into(), html: None,
         in_reply_to: None, references: vec![], thread: None, attachments: vec![],
     };
     let receipt = context.mail.deliver(account, "Qamille", message, Some((&saved.id, &saved.revision)))

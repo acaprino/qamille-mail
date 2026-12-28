@@ -75,8 +75,9 @@ type MessageDocument = { srcDoc: string; blocked: boolean };
 /** The document of a received message (`wrap`), or `null` for one that would stop the window. */
 export function messageDocument(html: string, dark: boolean, remote: RemoteContent): MessageDocument | null {
   try {
-    // Asked again before giving up: the first time the computer may have been busy with something else.
-    return tangled(html) && tangled(html) ? null : wrap(html, dark, remote);
+    // Asked again before giving up: the first time the computer may have been busy with something else. Not for a long one,
+    // where the time allowed is enough for that too, and the second wait would be as long as the first.
+    return tangled(html) && (html.length > 500_000 || tangled(html)) ? null : wrap(html, dark, remote);
   } catch (error) {
     // An expression may give up on a tag or a style of a few megabytes, and an error while drawing empties the whole window.
     console.warn('Message shown as text only', error);

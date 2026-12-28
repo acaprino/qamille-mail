@@ -27,8 +27,13 @@ const orders = {
   grant: ({ email, scopes, client }) => ({ refresh_token: google.oauth.grant(email, scopes, client) }),
   client: ({ id, secret, project }) => { google.oauth.clients.set(id, { secret, project }); },
   revoke: ({ email }) => { google.oauth.revoke(email); },
-  /** Only the access tokens: the next request finds a 401 and the permission can still be renewed. */
-  expire: ({ email }) => { for (const [token, one] of google.oauth.access) if (one.email === email) google.oauth.access.delete(token); },
+  /** After the 401, the renewed token can carry fewer permissions. */
+  expire: ({ email, scopes }) => {
+    for (const [token, one] of google.oauth.access) if (one.email === email) google.oauth.access.delete(token);
+    if (scopes) {
+      for (const grant of google.oauth.refresh.values()) if (grant.email === email) grant.scopes = grant.scopes.filter((scope) => scopes.includes(scope));
+    }
+  },
   archive: ({ email, count }) => fillArchive(google, email, { count }),
   /** A message from outside. `labels`, `flags`, `place`, `at` (ms, or now) and `id` (hexadecimal) say how Gmail has it. */
   arrive: ({ email, labels, flags, place, at = google.now(), id, messageId, ...mail }) => described(box({ email }).add(

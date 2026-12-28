@@ -135,6 +135,33 @@ fn a_sign_in_that_is_not_enough_says_what_is_missing() {
 }
 
 #[test]
+fn only_the_effective_permissions_of_the_renewed_token_open_the_mailbox() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify", "metadata"]));
+    let mail = bench.mail();
+    mail.check_login(&account).unwrap();
+    let before = bench.state();
+    google().order(json!({"do": "expire", "email": account.email, "scopes": ["https://www.googleapis.com/auth/gmail.metadata"]}));
+    assert_eq!(code(mail.check_login(&account)), "gmail_permission_missing");
+    let after = bench.state();
+    assert_eq!(after["renewals"].as_u64().unwrap(), before["renewals"].as_u64().unwrap() + 1);
+    assert_eq!(after["requests"], json!([]), "the new token can read the profile but cannot run the mailbox");
+    assert_eq!(after["connections"], before["connections"]);
+}
+
+#[test]
+fn no_list_of_permissions_is_not_consent_to_move_or_watch_a_mailbox() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &[]));
+    let mail = bench.mail();
+    let before = bench.state()["connections"].clone();
+    assert_eq!(code(mail.check_login(&account)), "gmail_permission_missing");
+    assert!(bench.requests().is_empty());
+    assert_eq!(code(mail.watch(&account)), "idle_unsupported");
+    assert_eq!(bench.state()["connections"], before);
+}
+
+#[test]
 fn only_the_mailboxes_that_moved_change_their_way() {
     let bench = Bench::new();
     let moved = over_api(bench.person("alba", &["mail"]));
@@ -190,6 +217,21 @@ fn a_new_token_refused_too_stops_that_mailbox_and_no_other() {
     // By hand it is tried at once, and the mailbox goes on.
     mail.check_login(&account).unwrap();
     mail.list_labels(&account).unwrap();
+}
+
+#[test]
+fn a_refused_renewal_also_stops_api_requests_before_the_move() {
+    let bench = Bench::new();
+    let account = bench.person("alba", &["mail"]);
+    let mail = bench.mail();
+    bench.fail(&account, "labels.list", json!({"error": "unauthorized", "times": 2}));
+    assert_eq!(code(mail.list_labels(&account)), "sign_in_expired");
+    let before = bench.state();
+    assert_eq!(code(mail.list_remote_drafts(&account)), "sign_in_expired");
+    assert_eq!(code(mail.list_sender_aliases(&account)), "sign_in_expired");
+    let after = bench.state();
+    assert_eq!(after["renewals"], before["renewals"]);
+    assert_eq!(after["requests"], json!([]));
 }
 
 #[test]
@@ -318,6 +360,56 @@ fn a_batch_refused_whole_or_cut_short_is_taken_up_again() {
     let found = headers(&api, &bench.background(&account), &ids).unwrap();
     assert!(found.iter().all(Option::is_some));
     assert_eq!(bench.requests().len(), 65);
+}
+
+#[test]
+fn a_successful_part_does_not_buy_another_renewal_for_a_refused_part() {
+    let bench = Bench::new();
+    let account = bench.person("alba", &["modify"]);
+    let ids = bench.archive(&account, 3);
+    let before = bench.state()["renewals"].as_u64().unwrap();
+    bench.fail(&account, "messages.get", json!({"error": "unauthorized", "times": 2}));
+    bench.fail(&account, "messages.get", json!({"error": "unauthorized", "skip": 1}));
+    let mut received = Vec::new();
+    let result = bench.api().headers(&bench.background(&account), &ids, &NAMES, &mut |index, _| received.push(index));
+    assert_eq!(code(result), "sign_in_expired");
+    assert_eq!(received, [2, 1]);
+    let state = bench.state();
+    assert_eq!(state["renewals"].as_u64().unwrap(), before + 1);
+    assert_eq!(batches(state["requests"].as_array().unwrap()), [3, 2]);
+}
+
+#[test]
+fn a_batch_keeps_both_the_project_and_the_longer_mailbox_pause() {
+    let bench = Bench::new();
+    let account = bench.person_in(701, "alba", &["modify"]);
+    let colleague = bench.person_in(701, "bruno", &["modify"]);
+    let ids = bench.archive(&account, 3);
+    bench.fail(&account, "messages.get", json!({"error": "tooMany", "retryAfter": 7200}));
+    bench.fail(&account, "messages.get", json!({"error": "daily"}));
+    assert_eq!(code(headers(&bench.api(), &bench.background(&account), &ids)), "gmail_api_paused");
+    assert_eq!(code(read(&bench.api(), &colleague)), "gmail_api_paused");
+    assert_eq!(bench.requests().len(), 3);
+    bench.pass(3_601_000);
+    read(&bench.api(), &colleague).unwrap();
+    bench.requests();
+    assert_eq!(code(read(&bench.api(), &account)), "gmail_api_paused");
+    assert!(bench.requests().is_empty());
+    bench.pass(3_600_000);
+    read(&bench.api(), &account).unwrap();
+}
+
+#[test]
+fn a_retry_after_longer_than_the_request_survives_a_restart() {
+    let bench = Bench::new();
+    let account = bench.person("alba", &["modify"]);
+    bench.fail(&account, "labels.list", json!({"error": "unavailable", "retryAfter": 120}));
+    assert!(read(&bench.api(), &account).is_err());
+    bench.pass(60_000);
+    assert_eq!(code(read(&bench.api(), &account)), "gmail_api_paused");
+    assert_eq!(bench.requests().len(), 1);
+    bench.pass(61_000);
+    read(&bench.api(), &account).unwrap();
 }
 
 #[test]

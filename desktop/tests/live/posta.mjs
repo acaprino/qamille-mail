@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { compose } from '../support/fake-google/index.mjs';
-import { words } from '../support/fake-google/mime.mjs';
+import { leaves, words } from '../support/fake-google/mime.mjs';
 import { assert, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
 import { ALBA, BRUNO, date } from './dati.mjs';
 
@@ -898,7 +898,10 @@ const steps = [
     const logo = app.page.frameLocator('iframe[title="Contenuto del messaggio"]').getByRole('img', { name: 'Logo' });
     await until('the logo is drawn', () => logo.evaluate((image) => image.naturalWidth === 1));
     // The search index takes the whole message on its own: what counts is that the picture was asked alone.
-    assert.ok(app.google.transferred.some((part) => part.subject === 'Con il logo' && part.section === '1.2.2'));
+    const message = app.box.one('Con il logo');
+    const part = leaves(message.mime).findIndex((leaf) => leaf.type === 'image/gif');
+    const prefix = `/gmail/v1/users/me/messages/${message.id.toString(16)}/attachments/`;
+    assert.ok(app.google.requests.some((request) => request.path === `${prefix}ANGjdJ_${part}` && request.status === 200));
   }],
   ['Stampa di un messaggio e di tutta la conversazione', async (app) => {
     const preview = app.page.getByRole('dialog', { name: 'Anteprima di stampa dell’email' });

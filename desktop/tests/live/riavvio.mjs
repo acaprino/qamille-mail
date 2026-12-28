@@ -130,7 +130,8 @@ export default [
       await command(app, CLOSE);
       await hidden(app);
       arrives(app, 'Arrivato a finestra chiusa');
-      await app.row('Arrivato a finestra chiusa').waitFor({ state: 'attached', timeout: 60000 });
+      // With gmail.modify there is no IDLE signal. Allow a full 60-second History interval and the response.
+      await app.row('Arrivato a finestra chiusa').waitFor({ state: 'attached', timeout: 75000 });
       assert.equal(app.session.child.exitCode, null);
       await again(app);
       assert.equal(app.session.child.pid, pid);

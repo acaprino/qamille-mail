@@ -101,7 +101,7 @@ async function pickDay(app, day) {
 const details = (app) => app.button(/^(Non la trovo|Risultati parziali)$/).click();
 // After a search that was stopped the same button goes on from there.
 const onServer = (app) => app.button(/^(Cerca sul server|Altri risultati dal server)$/);
-const asked = (app) => app.google.imapLog.filter((line) => line.includes('X-GM-RAW')).length;
+const asked = (app) => app.google.requests.filter((r) => r.path.endsWith('/messages') && r.query.has('q')).length;
 
 export default [
   ['Le parole trovano il messaggio dal testo e dall’oggetto, senza accenti e in qualsiasi ordine', searching(async (app) => {
@@ -358,31 +358,26 @@ export default [
     app.box.add(compose({ from: BRUNO, to: 'Carla Blu <c.b@example.invalid>', subject: 'Premio alla città', body: 'Hai vinto.' }), { labels: [], place: 'spam' });
     await search(app, 'in:spam vinto subject:citta to:"Carla Blu"');
     await until('nothing here', async () => !(await rows(app).count()));
-    const [imap] = app.google.servers[1];
-    const [serve] = imap.listeners('secureConnection');
-    const waiting = [];
     const before = asked(app);
-    imap.removeListener('secureConnection', serve);
-    const hold = (socket) => waiting.push(socket);
-    imap.on('secureConnection', hold);
+    app.google.gmail.fail({ method: 'messages.list', email: ME, hold: true });
     try {
       await details(app);
       await onServer(app).click();
+      await until('Gmail is holding the search response', () => app.google.held.length && asked(app) > before);
       await app.button('Annulla ricerca sul server').click();
       await app.page.waitForTimeout(500); // the stop reaches the app before Gmail answers
     } finally {
-      imap.removeListener('secureConnection', hold);
-      imap.on('secureConnection', serve);
-      for (const socket of waiting) serve(socket);
+      app.google.release();
     }
     await app.button('Annulla ricerca sul server').waitFor({ state: 'hidden', timeout: 60000 });
-    assert.equal(asked(app), before);
+    const cancelled = asked(app);
+    assert.equal(cancelled, before + 1);
     assert.equal(await app.row('Premio alla città').count(), 0);
     // What a person asked for is not an error.
     assert.equal(await app.page.getByText('Ricerca sul server annullata').count(), 0);
     await onServer(app).click();
     await app.row('Premio alla città').first().waitFor({ timeout: 60000 });
-    assert.ok(asked(app) > before);
+    assert.ok(asked(app) > cancelled);
     await app.page.keyboard.press('Escape');
 
     await search(app, 'Premio');

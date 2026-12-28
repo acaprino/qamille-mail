@@ -746,6 +746,27 @@ fn pu14_undoing_reaches_an_action_whose_end_nobody_saw() {
     assert_eq!((run.undone, run.cancelled, run.pending), (2, 1, 0));
 }
 
+/// A sync lists the newest messages: what is here of an older one can be behind the provider, and it is given back too.
+#[test]
+fn pu14_undoing_reaches_a_lost_answer_that_no_sync_tells() {
+    for (action, back) in [(RuleAction::Seen, RemoteAction::Seen(false)), (RuleAction::Archive, RemoteAction::Move("INBOX".into()))] {
+        let h = harness(Some(NOW - 600));
+        let a = h.account_id;
+        h.seed(vec![message(a, 497, "Inbox", "Preventivo")]);
+        let kept = h.rules.save(rule(a, vec![from_supplier()], action)).unwrap();
+        h.refuse(497, LOST);
+        let preview = h.rules.preview(kept.clone()).unwrap();
+        h.rules.apply(preview.token).unwrap();
+        h.work();
+        h.recover();
+        assert_eq!(h.rules.take_back(kept.id, h.entry(kept.id).run.unwrap().run).unwrap(), 1);
+        h.sync(vec![]);
+        h.work();
+        assert_eq!(h.applied(), [(497, format!("{back:?}"))]);
+        assert_eq!(h.entry(kept.id).run.unwrap().undone, 1);
+    }
+}
+
 /// A mailbox has few places in the queue: those of an application that is stopped go to the next one.
 #[test]
 fn pu14_stopping_an_application_leaves_its_places_to_the_next() {

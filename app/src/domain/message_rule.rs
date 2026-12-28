@@ -479,7 +479,10 @@ fn moot(decision: &RuleDecision, email: Option<&Email>) -> Option<DecisionState>
         return Some(DecisionState::Cancelled);
     };
     if decision.state.undoing() {
-        return (!decision.action.shows(email)).then_some(DecisionState::Undone);
+        // Moved elsewhere since. A copy that does not show the change is no reason: the answer may have been lost, and to
+        // undo what did not happen changes nothing.
+        let elsewhere = email.remote_deleted || !matches!(email.folder.as_str(), "Archive" | "Inbox");
+        return (decision.action == RuleAction::Archive && elsewhere).then_some(DecisionState::Undone);
     }
     if left_out(email) {
         return Some(DecisionState::Cancelled);
@@ -625,7 +628,7 @@ pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> 
             Outcome::Applied => (if taken_back { DecisionState::UndoPlanned } else { DecisionState::Done }, None),
             Outcome::Retrying(text) if again => (decision.state, text),
             Outcome::Retrying(_) => (if undoing { DecisionState::Done } else { DecisionState::Cancelled }, None),
-            // The change may still be there, and can be taken back again: `moot` looks at the message first.
+            // The change may still be there, and can be taken back again: `take_back` looks at the message first.
             Outcome::Failed(text) | Outcome::Uncertain(text) if undoing => (DecisionState::Done, Some(text)),
             Outcome::Failed(_) if decision.unwanted() => (DecisionState::Cancelled, None),
             Outcome::Failed(text) => (DecisionState::Failed, Some(text)),
@@ -888,7 +891,8 @@ pub fn receive(store: &mut Store, account_id: u32, listed: &[Listed], arrived: &
 }
 
 /// An action whose end nobody saw: the message as the sync left it says whether it happened. One that did not is
-/// asked again, unless the rule was stopped, switched off or changed meanwhile.
+/// asked again, unless the rule was stopped, switched off or changed meanwhile. One the person takes back is undone
+/// whatever the message shows: a sync lists the newest ones, and the copy of an older one can be behind.
 fn reconcile(store: &mut Store, account_id: u32) {
     // An older Qamille, which does not know the rules, carried out the row as one of the person.
     for decision in &mut store.rule_decisions {
@@ -904,8 +908,10 @@ fn reconcile(store: &mut Store, account_id: u32) {
         }
         let Some(email) = heads(store, &[decision.email_id]).remove(&decision.email_id) else { continue };
         let asks = |rule: &Rule| rule.id == decision.rule_id && rule.enabled && rule.revision == decision.revision;
-        let state = if decision.action.done(&email) {
-            if decision.revision == TAKEN_BACK { DecisionState::UndoPlanned } else { DecisionState::Done }
+        let state = if decision.revision == TAKEN_BACK {
+            DecisionState::UndoPlanned
+        } else if decision.action.done(&email) {
+            DecisionState::Done
         } else if decision.state == DecisionState::Uncertain && store.rules.iter().any(asks) {
             // The same label, read mark or archiving asked twice changes nothing more. Whether this sync listed the message
             // says nothing: the list of the Inbox holds the newest ones only.

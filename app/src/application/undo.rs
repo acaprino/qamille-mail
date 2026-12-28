@@ -614,7 +614,8 @@ impl UndoService {
             let mut marked = Vec::new();
             let mut failed = Vec::new();
             let was_going = |a: &&UndoAction| a.status == UndoStatus::Committing;
-            let looked_at: HashSet<u64> = store.undo_actions.iter().filter(was_going).filter(|a| by_identity(store, &a.operation).is_some()).map(|a| a.id).collect();
+            let unwanted = message_rule::unwanted(store);
+            let looked_at: HashSet<u64> = store.undo_actions.iter().filter(was_going).filter(|a| by_identity(store, &a.operation).is_some() && !unwanted.contains(&a.id)).map(|a| a.id).collect();
             // What a rule was doing is told by the next sync, not by the person.
             let interrupted: Vec<u64> = store.undo_actions.iter().filter(was_going).map(|a| a.id).filter(|id| !looked_at.contains(id)).collect();
             let (_, announced) = message_rule::settle(store, &interrupted,

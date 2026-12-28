@@ -214,15 +214,15 @@ impl RuleService {
             kept.take_if(|preview| preview.token == token).ok_or_else(preview_changed)?
         };
         let rule = &preview.rule;
-        let ready = |store: &Store| -> AppResult<()> {
+        let ready = |store: &Store| -> AppResult<Rule> {
             if order_of(store) != preview.rules || !store.rules.iter().any(|kept| kept.id == rule.id && kept.asks_the_same(rule)) {
                 return Err(preview_changed());
             }
-            self.runnable(store, rule.id)?;
+            let kept = self.runnable(store, rule.id)?;
             if busy(store, rule.id) {
                 return Err(AppError::validation("This rule is still being applied. Wait for it to finish, or stop it."));
             }
-            Ok(())
+            Ok(kept)
         };
         // The whole mailbox is looked at before the write: a large one takes most of a second, in which nobody else could
         // write. The write looks again at the messages to change.
@@ -234,12 +234,12 @@ impl RuleService {
         let confirmed: Vec<Candidate> = preview.candidates.iter().filter(|candidate| candidate.effect == Effect::Change).cloned().collect();
         let ids: Vec<u64> = confirmed.iter().map(|candidate| candidate.id).collect();
         self.change(|store, now_ms| {
-            ready(store)?;
+            let kept = ready(store)?;
             let view = has_pending(store).then(|| project(store.clone()));
             if message_rule::candidates(view.as_ref().unwrap_or(store), rule, Some(&ids))? != confirmed {
                 return Err(preview_changed());
             }
-            message_rule::start(store, rule, &ids, now_ms);
+            message_rule::start(store, &kept, &ids, now_ms);
             Ok(((), Vec::new()))
         })?;
         self.log(code::RULE_RUN, rule.account_id, ids.len());
@@ -248,8 +248,8 @@ impl RuleService {
     /// Tries the failures again: `run` 0 is the mail that arrived, any other the earlier mail (`RuleDecision::of`).
     pub fn retry(&self, id: u64, run: u64) -> AppResult<()> {
         self.change(|store, now_ms| {
-            self.runnable(store, id)?;
-            message_rule::retry(store, id, run, now_ms);
+            let rule = self.runnable(store, id)?;
+            message_rule::retry(store, &rule, run, now_ms);
             Ok(((), Vec::new()))
         })
     }
@@ -274,12 +274,14 @@ impl RuleService {
         Ok(count)
     }
 
-    fn runnable(&self, store: &Store, id: u64) -> AppResult<()> {
-        let rule = store.rules.iter().find(|rule| rule.id == id).ok_or_else(|| AppError::missing("Rule"))?;
+    /// The kept rule, when it can act.
+    fn runnable(&self, store: &Store, id: u64) -> AppResult<Rule> {
+        let rule = store.rules.iter().find(|rule| rule.id == id).cloned().ok_or_else(|| AppError::missing("Rule"))?;
         if !rule.enabled {
             return Err(AppError::validation("Turn the rule on first"));
         }
-        self.check(store, rule)
+        self.check(store, &rule)?;
+        Ok(rule)
     }
     /// A change of the rules or of what they still have to do: the queue looks at it again, and the
     /// notifications that waited for it leave.

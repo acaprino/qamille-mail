@@ -65,6 +65,8 @@ struct Gateway {
     forbidden: Mutex<String>,
     /// Whoever holds it keeps the provider from answering.
     busy: Mutex<()>,
+    /// What happens while it has the next action, before it answers.
+    meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     applied: Mutex<Vec<(u64, String)>>,
 }
 impl MailGateway for Gateway {
@@ -78,6 +80,10 @@ impl MailGateway for Gateway {
     fn apply_message(&self, _: &Account, email: &Email, action: RemoteAction) -> AppResult<()> {
         let number = email.remote_global_id.unwrap();
         drop(self.busy.lock().unwrap());
+        let happen = self.meanwhile.lock().unwrap().take();
+        if let Some(happen) = happen {
+            happen();
+        }
         let action = format!("{action:?}");
         let forbidden = *self.forbidden.lock().unwrap() == action;
         if let Some(refusal) = self.refusals.lock().unwrap().get(&number).copied().or(forbidden.then_some(REFUSED)) {
@@ -250,6 +256,11 @@ impl Harness {
     }
     fn restart(&mut self) {
         (self.mail, self.undo, self.rules) = services(&self.context);
+    }
+    /// What the person does while the provider has the next action.
+    fn meanwhile(&self, does: impl FnOnce(&RuleService) + Send + 'static) {
+        let rules = self.rules.clone();
+        *self.gateway.meanwhile.lock().unwrap() = Some(Box::new(move || does(&rules)));
     }
     fn refuse(&self, number: u64, refusal: Refusal) {
         self.gateway.refusals.lock().unwrap().insert(number, refusal);
@@ -636,6 +647,55 @@ fn pu14_stopping_reaches_an_action_whose_end_nobody_saw() {
     assert_eq!(h.rules.apply(again.token).unwrap(), 3, "nothing is still being applied");
 }
 
+/// The provider had an action when the person stopped the rule, and then the connection failed.
+#[test]
+fn pu14_what_the_person_stopped_is_not_asked_again_when_the_connection_returns() {
+    let ways: [fn(&RuleService, &Rule, u64); 4] = [
+        |rules, kept, run| rules.stop(kept.id, run).unwrap(),
+        |rules, kept, _| drop(rules.enable(kept.id, kept.revision, false).unwrap()),
+        |rules, kept, _| drop(rules.save(Rule { action: RuleAction::Seen, ..kept.clone() }).unwrap()),
+        |rules, kept, _| rules.delete(kept.id, kept.revision).unwrap(),
+    ];
+    for (index, way) in ways.into_iter().enumerate() {
+        let h = harness(Some(NOW - 600));
+        let a = h.account_id;
+        h.seed((460..470).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+        let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+        (460..470).for_each(|number| h.refuse(number, UNREACHABLE));
+        let preview = h.rules.preview(kept.clone()).unwrap();
+        h.rules.apply(preview.token).unwrap();
+        let run = h.entry(kept.id).run.unwrap().run;
+        h.meanwhile(move |rules| way(rules, &kept, run));
+        h.work();
+        h.recover();
+        h.work();
+        let store = h.context.read().unwrap();
+        assert!(h.applied().is_empty() && store.undo_actions.is_empty(), "way {index}: {:?}", h.applied());
+        assert!(store.rule_decisions.iter().all(|decision| decision.state == DecisionState::Cancelled), "way {index}");
+    }
+}
+
+/// Refused after the person changed the rule: «Riprova» is about what it asks for now.
+#[test]
+fn pu14_a_refusal_that_comes_after_a_change_is_not_tried_again() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.seed(vec![message(a, 471, "Inbox", "Preventivo")]);
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.refuse(471, REFUSED);
+    let preview = h.rules.preview(kept.clone()).unwrap();
+    h.rules.apply(preview.token).unwrap();
+    let id = kept.id;
+    h.meanwhile(move |rules| drop(rules.save(Rule { action: RuleAction::Seen, ..kept }).unwrap()));
+    h.work();
+    h.recover();
+    let run = h.entry(id).run.unwrap();
+    assert_eq!((run.failed, run.cancelled), (0, 1));
+    h.rules.retry(id, run.run).unwrap();
+    h.work();
+    assert!(h.applied().is_empty());
+}
+
 /// A mailbox has few places in the queue: those of an application that is stopped go to the next one.
 #[test]
 fn pu14_stopping_an_application_leaves_its_places_to_the_next() {
@@ -905,6 +965,24 @@ fn pu15_opening_a_message_that_waits_leaves_it_to_the_next_rule() {
     assert_eq!(h.stored(121).labels, [LABEL]);
 }
 
+/// The person acts on a message while the provider has what a rule wanted: when the connection fails, it is not asked
+/// again after what the person did.
+#[test]
+fn pu15_a_rule_gives_way_also_when_the_provider_has_its_action() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Seen)).unwrap();
+    h.refuse(122, UNREACHABLE);
+    h.sync(vec![message(a, 122, "Inbox", "Preventivo")]);
+    let (undo, id) = (h.undo.clone(), h.stored(122).id);
+    h.meanwhile(move |_| drop(undo.queue_mail(id, "markAsUnseen".into(), None).unwrap()));
+    h.work();
+    h.recover();
+    h.work();
+    assert_eq!(h.applied(), [(122, format!("{:?}", RemoteAction::Seen(false)))]);
+    assert_eq!((h.stored(122).read, h.state_of(122)), (false, Some(DecisionState::Cancelled)));
+}
+
 /// The history and the search index write messages too, and not every sync lists what they wrote.
 #[test]
 fn pu15_an_arrival_is_decided_whoever_wrote_it_first() {
@@ -1063,6 +1141,17 @@ fn pu15_a_lost_answer_is_not_asked_again_for_a_rule_that_changed() {
         Ok(())
     }).unwrap();
     assert_eq!(next(), (0, "Inbox".to_owned(), Some(DecisionState::Cancelled)));
+    // The first build with the rules left the reason of a retry beside what was stopped: the message the person archived
+    // since is no work of the rule.
+    let id = h.stored(133).id;
+    h.context.update(|store| {
+        let decision = &mut store.rule_decisions[0];
+        (decision.revision, decision.error) = (1, Some(UNREACHABLE.1.into()));
+        store.email_mut(id).unwrap().folder = "Archive".into();
+        Ok(())
+    }).unwrap();
+    h.sync(vec![message(a, 133, "Archive", "Preventivo")]);
+    assert_eq!(h.state_of(133), Some(DecisionState::Cancelled));
 }
 
 /// Qamille stayed closed for days: what is about to happen to the mail that comes in can still be stopped.

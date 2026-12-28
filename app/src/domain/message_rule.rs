@@ -29,6 +29,9 @@ const KEEP_SECS: i64 = 90 * 86_400;
 const RUNNING: usize = 5;
 /// Up to so many messages with a decision are read one by one. For more, a glance at the whole mailbox costs less.
 const FEW: usize = 4_000;
+/// In place of the revision of the rule, which is never this one: the person stopped it. What the provider was doing
+/// then, and what nobody saw the end of, is not asked again.
+const STOPPED: u64 = 0;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -348,6 +351,7 @@ pub struct RuleDecision {
     pub email_id: u64,
     pub run: u64,
     pub rule_id: u64,
+    /// That of the rule when it decided, or `STOPPED`.
     pub revision: u64,
     pub action: RuleAction,
     pub state: DecisionState,
@@ -363,7 +367,11 @@ impl RuleDecision {
     /// Nobody saw whether the provider did it: the next sync tells. The person may have stopped it meanwhile, and then
     /// the reason stays beside `Cancelled`.
     pub fn unseen(&self) -> bool {
-        self.state == DecisionState::Uncertain || (self.state == DecisionState::Cancelled && self.error.is_some())
+        self.state == DecisionState::Uncertain || (self.state == DecisionState::Cancelled && self.revision == STOPPED && self.error.is_some())
+    }
+    /// Stopped since the provider has it: should it not be done, it is not asked again.
+    fn unwanted(&self) -> bool {
+        self.revision == STOPPED
     }
     /// Whether it is one of those the person sees together: about the arrivals (`run` 0) or, whichever application did
     /// it, about earlier mail.
@@ -429,6 +437,10 @@ pub fn last_run(store: &Store, rule_id: u64) -> Option<u64> {
 /// stays as it is until they succeed.
 pub fn rows(store: &Store) -> HashSet<u64> {
     store.rule_decisions.iter().filter_map(|decision| decision.undo_id).collect()
+}
+/// Those of them that are not to be asked again.
+pub fn unwanted(store: &Store) -> HashSet<u64> {
+    store.rule_decisions.iter().filter(|decision| decision.unwanted()).filter_map(|decision| decision.undo_id).collect()
 }
 
 fn enqueue(store: &mut Store, index: usize, now_ms: i64) {
@@ -524,9 +536,13 @@ pub fn give_way(store: &mut Store, email_id: u64, action: &str, value: Option<&s
             // Just what that rule may ask for: the next look finds it done, or asks the rule after it.
             DecisionState::Waiting if decision.action.command().0 == action => continue,
             DecisionState::Waiting | DecisionState::Planned | DecisionState::Uncertain => {}
+            DecisionState::Cancelled if decision.unseen() => {}
             DecisionState::Queued => {
                 let waits = |id: &u64| store.undo_actions.iter().any(|action| action.id == *id && action.status == UndoStatus::Pending);
-                let Some(undo_id) = decision.undo_id.filter(waits) else { continue };
+                let Some(undo_id) = decision.undo_id.filter(waits) else {
+                    decision.revision = STOPPED;
+                    continue;
+                };
                 dropped.push(undo_id);
             }
             _ => continue,
@@ -584,7 +600,7 @@ pub enum Outcome<'a> {
 /// The messages whose notification waited for a rule and is due now, each with its mailbox.
 pub type Announced = Vec<(u32, u64)>;
 /// Records the outcome of the rows `ids` that belong to a rule, and answers the decisions it changed.
-/// The rows leave the queue here, but for `Retrying`.
+/// The rows leave the queue here, but for those the queue tries again.
 pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> (Vec<RuleDecision>, Announced) {
     let mut settled = Vec::new();
     let mut announced = Vec::new();
@@ -595,22 +611,26 @@ pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> 
             continue;
         }
         let undoing = decision.state == DecisionState::Undoing;
+        let again = matches!(outcome, Outcome::Retrying(_)) && !decision.unwanted();
         let (state, error) = match outcome {
             Outcome::Applied => (if undoing { DecisionState::Undone } else { DecisionState::Done }, None),
-            Outcome::Failed(text) => (if undoing { DecisionState::Done } else { DecisionState::Failed }, Some(text)),
-            Outcome::Retrying(text) => (decision.state, text),
+            Outcome::Retrying(text) if again => (decision.state, text),
+            Outcome::Retrying(_) => (if undoing { DecisionState::Done } else { DecisionState::Cancelled }, None),
             // The change may still be there, and can be taken back again: `moot` looks at the message first.
-            Outcome::Uncertain(text) => (if undoing { DecisionState::Done } else { DecisionState::Uncertain }, Some(text)),
+            Outcome::Failed(text) | Outcome::Uncertain(text) if undoing => (DecisionState::Done, Some(text)),
+            Outcome::Failed(_) if decision.unwanted() => (DecisionState::Cancelled, None),
+            Outcome::Failed(text) => (DecisionState::Failed, Some(text)),
+            Outcome::Uncertain(text) => (if decision.revision == STOPPED { DecisionState::Cancelled } else { DecisionState::Uncertain }, Some(text)),
         };
         match outcome {
             Outcome::Applied => decision.held = false,
             // Only its turn to wait for: nothing went wrong.
-            Outcome::Retrying(None) => {}
+            Outcome::Retrying(None) if again => {}
             _ => unwell.push(decision.account_id),
         }
         decision.state = state;
         decision.error = error.map(str::to_owned);
-        if !matches!(outcome, Outcome::Retrying(_)) {
+        if !again {
             over.extend(decision.undo_id.take());
             decision.at = now_ms / 1000;
         }
@@ -630,27 +650,31 @@ pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> 
 }
 
 /// Stops what `chosen` still has to start, and leaves the room to the others; what the provider is already doing
-/// ends by itself. Answers the messages to announce now.
+/// ends by itself, and is not tried again. Answers the messages to announce now.
 pub fn stop(store: &mut Store, now_ms: i64, chosen: impl Fn(&RuleDecision) -> bool) -> Announced {
     let waiting: HashSet<u64> = store.undo_actions.iter().filter(|action| action.status == UndoStatus::Pending).map(|action| action.id).collect();
     let mut dropped = Vec::new();
     let mut announced = Vec::new();
     for decision in store.rule_decisions.iter_mut().filter(|decision| chosen(decision)) {
-        // The next sync still says what became of one whose end nobody saw (`reconcile`).
-        let unseen = decision.error.clone().filter(|_| decision.state == DecisionState::Uncertain);
         let state = match decision.state {
-            DecisionState::Planned | DecisionState::Uncertain => DecisionState::Cancelled,
-            DecisionState::UndoPlanned => DecisionState::Done,
-            DecisionState::Queued | DecisionState::Undoing => {
-                let Some(undo_id) = decision.undo_id.filter(|id| waiting.contains(id)) else { continue };
-                dropped.push(undo_id);
-                if decision.state == DecisionState::Undoing { DecisionState::Done } else { DecisionState::Cancelled }
-            }
+            DecisionState::Planned | DecisionState::Queued | DecisionState::Uncertain => DecisionState::Cancelled,
+            DecisionState::UndoPlanned | DecisionState::Undoing => DecisionState::Done,
             _ => continue,
         };
+        if !decision.state.undoing() {
+            decision.revision = STOPPED;
+        }
+        if let Some(undo_id) = decision.undo_id {
+            if !waiting.contains(&undo_id) {
+                continue;
+            }
+            dropped.push(undo_id);
+        }
         if decision.held {
             announced.push((decision.account_id, decision.email_id));
         }
+        // The next sync still says what became of one whose end nobody saw (`reconcile`).
+        let unseen = decision.error.take().filter(|_| decision.state == DecisionState::Uncertain);
         decision.close(state, now_ms);
         decision.error = unseen;
     }
@@ -694,10 +718,11 @@ pub fn start(store: &mut Store, rule: &Rule, messages: &[u64], now_ms: i64) -> u
     run
 }
 /// Tries the failures again (`RuleDecision::of`). What succeeded is not repeated.
-pub fn retry(store: &mut Store, rule_id: u64, run: u64, now_ms: i64) {
+pub fn retry(store: &mut Store, rule: &Rule, run: u64, now_ms: i64) {
     for decision in &mut store.rule_decisions {
-        if decision.of(rule_id, run) && decision.state == DecisionState::Failed {
+        if decision.of(rule.id, run) && decision.state == DecisionState::Failed {
             decision.state = DecisionState::Planned;
+            decision.revision = rule.revision;
         }
     }
     feed(store, now_ms);

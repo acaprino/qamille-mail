@@ -366,12 +366,36 @@ fn an_action_of_a_rule_whose_end_nobody_saw_is_settled_without_new_mail() {
     // Stopped by the person while nobody knew: the next look says that it was done.
     app.change(|store| {
         for decision in &mut store.rule_decisions {
-            (decision.state, decision.error) = (DecisionState::Cancelled, Some("No answer".into()));
+            (decision.state, decision.revision, decision.error) = (DecisionState::Cancelled, 0, Some("No answer".into()));
         }
     });
     app.sync(&account);
     assert_eq!(decisions(&app), [DecisionState::Done; 2]);
     assert!(writes(&bench.requests()).is_empty());
+}
+
+#[test]
+fn what_gmail_was_doing_for_a_rule_switched_off_since_is_not_asked_again_at_the_next_start() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    arrive(&account, "Primo", json!({"labels": ["\\Inbox", "Clienti"]}));
+    let app = ready(&bench, &account);
+    label_when(&app, &account, subject("ordine"), "Clienti");
+    arrive(&account, "Ordine", json!({}));
+    assert_eq!(app.sync(&account), 1);
+    app.change(|store| store.undo_actions.iter_mut().for_each(|row| row.status = UndoStatus::Committing));
+    let rule = app.rules.list().unwrap().remove(0).rule;
+    app.rules.enable(rule.id, rule.revision, false).unwrap();
+    // Qamille closes there.
+    app.undo.recover_interrupted().unwrap();
+    bench.requests();
+
+    app.carry_out();
+    app.sync(&account);
+    app.carry_out();
+    assert!(writes(&bench.requests()).is_empty());
+    assert_eq!(decisions(&app), [DecisionState::Cancelled]);
+    assert!(queue_is_empty(&app));
 }
 
 // G11

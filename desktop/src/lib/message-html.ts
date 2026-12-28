@@ -30,6 +30,14 @@ const REMOTE_SOURCES: Record<RemoteContent, string> = {
 const REOPENED =
   /<(big|code|em|font|nobr|small|strike|strong|tt|[bisu])(?=[\s/>])(?:[\s/]+|[^\s/>][^\s/>=]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?)*/gi;
 
+/** Whether one tag has more attributes than the reader can go through: it looks for each among the ones before it, and with
+ *  25,000 that takes seconds. */
+function laden(part: ParentNode): boolean {
+  for (const element of part.querySelectorAll('*'))
+    if (element.attributes.length > 1000 || (element instanceof HTMLTemplateElement && laden(element.content))) return true;
+  return false;
+}
+
 /** Whether the parser of the browser would stop the window on `html`. What a message never closes costs it more with every tag
  *  that follows: 25 KB are enough for a minute. So it reads the message a little at a time, and may be too late. */
 function tangled(html: string): boolean {
@@ -54,7 +62,7 @@ function tangled(html: string): boolean {
     doc.write(html.slice(from, to));
     if (performance.now() > end) return true;
   }
-  return false;
+  return laden(doc);
 }
 
 type MessageDocument = { srcDoc: string; blocked: boolean };

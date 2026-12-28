@@ -314,11 +314,12 @@ try {
   await page.waitForTimeout(500);
   assert.equal(await iframe.evaluate(element => element.getBoundingClientRect().height), stopped, 'The frame stops growing');
 
-  // What a message never closes makes the parser slower with every tag: these, of 25 KB, would take up to a minute.
+  // What a message never closes makes the parser slower with every tag, and so do the attributes of one tag: up to a minute.
   const thousand = (tag) => Array.from({ length: 1000 }, (_, i) => tag(i)).join('');
   for (const [id, subject, html] of [
     [4, 'Design review moved to 3 pm', `<p>${thousand((i) => `<font color="#${i}">`)}</p>${'<p>x'.repeat(1000)}`],
     [3, 'Q4 proposal: can you review by Thursday?', `<table>${thousand((i) => `<math><mi><nobr c=${i}>`)}</table>${'<p>x'.repeat(1000)}`],
+    [10, 'Invitation: Partnership kickoff @ Tue 10:00', `<p${Array.from({ length: 50_000 }, (_, i) => ` data-a${i}=1`).join('')}>x</p>`],
   ]) {
     const words = `The words of message ${id}.`;
     await page.evaluate(([target, body_html, body]) => window.__previewEdit(target, { body_html, body }), [id, html, words]);

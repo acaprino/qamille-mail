@@ -28,7 +28,7 @@ const REMOTE_SOURCES: Record<RemoteContent, string> = {
 
 // The tags that the parser opens again in every block after the one where they were left open, each with its attributes.
 const REOPENED =
-  /<(?:big|code|em|font|small|strike|strong|tt|[bisu])(?=[\s/>])(?:[\s/]+|[^\s/>][^\s/>=]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?)*/gi;
+  /<(?:big|code|em|font|nobr|small|strike|strong|tt|[bisu])(?=[\s/>])(?:[\s/]+|[^\s/>][^\s/>=]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?)*/gi;
 
 /** Whether the parser of the browser would stop the window on `html`. What a message never closes costs it more with every tag
  *  that follows: 25 KB are enough for a minute. So it reads the message a little at a time, and may be too late. */

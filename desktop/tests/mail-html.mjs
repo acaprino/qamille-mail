@@ -314,11 +314,17 @@ try {
   await page.waitForTimeout(500);
   assert.equal(await iframe.evaluate(element => element.getBoundingClientRect().height), stopped, 'The frame stops growing');
 
-  // What a message never closes makes the parser slower with every tag: this one, of 25 KB, would take a minute.
-  await page.evaluate(([id, html, body]) => window.__previewEdit(id, { body_html: html, body }),
-    [4, `<p>${Array.from({ length: 1000 }, (_, i) => `<font color="#${i}">`).join('')}</p>${'<p>x'.repeat(1000)}`, 'The words of the message.']);
-  await page.getByText('Design review moved to 3 pm', { exact: true }).first().click();
-  await expect(page.locator('article.message-body')).toHaveText('The words of the message.');
+  // What a message never closes makes the parser slower with every tag: these, of 25 KB, would take up to a minute.
+  const thousand = (tag) => Array.from({ length: 1000 }, (_, i) => tag(i)).join('');
+  for (const [id, subject, html] of [
+    [4, 'Design review moved to 3 pm', `<p>${thousand((i) => `<font color="#${i}">`)}</p>${'<p>x'.repeat(1000)}`],
+    [3, 'Q4 proposal: can you review by Thursday?', `<table>${thousand((i) => `<math><mi><nobr c=${i}>`)}</table>${'<p>x'.repeat(1000)}`],
+  ]) {
+    const words = `The words of message ${id}.`;
+    await page.evaluate(([target, body_html, body]) => window.__previewEdit(target, { body_html, body }), [id, html, words]);
+    await page.getByText(subject, { exact: true }).first().click();
+    await expect(page.locator('article.message-body')).toHaveText(words);
+  }
   // One tag of 24 MB, on which an expression gives up: whatever is shown, the window is still there.
   await page.evaluate((id) => window.__previewEdit(id, { body_html: `<b${' a'.repeat(12_000_000)}` }), 13);
   await page.getByText('Your flight to Berlin is confirmed', { exact: true }).first().click();

@@ -204,6 +204,7 @@ fn pu05_the_expressions_of_version_three_promise_a_file() {
         "Non lo allego perché è troppo grande.", "Non te lo allego, lo trovi sul sito.", "Non le allego nulla.", "Se vuoi te lo allego.",
         "La fattura non è allegata", "Ti mando la mail senza allegati", "Nothing to see attached.", "I haven't attached anything",
         "Non gliela allego", "Non ti mando la fattura allegata", "Non trovi in allegato il contratto", "Non riesco a vedere l'allegato",
+        "Non l'ho allegato perché pesa troppo.", "Non gliel’ho allegato, lo ha già",
         "Dimmi se il contratto non è in allegato", "Se vuoi lo mando in allegato", "If you want I attach the invoice",
         // Whether there is one
         "Dimmi se il contratto è allegato", "Fammi sapere se trovi allegato il contratto", "Let me know if the invoice is attached",

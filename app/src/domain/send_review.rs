@@ -52,7 +52,7 @@ const OF_OTHERS: &str = "grazie ricevuto ricevuta ricevuti ricevute manca mancan
 /// What stands before one of these, or before a `GAP`, is another matter.
 const TURNS: &str = "e ed ma però and but please kindly";
 /// Words between a denial and the verb it belongs to.
-const PRONOUNS: &str = "mi ti si ci vi lo la li le gli ne te ce ve glie glielo gliela glieli gliele gliene";
+const PRONOUNS: &str = "mi ti si ci vi lo la li le l gli ne te ce ve glie gliel glielo gliela glieli gliele gliene";
 /// Words between «vedi» or «here is» and the file.
 const FILLERS: &str = "il lo la l i gli le un una mio nostro questo file documento documenti pdf the a an my our this document";
 

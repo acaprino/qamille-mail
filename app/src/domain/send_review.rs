@@ -37,11 +37,12 @@ const LIKELY_PROMISES: [&str; 11] = [
 ];
 /// «Fammi sapere se la bozza in allegato va bene»: the question is about the file, not whether there is one.
 const ABOUT_THE_FILE: &str = "se IL .. in allegato";
-/// Asks to look at the file, unless it is the author who does: «I have read the attached file».
+/// Asks to look at the file, unless it is the author alone who does: «I have read the attached file», not «can we review
+/// the attached budget».
 const LOOK_AT_IT: &str = "see|review|check|open|read the attached|enclosed";
 const AUTHOR: &str = "i we";
-/// «I need you to review the attached contract».
-const READER: &str = "you";
+/// Words between the author and that verb.
+const AUXILIARIES: &str = "have ve had will ll just already also now still am m going to";
 /// They say there is none when they stand in a promise or in the four words before it.
 const DENIALS: &str = "non né nessun nessuno nessuna senza no not t cannot never nothing without";
 /// They say that it is not there yet, or not for sure, in the same places.
@@ -202,8 +203,10 @@ fn promises_file(text: &str) -> bool {
             || says(sentence, &PROMISES, |near, _| has(near, &[DENIALS, CONDITIONS]))
             || says(sentence, &LIKELY_PROMISES, |near, _| has(near, &[DENIALS, CONDITIONS, OF_OTHERS]))
             || says(sentence, &[ABOUT_THE_FILE], |near, at| has(&near[at..], &[DENIALS, OF_OTHERS]))
-            || says(sentence, &[LOOK_AT_IT], |near, _| {
-                has(near, &[DENIALS, CONDITIONS, OF_OTHERS]) || (has(near, &[AUTHOR]) && !has(near, &[READER]))
+            || says(sentence, &[LOOK_AT_IT], |near, at| {
+                let mut who = near[..at].iter().filter(|word| !in_list(AUXILIARIES, word));
+                let author = who.next().is_some_and(|word| in_list(AUTHOR, word)) && who.next().is_none();
+                author || has(near, &[DENIALS, CONDITIONS, OF_OTHERS])
             })
     })
 }

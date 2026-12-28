@@ -176,6 +176,8 @@ fn pu05_the_expressions_of_version_three_promise_a_file() {
         "Please see the enclosed contract", "Please find the invoice attached.", "Please find enclosed the contract.",
         "You will find the invoice attached", "The invoice is attached.", "Here's the file report.pdf",
         "Can you review the attached contract?", "I need you to check the attached invoice",
+        "Can we review the attached budget tomorrow?", "I want Marco to check the attached figures.",
+        "As we agreed see the attached timeline",
         // Spaces and line breaks of the text
         "Buongiorno,\u{a0}in \u{2003} allegato la bozza", "Come promesso, trovi in\nallegato la bozza",
         // Another sentence stays silent only for itself, and another matter of the same one too
@@ -216,6 +218,7 @@ fn pu05_the_expressions_of_version_three_promise_a_file() {
         "I can't find the file attached to your mail", "The attached file you sent does not open",
         "Grazie per l'invio della fattura allegata", "Thanks, I have read the attached file and it is fine.",
         "I'll review the attached and let you know.", "We will check the attached invoice.",
+        "I have just read the attached.", "I'm going to review the attached tonight",
         // A file that is only named
         "Il file si chiama offerta.pdf", "Ecco come aprire listino.pdf", "Ho aperto offerta.pdf e va bene",
         // Addresses

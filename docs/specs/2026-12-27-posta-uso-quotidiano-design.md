@@ -81,26 +81,37 @@ visibile scritto dall'utente, con spazi normalizzati, confronto senza distinzion
 di maiuscole e confini di parola. Esclude firme, testo citato, messaggi inoltrati,
 markup, destinazioni dei link e URL. Il rilevamento è deterministico e locale.
 
-L'elenco delle espressioni è versionato e coperto da esempi per lingua. La versione 2 è
+L'elenco delle espressioni è versionato e coperto da esempi per lingua. La versione 3 è
 in [`send_review.rs`](../../app/src/domain/send_review.rs), con gli esempi nella
 [guida](../posta-uso-quotidiano.md#2-controllare-gli-allegati) e nelle
 [prove](../../app/tests/send_review.rs). Ha due gruppi.
 
 - **Lo dice solo chi manda il file.** «Allego», «alleghiamo», «si allega», «ho allegato»,
-  «in allegato» seguito da «trovi» o da un articolo, «allegata la fattura» a inizio frase,
-  «I attach», «I have attached», «I'm attaching», «attached is». Tacciono solo con una
-  negazione.
-- **Può parlare del file di un altro.** «In allegato», «trovi … allegato», «ti mando …
-  allegato», «vedi allegato», «è allegata», «come da … allegato», «find … attached»,
-  «see attached», «is attached», e «vedi», «ecco», «ti mando», «see» o «here's» con un nome
-  di file PDF, DOCX, XLSX, PPTX o ZIP. Tacciono anche con le parole di chi il file lo
-  riceve o lo aspetta, come «grazie», «ricevuto», «manca», «mandami», «thanks» e «received».
+  «in allegato» seguito da «trovi» o da un articolo, «trovi … allegato», «allegata la
+  fattura» a inizio frase, «I attach», «I have attached», «I'm attaching», «attached is», e
+  «ti mando» seguito da «allegato» o da un nome di file. Tacciono solo con una negazione o
+  una condizione.
+- **Può parlare del file di un altro.** «In allegato», «mando … allegato», «vedi allegato»,
+  «è allegata», «come da … allegato», «find … attached», «see attached», «is attached», e
+  «vedi», «ecco», «see» o «here's» con un nome di file PDF, DOCX, XLSX, PPTX o ZIP. Tacciono
+  anche con le parole di chi il file lo riceve o lo aspetta, come «grazie», «ricevuto»,
+  «manca», «mandami», «thanks» e «received».
 
-Sono negazioni parole come «non», «senza», «nessun», «se», «not» e «without». Una parola
-fa tacere l'espressione solo se ne fa parte o sta nelle quattro prima, senza punteggiatura
-né una congiunzione come «ma» in mezzo. «Non vengo ma ti allego il verbale» quindi chiede.
-Una promessa in un'altra frase resta valida. Restano due domande in più: un file promesso
-per un altro giorno («Domani ti allego la fattura») e «Ho ricevuto in allegato il contratto».
+Sono negazioni parole come «non», «senza», «nessun», «not» e «without», condizioni «se» e
+«if». Una parola fa tacere l'espressione solo se ne fa parte o sta nelle quattro prima,
+senza punteggiatura, una congiunzione come «ma» o un «please» in mezzo. «Non vengo ma ti
+allego il verbale» quindi chiede. Una promessa in un'altra frase resta valida.
+
+Due regole tengono fuori le parole che riguardano altro:
+
+- Prima di un verbo come «allego», «ti mando» o «trovi» la negazione conta solo se gli sta
+  accanto, pronomi a parte. «Non te lo allego» tace, «Non avendo ricevuto risposta allego la
+  fattura» chiede.
+- «Se» seguito da un articolo e dal file «in allegato» è una domanda sul file, non una
+  condizione: «Fammi sapere se la bozza in allegato va bene» chiede.
+
+Restano due domande in più: un file promesso per un altro giorno («Domani ti allego la
+fattura») e «Ho ricevuto in allegato il contratto».
 
 Firma e testo citato sono campi separati nelle bozze di Qamille. In una bozza
 importata dal gestore stanno nel corpo: li distinguono la citazione, la riga «-- »
@@ -113,6 +124,7 @@ In un inoltro fatto da Qamille ogni file dell'originale parte come allegato, qui
 | --- | --- |
 | «In allegato il contratto», «Ti allego la fattura», «Vedi offerta.pdf», «Please find attached» | Sì |
 | «Ho allegato il contratto», «La fattura è allegata», «I have attached the contract» | Sì |
+| «Fammi sapere se la bozza in allegato va bene», «Senza impegno le allego il preventivo» | Sì |
 | «Nessun allegato», «Senza allegati», «Ti invierò il documento domani» | No |
 | «Se vuoi te lo allego», «Grazie per il file in allegato», «Mi mandi la fattura in allegato?» | No |
 | «In allegato» presente solo nella risposta citata, nella firma o in un URL | No |

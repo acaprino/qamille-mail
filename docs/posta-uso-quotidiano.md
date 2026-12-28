@@ -45,10 +45,14 @@ Qamille non chiede nulla se nella stessa frase dici che il file non c'è, o non 
 parli del file di un altro: «Grazie per il file in allegato», «Manca il file in
 allegato», «Mi mandi la fattura in allegato?».
 
+Chiede invece quando il «se» o il «non» riguardano altro: «Fammi sapere se la bozza in
+allegato va bene», «Senza impegno le allego il preventivo», «Non avendo ricevuto risposta
+allego di nuovo la fattura».
+
 I nomi di file riconosciuti finiscono in PDF, DOCX, XLSX, PPTX o ZIP. Maiuscole e
 spazi non contano. Con altre parole, come «ti mando il file», l'avviso non compare.
 Compare invece anche per un file promesso per dopo, come in «Domani ti allego la fattura».
-Il controllo avviene sul tuo computer e non usa l'AI. Questa è la versione 2 dell'elenco.
+Il controllo avviene sul tuo computer e non usa l'AI. Questa è la versione 3 dell'elenco.
 
 ## 3. Inviare senza oggetto
 

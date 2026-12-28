@@ -7,35 +7,47 @@ use super::richtext;
 
 /// The version of the lists below. It goes up with every change to them, together with their examples in
 /// `app/tests/send_review.rs` and in `docs/posta-uso-quotidiano.md`.
-pub const EXPRESSIONS_VERSION: u32 = 2;
+pub const EXPRESSIONS_VERSION: u32 = 3;
 
-/// Words that promise a file, and only its sender says them. In an expression `a|b` is either word, a word in capitals
-/// one of its `group`, `..` up to four words, `*` up to four `FILLERS`, `^` the start of a sentence or what follows a
-/// comma, and `FILE` a file name.
-const PROMISES: [&str; 11] = [
+/// What the author does with a file, or says that the reader finds. In an expression `a|b` is either word, a word in
+/// capitals one of its `group`, `..` up to four words, `*` up to four `FILLERS`, `^` the start of a sentence or what
+/// follows a comma, and `FILE` a file name.
+const DEEDS: [&str; 11] = [
     // Italian
-    "allego|alleghiamo", "si allega|allegano", "ho|abbiamo allegato", "in allegato TROVI|IL", "ALLEGATO TROVI",
-    "ALLEGATO alla presente", "^ ALLEGATO IL",
+    "allego|alleghiamo", "si allega|allegano", "ho|abbiamo allegato", "in allegato TROVI", "ALLEGATO TROVI",
+    "TROVI .. ALLEGATO", "ti|vi|le|te|ve INVIO .. ALLEGATO", "ti|vi|le|te|ve INVIO * <file>",
     // English
     "i|we attach|attached", "i|we have|ve attached|enclosed", "i|we am|m|are|re attaching",
+];
+/// Other words that promise a file, and only its sender says them.
+const PROMISES: [&str; 4] = [
+    // Italian
+    "in allegato IL", "ALLEGATO alla presente", "^ ALLEGATO IL",
+    // English
     "^ attached|enclosed is|are|you|please|the|a|my|our",
 ];
 /// Words that promise a file unless they speak of one that somebody else sends (`OF_OTHERS`).
-const LIKELY_PROMISES: [&str; 14] = [
+const LIKELY_PROMISES: [&str; 12] = [
     // Italian
-    "in allegato", "TROVI .. ALLEGATO", "INVIO .. ALLEGATO", "VEDI|vedere|vedasi * ALLEGATO", "è|sono ALLEGATO",
-    "come da .. ALLEGATO", "VEDI * <file>", "ti|vi|le|te|ve INVIO * <file>",
+    "in allegato", "INVIO .. ALLEGATO", "VEDI|vedere|vedasi * ALLEGATO", "è|sono ALLEGATO", "come da .. ALLEGATO",
+    "VEDI * <file>",
     // English
     "find .. attached|enclosed", "see|review|check|open|read the attached|enclosed", "see attached|enclosed",
     "is|are attached|enclosed", "see * <file>", "here is|are|s * <file>",
 ];
-/// They say there is none, or not now, when they stand in a promise or in the four words before it.
-const DENIALS: &str = "non né nessun nessuno nessuna senza se no not t cannot never nothing without if";
+/// «Fammi sapere se la bozza in allegato va bene»: the question is about the file, not whether there is one.
+const ABOUT_THE_FILE: &str = "se IL .. in allegato";
+/// They say there is none when they stand in a promise or in the four words before it.
+const DENIALS: &str = "non né nessun nessuno nessuna senza no not t cannot never nothing without";
+/// They say that it is not there yet, or not for sure, in the same places.
+const CONDITIONS: &str = "se if";
 /// They say who has the file, in the same places.
 const OF_OTHERS: &str = "grazie ricevuto ricevuta ricevuti ricevute manca mancano mancava mancavano dimenticato mandami \
     inviami mandarmi inviarmi rimandami rimandarmi mandi invii thanks thank received missing forgot send";
 /// What stands before one of these, or before a `GAP`, is another matter.
-const TURNS: &str = "e ed ma però and but";
+const TURNS: &str = "e ed ma però and but please kindly";
+/// Words between a denial and the verb it belongs to.
+const PRONOUNS: &str = "mi ti si ci vi lo la li le gli ne te ce ve glie glielo gliela glieli gliele gliene";
 /// Words between «vedi» or «here is» and the file.
 const FILLERS: &str = "il lo la l i gli le un una mio nostro questo file documento documenti pdf the a an my our this document";
 
@@ -177,21 +189,27 @@ fn without_quotations(html: &str) -> String {
 }
 
 fn promises_file(text: &str) -> bool {
+    let has = |words: &[String], lists: &[&str]| words.iter().any(|word| lists.iter().any(|list| in_list(list, word)));
+    // Right before the verb: the «non» of «non potendo venire ti allego la delega» belongs to another one.
+    let denied = |before: &[String]| before.iter().rev().find(|word| !in_list(PRONOUNS, word)).is_some_and(|word| in_list(DENIALS, word));
     sentences(text).iter().any(|sentence| {
-        says(sentence, &PROMISES, &[DENIALS]) || says(sentence, &LIKELY_PROMISES, &[DENIALS, OF_OTHERS])
+        says(sentence, &DEEDS, |near, at| denied(&near[..at]) || has(&near[at..], &[DENIALS]) || has(near, &[CONDITIONS]))
+            || says(sentence, &PROMISES, |near, _| has(near, &[DENIALS, CONDITIONS]))
+            || says(sentence, &LIKELY_PROMISES, |near, _| has(near, &[DENIALS, CONDITIONS, OF_OTHERS]))
+            || says(sentence, &[ABOUT_THE_FILE], |near, at| has(&near[at..], &[DENIALS, OF_OTHERS]))
     })
 }
 
-/// Whether the sentence has one of the expressions, with no word of `silencing` in it or just before it.
-fn says(sentence: &[String], expressions: &[&str], silencing: &[&str]) -> bool {
+/// Whether the sentence has one of the expressions and `silenced` lets it count. That reads the expression with up to
+/// four words before it, and where it starts among them.
+fn says(sentence: &[String], expressions: &[&str], silenced: impl Fn(&[String], usize) -> bool) -> bool {
     expressions.iter().any(|expression| {
         let first = expression.strip_prefix("^ ");
         let words: Vec<&str> = first.unwrap_or(expression).split(' ').collect();
         (0..sentence.len()).filter(|&at| first.is_none() || at == 0 || sentence[at - 1] == GAP).any(|at| {
             matched(&sentence[at..], &words).is_some_and(|length| {
-                sentence[..at].iter().rev().take(4).take_while(|word| *word != GAP && !in_list(TURNS, word))
-                    .chain(&sentence[at..at + length])
-                    .all(|word| !silencing.iter().any(|list| in_list(list, word)))
+                let before = sentence[..at].iter().rev().take(4).take_while(|word| *word != GAP && !in_list(TURNS, word)).count();
+                !silenced(&sentence[at - before..at + length], before)
             })
         })
     })

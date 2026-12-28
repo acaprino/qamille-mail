@@ -86,7 +86,7 @@ La misura si ripete a ogni Verify nella riga «open: cold» del registro.
 previsto. Aprire il selettore, chiuderlo o correggere la bozza produce zero invii.
 
 **Realizzato** in `4349704` e `231bd78`. Le frasi sono in
-[`send_review.rs`](../../../app/src/domain/send_review.rs), versione 2. Il controllo
+[`send_review.rs`](../../../app/src/domain/send_review.rs), versione 3. Il controllo
 prima della coda è `UndoService::queue_send`. I testi degli avvisi sono passati da
 `pec.ts` a `send-review.ts` e il dialogo è `SendReviewDialog.tsx`. Prove PU04–PU06 in
 [`send_review.rs`](../../../app/tests/send_review.rs).
@@ -351,7 +351,7 @@ Ogni correzione è una modifica a sé, con la sua prova.
 - **Lettura.** Un messaggio non fa più crescere il suo riquadro senza fine. Quello che
   fermerebbe la finestra si legge come testo. Le risposte dell'assistente non chiedono
   immagini.
-- **Scrittura.** Le frasi della versione 2, le immagini remote di una bozza ferme fino al
+- **Scrittura.** Le frasi della versione 3, le immagini remote di una bozza ferme fino al
   consenso, la domanda con la sua bozza davanti. Il comando che inviava senza domanda
   non c'è più.
 - **Originale e precaricamento.** Ogni parte si apre dall'inizio, il nome proposto finisce

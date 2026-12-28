@@ -156,8 +156,8 @@ fn pu04_a_promised_file_is_asked_before_the_queue_and_only_a_new_send_leaves_wit
 }
 
 #[test]
-fn pu05_the_expressions_of_version_two_promise_a_file() {
-    assert_eq!(send_review::EXPRESSIONS_VERSION, 2, "a new version needs its own examples here and in the guide");
+fn pu05_the_expressions_of_version_three_promise_a_file() {
+    assert_eq!(send_review::EXPRESSIONS_VERSION, 3, "a new version needs its own examples here and in the guide");
     for text in [
         // Italian
         "In allegato il contratto", "Ti allego la fattura", "Vi allego i documenti.", "Allego: fattura e DDT",
@@ -183,6 +183,13 @@ fn pu05_the_expressions_of_version_two_promise_a_file() {
         "Se vuoi approfondire, in allegato trovi il rapporto", "Non dimenticare di leggere il contratto in allegato",
         "Grazie della telefonata, in allegato il contratto", "Grazie mille in allegato trovi il contratto",
         "Ho ricevuto la tua mail e ti allego il contratto", "Ho letto il contratto e in allegato trovi le mie note",
+        // A question about the file, and a denial that belongs to another verb
+        "Ciao Marco, fammi sapere se la bozza in allegato va bene.", "Controlla se l'elenco in allegato è completo",
+        "Mi confermi se i dati in allegato sono corretti?", "Non so se la versione in allegato è l'ultima",
+        "Senza impegno le allego il nostro preventivo", "Non avendo ricevuto risposta allego nuovamente la fattura",
+        "Per non perdere tempo ti giro il contratto allegato", "Nessun problema trovi allegata la fattura",
+        "Thanks please find attached the invoice", "No problem please find attached the form",
+        "In case you did not receive it please find the invoice attached",
         // A day named before it does not tell a promise for that day from a file for that day
         "Per la riunione di domani ti allego l'ordine del giorno",
     ] {
@@ -195,12 +202,17 @@ fn pu05_the_expressions_of_version_two_promise_a_file() {
         // No file, or not now
         "Non lo allego perché è troppo grande.", "Non te lo allego, lo trovi sul sito.", "Non le allego nulla.", "Se vuoi te lo allego.",
         "La fattura non è allegata", "Ti mando la mail senza allegati", "Nothing to see attached.", "I haven't attached anything",
+        "Non gliela allego", "Non ti mando la fattura allegata", "Non trovi in allegato il contratto", "Non riesco a vedere l'allegato",
+        "Dimmi se il contratto non è in allegato", "Se vuoi lo mando in allegato", "If you want I attach the invoice",
+        // Whether there is one
+        "Dimmi se il contratto è allegato", "Fammi sapere se trovi allegato il contratto", "Let me know if the invoice is attached",
         // The file of somebody else
         "Grazie per il file in allegato.", "Ho ricevuto i documenti in allegato alla tua mail.", "Manca il file in allegato.",
         "Non vedo nulla in allegato, puoi rimandarmelo?", "Non c'era niente in allegato.", "Hai dimenticato il contratto in allegato?",
         "Puoi mandarmi il contratto in allegato?", "Mi mandi la fattura in allegato?", "La fattura, allegata alla tua mail, è sbagliata",
         "Il contratto allegato alla tua mail non si apre", "I did not see attached files.", "Thanks for the file attached",
         "I can't find the file attached to your mail", "The attached file you sent does not open",
+        "Grazie per l'invio della fattura allegata",
         // A file that is only named
         "Il file si chiama offerta.pdf", "Ecco come aprire listino.pdf", "Ho aperto offerta.pdf e va bene",
         // Addresses

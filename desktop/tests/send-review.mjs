@@ -17,6 +17,23 @@ const send = composer.getByRole('button', { name: 'Send', exact: true });
 const question = page.getByRole('dialog', { name: 'Check your message?' });
 const inQuestion = (name) => question.getByRole('button', { name, exact: true });
 const undo = page.getByRole('button', { name: /^Undo: / });
+const front = page.locator('[role="tabpanel"]:not([hidden]) [contenteditable="true"]');
+/** Sends the draft in front and holds the core's answer until `answer`: the person goes on with another one meanwhile. */
+async function sendHeld() {
+  await page.evaluate(() => {
+    window.__previewCalls = [];
+    window.__previewCommandBarrier = { queue_draft_action: new Promise((resolve) => { window.answerSend = resolve; }) };
+  });
+  await send.click();
+  await page.waitForFunction(() => window.__previewCalls.includes('queue_draft_action'));
+  await page.evaluate(() => { window.__previewCommandBarrier = {}; });
+}
+const answer = () => page.evaluate(() => window.answerSend());
+/** A new draft in front: the one that is leaving stays there until this one has opened. */
+async function newMessage() {
+  await page.getByRole('button', { name: /^New message/ }).click();
+  await expect(front).toHaveText('');
+}
 
 try {
   await page.goto(process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420');
@@ -62,29 +79,27 @@ try {
 
   // The person goes on with another draft while this one leaves: its question brings it back in front.
   await subject.fill('');
-  await page.evaluate(() => { window.__previewCommandDelay = { queue_draft_action: 1500 }; });
-  await send.click();
-  await page.getByRole('button', { name: /^New message/ }).click();
-  await expect(text).toHaveText('');
+  await sendHeld();
+  await newMessage();
+  await answer();
   await expect(question.getByText('The message has no subject.')).toBeVisible();
-  await expect(page.locator('[role="tabpanel"]:not([hidden]) [contenteditable="true"]')).toContainText('Please find attached the contract');
+  await expect(front).toContainText('Please find attached the contract');
   await expect(inQuestion('Attach files'), 'the focus is in the question, not in the draft behind it').toBeFocused();
   await inQuestion('Back to draft').click();
   await expect(subject).toBeFocused();
   await expect(text).toContainText('Please find attached the contract');
 
   // Two sent one after the other: the first question stays, over its own draft, and the other comes when it is answered.
-  await page.evaluate(() => { window.__previewCommandDelay = { queue_draft_action: 3000 }; });
-  await send.click();
+  await sendHeld();
   await page.getByRole('tablist', { name: 'Draft tabs' }).getByRole('tab').last().click();
+  await expect(front).toHaveText('');
   await to.fill('sample@example.com');
   await settled(to);
   await text.fill('See attached');
-  await page.evaluate(() => { window.__previewCommandDelay = {}; });
   await send.click();
   await expect(question).toBeVisible();
+  await answer();
   await expect(page.locator('.composer-dock [role="tab"]').first()).toHaveAttribute('title', /A question before the send$/);
-  const front = page.locator('[role="tabpanel"]:not([hidden]) [contenteditable="true"]');
   await expect(front).toHaveText('See attached');
   await expect(question).toHaveCount(1);
   await inQuestion('Send anyway').click();
@@ -94,16 +109,16 @@ try {
   await expect(question).toHaveCount(0);
 
   // Answered with «Back to draft», that first draft stays in front: the other question comes when a third one takes its place.
-  await page.evaluate(() => { window.__previewCommandDelay = { queue_draft_action: 3000 }; });
-  await send.click();
-  await page.getByRole('button', { name: /^New message/ }).click();
+  await sendHeld();
+  await newMessage();
   await to.fill('sample@example.com');
   await settled(to);
   await text.fill('See attached');
-  await page.evaluate(() => { window.__previewCommandDelay = {}; });
   await send.click();
-  await expect(front).toHaveText('See attached');
+  await expect(question).toBeVisible();
+  await answer();
   await expect(page.locator('.composer-dock [role="tab"]').first()).toHaveAttribute('title', /A question before the send$/);
+  await expect(front).toHaveText('See attached');
   await inQuestion('Back to draft').click();
   await expect(question).toHaveCount(0);
   await page.getByRole('button', { name: /^New message/ }).click();

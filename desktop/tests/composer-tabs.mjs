@@ -2,6 +2,7 @@ import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { settled } from './support/composer.mjs';
 import { openAllGroups } from './support/groups.mjs';
 
 const native = process.env.QAMILLE_CDP;
@@ -32,6 +33,7 @@ if (native) {
 }
 const tabs = page.getByRole('tablist', { name: 'Draft tabs' });
 const panel = page.getByRole('tabpanel');
+const to = panel.getByRole('combobox', { name: 'To', exact: true });
 const subject = () => panel.getByRole('textbox', { name: 'Subject', exact: true });
 const body = () => panel.getByRole('textbox', { name: 'Message body' });
 const titleA = 'Q4 review — draft A';
@@ -69,10 +71,12 @@ async function openNew() {
   await expect
     .poll(async () => ((await panel.count()) ? await panel.getAttribute('id') : null))
     .not.toBe(previousPanel);
+  await settled(to);
 }
 async function write(title, text) {
   await subject().fill(title);
-  await panel.getByRole('combobox', { name: 'To', exact: true }).fill('sample@example.com');
+  await to.fill('sample@example.com');
+  await settled(to);
   await body().fill(text);
 }
 async function create(title, text) {
@@ -111,8 +115,8 @@ try {
       await expect.poll(() => page.evaluate(() => window.__previewCalls.filter(c => c === 'create_draft').length)).toBe(1);
       await page.evaluate(() => window.resumeCreate());
       await expect(subject()).toBeVisible();
+      await settled(to);
       await subject().fill('Recovery original');
-      const to = panel.getByRole('combobox', { name: 'To', exact: true });
       await to.fill('one@example.invalid');
       await to.press('Enter');
       await expect(to).toHaveValue('');
@@ -353,6 +357,7 @@ try {
       await page.getByRole('list', { name: 'Drafts' }).getByRole('button', { name: /With a picture/ }).click();
       const picture = body().getByRole('img', { name: 'Chart' });
       await expect(picture).toHaveAttribute('src', /^data:image\/png/);
+      await settled(to);
       await body().press('Control+End');
       await page.keyboard.type(' at it');
       await expect.poll(saved).toContain('at it');

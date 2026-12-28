@@ -2,6 +2,7 @@
 // a sample of the core's, tested in app/tests/send_review.rs. The preview's file picker is always cancelled.
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
+import { settled } from './support/composer.mjs';
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--force-prefers-reduced-motion'] });
 const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 900 } });
@@ -9,6 +10,7 @@ page.setDefaultTimeout(15000);
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 const composer = page.getByRole('tabpanel');
+const to = composer.getByRole('combobox', { name: 'To', exact: true });
 const subject = composer.getByRole('textbox', { name: 'Subject', exact: true });
 const text = composer.getByRole('textbox', { name: 'Message body' });
 const send = composer.getByRole('button', { name: 'Send', exact: true });
@@ -19,7 +21,8 @@ const undo = page.getByRole('button', { name: /^Undo: / });
 try {
   await page.goto(process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420');
   await page.getByRole('button', { name: /^New message/ }).click();
-  await composer.getByRole('combobox', { name: 'To', exact: true }).fill('sample@example.com');
+  await to.fill('sample@example.com');
+  await settled(to);
   await text.fill('Please find attached the contract');
   await text.press('Control+a');
 
@@ -74,7 +77,8 @@ try {
   await page.evaluate(() => { window.__previewCommandDelay = { queue_draft_action: 3000 }; });
   await send.click();
   await page.getByRole('tablist', { name: 'Draft tabs' }).getByRole('tab').last().click();
-  await composer.getByRole('combobox', { name: 'To', exact: true }).fill('sample@example.com');
+  await to.fill('sample@example.com');
+  await settled(to);
   await text.fill('See attached');
   await page.evaluate(() => { window.__previewCommandDelay = {}; });
   await send.click();

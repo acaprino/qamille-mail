@@ -2,6 +2,7 @@ import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { settled } from './support/composer.mjs';
 import { openAllGroups } from './support/groups.mjs';
 const native = process.env.QAMILLE_CDP;
 const browser = native
@@ -64,7 +65,9 @@ try {
   await step('Create, save, close and reopen a formatted draft', async () => {
     await page.getByRole('button', { name: /^New message/ }).click();
     await page.getByRole('tabpanel').waitFor();
-    await page.getByRole('combobox', { name: 'To', exact: true }).fill('review@example.com');
+    const to = page.getByRole('combobox', { name: 'To', exact: true });
+    await to.fill('review@example.com');
+    await settled(to);
     await page
       .getByRole('textbox', { name: 'Subject', exact: true })
       .fill('Tauri draft persistence check');

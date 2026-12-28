@@ -202,9 +202,10 @@ propone il suo messaggio visibile. L'editor mostra casella e indirizzo effettivo
 del mittente, modificabili prima del salvataggio. Nessuna azione è preselezionata.
 
 - **Condizioni.** Una casella e almeno una condizione esplicita. Mittente e
-  destinatario usano indirizzi esatti (il nome accanto a un indirizzo incollato non
-  conta), l'oggetto usa termini, gli allegati usano presenza o nome. L'utente sceglie
-  se richiedere tutte o almeno una delle condizioni.
+  destinatario usano un indirizzo esatto ciascuno (il nome accanto a un indirizzo
+  incollato non conta, due indirizzi insieme sono rifiutati), l'oggetto usa termini, gli
+  allegati usano presenza o nome. L'utente sceglie se richiedere tutte o almeno una delle
+  condizioni.
   Si applica la logica a tre valori della ricerca. Un dato sconosciuto non diventa
   una corrispondenza. Non si scaricano corpi per valutare la regola.
 - **Azioni.** Si sceglie una tra applicare un'etichetta esistente, segnare come
@@ -237,16 +238,22 @@ del mittente, modificabili prima del salvataggio. Nessuna azione è preseleziona
   di arrivo. La stessa consegna vista in due etichette o ripetuta dopo riavvio
   non produce due azioni. Una nuova revisione della regola non rielabora lo storico.
 - **Precedenza.** Ogni casella ha nella coda al massimo cinque messaggi delle regole,
-  prima i nuovi arrivi e poi la posta precedente. Le azioni dell'utente passano
-  davanti e non viaggiano insieme con quelle di una regola, così il rifiuto dell'una
-  non fa fallire l'altra. Un'azione dell'utente sulla stessa cosa, per esempio la
-  lettura, fa decadere quella che la regola aveva ancora da fare o da decidere.
+  prima i nuovi arrivi, poi la posta precedente e ciò che si annulla. Le azioni
+  dell'utente passano davanti e non viaggiano insieme con quelle di una regola, così il
+  rifiuto dell'una non fa fallire l'altra. Un'azione dell'utente sulla stessa cosa, per
+  esempio la lettura, fa decadere quella che la regola aveva ancora da fare o da decidere.
+  Se l'utente fa proprio ciò che farebbe una regola in attesa di un dato, la decisione
+  resta aperta e può toccare alla regola seguente.
 - **Controllo.** In **Impostazioni → Posta → Regole** si modifica ordine, stato e
   contenuto. Disattivare, cancellare o interrompere ferma le operazioni ancora da
-  avviare e quelle rimaste senza risposta, e lascia il posto alle altre regole.
+  avviare e quelle rimaste senza risposta, e lascia il posto alle altre regole. Quella
+  che il gestore sta già svolgendo finisce da sola. Se non riesce non si ripete, nemmeno
+  quando torna la rete o dopo un riavvio, e non conta tra gli errori.
   Ogni azione usa la coda, i controlli di concorrenza e la cronologia della posta.
   L'utente vede quante operazioni sono riuscite o fallite e può annullare quelle
-  ancora reversibili, di ogni applicazione alla posta precedente. Dopo una modifica
+  ancora reversibili, di ogni applicazione alla posta precedente. L'annullamento
+  comprende ciò che il gestore sta svolgendo e ciò di cui manca la risposta: torna
+  indietro appena risulta fatto, anche se intanto la regola è spenta. Dopo una modifica
   gli errori della versione prima si chiudono e l'annullamento dice quante modifiche
   vengono da quella. Un esito remoto incerto richiede riconciliazione prima del
   nuovo tentativo: lo stabilisce la sincronizzazione seguente dalla copia del
@@ -313,8 +320,9 @@ originale** e **Apri link originale**, con gli stessi controlli di navigazione.
    frammento. Togliere il separatore della query se rimane vuota. Ricontrollare
    schema, host, porta e percorso prima dell'apertura. La destinazione indicata
    in anteprima, cioè nel tooltip del link, coincide con quella passata al browser.
-   Vale anche per un link in un disegno SVG, da cui si tolgono i titoli del mittente, e
-   per uno raggiunto da tastiera. Una seconda pulizia restituisce lo stesso indirizzo.
+   Vale anche per un link in un disegno SVG, da cui si tolgono i titoli del mittente, per
+   uno che contiene una formula e per uno raggiunto da tastiera. Una seconda pulizia
+   restituisce lo stesso indirizzo.
 
 ## 8. Originale del messaggio
 

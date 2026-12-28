@@ -305,13 +305,14 @@ The answer is yes, no or unknown, and an unknown one never acts. The rules are t
 - Actions run in the confirmation queue (`UndoService`), with no undo window. The
   decision holds the ID of its queue row. Such rows are neither shown nor projected.
   Each mailbox has its own room in the queue (`RUNNING`), so that one that cannot be
-  reached does not hold the others. `feed` fills it, arrivals before earlier mail: what
-  is not in the queue yet can still be stopped.
+  reached does not hold the others. `feed` fills it, arrivals before earlier mail and
+  before what is being taken back: what is not in the queue yet can still be stopped.
 - The queue carries out the person's rows first, and never in one batch with those of a
   rule: refused together, the person would see their own action fail.
 - `give_way` cancels what a rule had still to do or to decide about a message when the
-  person acts on the same part of it. `drop_moot` removes a row that the message no
-  longer needs.
+  person acts on the same part of it. A rule that was `Waiting` to ask for that very
+  thing stays open: the next look finds it done, or asks the rule after it. `drop_moot`
+  removes a row that the message no longer needs.
 - A message that a rule may archive or mark read leaves the notification until the
   outcome. A failure or a lost answer announces it, together with the others that
   wait in that mailbox. A turn to wait for in the queue announces nothing.
@@ -319,6 +320,11 @@ The answer is yes, no or unknown, and an unknown one never acts. The rules are t
   at the copy of the message, whether the provider listed it or not, and either closes
   the decision or queues it again. `stop` ends such a decision too. The next sync then
   only says how it went (`RuleDecision::unseen`).
+- What the provider has in hand when the person stops the rule ends by itself. Its
+  decision keeps `STOPPED` in place of the revision of the rule, and is not asked again
+  after an error, a lost answer or a restart (`unwanted`). `take_back` writes
+  `TAKEN_BACK` there instead: the change goes back as soon as it turns out done. So
+  `settle` records an outcome after the change is on the message, never before.
 - A rule that changes gives up its failures (`give_up`), and what it did before can
   still be taken back. `take_back` covers every application to earlier mail, and
   `Tally::former` counts the changes that come from an action the rule had before.

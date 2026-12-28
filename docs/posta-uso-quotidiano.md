@@ -112,9 +112,9 @@ fornitore sotto la stessa etichetta.
 1. Fai clic destro sul singolo messaggio e scegli **Crea regola**. Da tastiera
    usa **Maiusc+F10** sulla riga. Trovi il comando anche in **Altre azioni sul messaggio**.
 2. Verifica la casella e il mittente proposti. Un indirizzo incollato con il nome,
-   come `Fornitore <ordini@fornitore.example>`, va bene. Aggiungi, per esempio, il testo
-   «preventivo» in **Oggetto contiene**. Un campo vuoto non conta. Con più campi
-   scegli se devono valere tutti o almeno uno.
+   come `Fornitore <ordini@fornitore.example>`, va bene. Ogni campo ne accetta uno solo.
+   Aggiungi, per esempio, il testo «preventivo» in **Oggetto contiene**. Un campo vuoto
+   non conta. Con più campi scegli se devono valere tutti o almeno uno.
 3. In **Azione** scegli **Applica etichetta** e poi «Preventivi». L'etichetta deve
    esistere già. Puoi anche scegliere **Segna come letto** o **Archivia**.
 4. Premi **Anteprima**. Vedi quanti messaggi corrispondono e quanti cambierebbero.
@@ -133,12 +133,14 @@ lavorano su pochi messaggi alla volta e le tue azioni passano sempre avanti.
 
 In **Impostazioni → Posta → Regole** trovi l'elenco con gli esiti. Da lì puoi:
 
-- spegnere una regola, così non inizia più nulla e i messaggi in attesa restano come sono;
+- spegnere una regola, così non inizia più nulla e i messaggi in attesa restano come sono.
+  Finisce solo ciò che il gestore stava già facendo, senza altri tentativi;
 - modificarla, spostarla su o giù, applicarla alla posta precedente o eliminarla;
 - usare **Interrompi** mentre lavora sulla posta precedente e **Riprova** per i
   messaggi non riusciti. Se modifichi la regola, gli errori di prima si chiudono;
 - annullare ciò che ha cambiato, in tutte le volte che l'hai applicata, dove il messaggio
-  è ancora come lo ha lasciato la regola. Quelli che hai spostato altrove restano dove
+  è ancora come lo ha lasciato la regola. Torna indietro anche il messaggio che il
+  gestore stava cambiando in quel momento. Quelli che hai spostato altrove restano dove
   sono. Se nel frattempo hai cambiato l'azione, la domanda dice quante modifiche vengono
   da quella di prima.
 

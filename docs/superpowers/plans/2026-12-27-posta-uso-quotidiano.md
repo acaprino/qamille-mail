@@ -368,6 +368,23 @@ Le misure di prima avevano 17.222 messaggi da cambiare, quelle di dopo 13.573. A
 conferma la lettura di tutta la casella avviene ora prima della scrittura, che ferma le
 altre operazioni solo per rileggere e segnare i messaggi da cambiare.
 
+Le correzioni sono state rilette a loro volta. Anche questi difetti sono corretti uno per uno:
+
+- **Regole.** Ciò che la persona ferma mentre il gestore lo sta facendo non riparte più, e
+  **Annulla** comprende anche quello. I nuovi arrivi passano davanti agli annullamenti.
+  Aprire un messaggio non toglie più la parola alla regola seguente. Due indirizzi in un
+  campo sono rifiutati.
+- **Ricerche salvate.** Una data scritta accanto al periodo resta nel testo. L'editor non
+  propone un periodo accanto a una data esclusa. Una data breve vale lo stesso giorno
+  nella pagina e nel motore. La vista aperta si riconosce anche dal suo ordine automatico.
+- **Lettura.** Una scheda al centro si vede per intero. Un resoconto con mille colori
+  conserva la grafica. Due forme di messaggio che fermavano ancora la finestra si leggono
+  come testo. Il mittente non può più scegliere il tooltip di un link in un disegno o
+  attorno a una formula.
+- **Scrittura.** Un «se» o un «non» che riguardano altro non fanno più tacere la domanda
+  sul file. Le domande di due messaggi arrivano una alla volta. Una firma non salva più il
+  riquadro grigio al posto della sua immagine.
+
 ## Verifica e attivazione
 
 - [ ] Integrare in Verify su GitHub Actions le prove veloci di dominio, archivio

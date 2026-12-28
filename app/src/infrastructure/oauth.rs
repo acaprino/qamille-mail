@@ -438,6 +438,7 @@ pub struct Access {
     token: String,
     scope: String,
     authorization: u64,
+    credential: [u8; 32],
 }
 impl Access {
     pub(super) fn token(&self) -> &str {
@@ -470,7 +471,7 @@ struct Accesses {
     /// How many authorizations have ended, by lower-case address.
     ended: HashMap<String, u64>,
     /// By refresh token, held while one renews: whoever comes meanwhile waits and has the same answer.
-    renewing: HashMap<String, Arc<Mutex<Failed>>>,
+    renewing: HashMap<[u8; 32], Arc<Mutex<Failed>>>,
 }
 static ACCESS_CACHE: LazyLock<Mutex<Accesses>> = LazyLock::new(Default::default);
 
@@ -522,10 +523,12 @@ pub fn access_token(a: &Account) -> Result<String, String> {
 /// when several requests were refused together.
 pub(super) fn access(a: &Account, rejected: Option<&Access>) -> Result<Access, String> {
     let key = address(&a.email);
+    // A login probe can run beside the worker, before its new credential is committed to the vault.
+    let credential: [u8; 32] = Sha256::new().chain_update(&a.oauth_client_id).chain_update([0]).chain_update(&a.password).finalize().into();
     let good = || {
         let accesses = accesses();
         accesses.kept.get(&key)
-            .filter(|(access, until)| Instant::now() < *until && rejected.is_none_or(|refused| refused.token != access.token))
+            .filter(|(access, until)| access.credential == credential && Instant::now() < *until && rejected.is_none_or(|refused| refused.token != access.token))
             .map(|(access, _)| access.clone())
     };
     if let Some(access) = good() {
@@ -535,7 +538,7 @@ pub(super) fn access(a: &Account, rejected: Option<&Access>) -> Result<Access, S
         return Err("Please sign in with Google again.".into());
     }
     let asked = Instant::now();
-    let turn = accesses().renewing.entry(a.password.clone()).or_default().clone();
+    let turn = accesses().renewing.entry(credential).or_default().clone();
     let mut failed = turn.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(access) = good() {
         return Ok(access);
@@ -553,7 +556,7 @@ pub(super) fn access(a: &Account, rejected: Option<&Access>) -> Result<Access, S
         }
     })?;
     let until = Instant::now() + Duration::from_secs(tokens.expires_in.saturating_sub(REFRESH_MARGIN_SECS));
-    let access = Access { token: tokens.access, scope: tokens.scope, authorization };
+    let access = Access { token: tokens.access, scope: tokens.scope, authorization, credential };
     // A sign-in that ended during the renewal has already emptied this place: nothing of it goes back there.
     if access.is_current(&key) {
         accesses().kept.insert(key, (access.clone(), until));
@@ -808,9 +811,10 @@ mod tests {
     #[test]
     fn a_cached_access_token_can_be_forgotten() {
         let email = "Cache.Test@Example.com";
-        let access = Access { token: "AT".into(), scope: String::new(), authorization: 0 };
+        let access = Access { token: "AT".into(), scope: String::new(), authorization: 0, credential: Sha256::digest([0]).into() };
         accesses().kept.insert(email.to_lowercase(), (access.clone(), Instant::now() + Duration::from_secs(600)));
         let account = Account { email: email.into(), ..Default::default() };
+        assert!(access_token(&Account { oauth_client_id: "another-client".into(), ..account.clone() }).is_err());
         assert_eq!(access_token(&account).unwrap(), "AT");
         forget_access_token(" cache.test@example.com ");
         // Nothing cached and no refresh token to renew it with.

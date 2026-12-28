@@ -106,6 +106,19 @@ fn a_disabled_api_keeps_working_folders_and_a_different_profile_is_never_importe
 }
 
 #[test]
+fn a_revoked_grant_during_automatic_transfer_offers_reconnect_without_changing_transport() {
+    alone("transfer::a_revoked_grant_during_automatic_transfer_offers_reconnect_without_changing_transport", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["mail"]);
+        let app = App::new(&bench, &[&alba]);
+        google().order(json!({"do": "revoke", "email": alba.email}));
+        assert_eq!(app.mail.sync_connected(alba.id).err().unwrap().code, "sign_in_expired");
+        assert_eq!(app.account(&alba).transport(), Transport::Folders);
+        assert!(app.mail.sync_status().accounts.iter().any(|a| a.account_id == alba.id && a.needs_reconnect));
+    });
+}
+
+#[test]
 fn the_renewed_grant_decides_if_the_last_imap_sync_is_allowed() {
     alone("transfer::the_renewed_grant_decides_if_the_last_imap_sync_is_allowed", || {
         let bench = Bench::new();

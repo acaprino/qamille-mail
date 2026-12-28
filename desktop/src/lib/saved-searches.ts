@@ -55,10 +55,12 @@ export function savedRun({ query, period, accounts: chosen }: SavedSearch, accou
   return { query: withPeople(text, 'account', accounts.filter(({ id }) => chosen.includes(id)).map(({ email }) => email)), accountId: null };
 }
 
-/** Whether the list shows this kept search now, in its order. */
+/** Whether the list shows this kept search now, in its order: also with a filter that was turned off and on, now at the end. */
 export function isOpen(search: SavedSearch, shown: SearchRun & { sort: string }, accounts: Mailbox[], today: string): boolean {
   if (search.problem) return false;
   const run = savedRun(search, accounts, today);
-  return run.query === shown.query && run.accountId === shown.accountId
+  const same = run.query === shown.query
+    || (!queryParts(run.query).some((part) => part === 'OR' || part === 'AND') && sameParts(run.query, shown.query));
+  return same && run.accountId === shown.accountId
     && mailSearchSort(run.query, search.sort) === mailSearchSort(shown.query, shown.sort);
 }

@@ -100,4 +100,9 @@ test('a kept search is the one open while the list asks for the same', () => {
   assert.ok(isOpen({ ...search, sort: '' }, { ...shown, sort: 'date' }, accounts, TODAY), 'the automatic order is the newest first');
   assert.ok(!isOpen({ ...search, sort: '' }, shown, accounts, TODAY));
   assert.ok(!isOpen({ ...search, problem: 'A mailbox is gone' }, shown, accounts, TODAY));
+  // «Non letti» turned off and on again goes to the end of the text: the same search. Beside an OR the places count.
+  const shows = (query, text) => isOpen(kept({ query }), { query: text, accountId: null, sort: '' }, accounts, TODAY);
+  assert.ok(shows('is:unread fattura', 'fattura is:unread'));
+  assert.ok(!shows('is:unread fattura', 'fattura is:read'));
+  assert.ok(!shows('fattura OR casa is:unread', 'casa OR fattura is:unread'));
 });

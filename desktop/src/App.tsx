@@ -1284,9 +1284,11 @@ function MainWindow() {
   /** The kept search the list shows now. */
   const openSearch = () => {
     const { workspace } = s;
-    return isMailView() && s.search
-      ? workspace?.saved_searches.find((search) => isOpen(search, { query: s.search, accountId: s.accountId, sort: s.searchSort }, workspace.accounts, mailToday()))
-      : undefined;
+    if (!workspace || !isMailView() || !s.search) return undefined;
+    const shown = { query: s.search, accountId: s.accountId, sort: s.searchSort };
+    const open = workspace.saved_searches.filter((search) => isOpen(search, shown, workspace.accounts, mailToday()));
+    // Of two with the same filters in another order, the one written as the text on screen.
+    return open.find((search) => savedRun(search, workspace.accounts, mailToday()).query === s.search) ?? open[0];
   };
   /** Runs a kept search. One that cannot run as it was kept opens in its editor: it never becomes a wider search. */
   function runSearch(search: SavedSearch) {

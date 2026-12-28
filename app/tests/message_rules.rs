@@ -393,7 +393,18 @@ fn pu13_a_rule_is_checked_each_time_it_is_kept() {
         assert_eq!(kept.conditions, [from_supplier()], "{written}");
         h.rules.delete(kept.id, kept.revision).unwrap();
     }
-    for written in [format!("Ada <ada@a.test>, Fornitore <{SUPPLIER}>"), format!("ada@a.test; Fornitore <{SUPPLIER}>"), format!("ada@a.test,{SUPPLIER}"), format!("Ada<ada@a.test>;<{SUPPLIER}>")] {
+    for written in [
+        format!("Ada <ada@a.test>, Fornitore <{SUPPLIER}>"),
+        format!("ada@a.test; Fornitore <{SUPPLIER}>"),
+        format!("ada@a.test,{SUPPLIER}"),
+        format!("Ada<ada@a.test>;<{SUPPLIER}>"),
+        // Two lines, which the field of the page joins.
+        format!("Ada <ada@a.test> Fornitore <{SUPPLIER}>"),
+        // Everybody at a company: no message has such an address.
+        "@fornitore.test".into(),
+        "*@fornitore.test".into(),
+        "ordini@".into(),
+    ] {
         assert_eq!(refusal(rule(a, vec![Condition::To { value: written.clone() }], label())), "Write the whole address, such as name@example.com", "{written}");
     }
 

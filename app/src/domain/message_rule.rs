@@ -156,7 +156,7 @@ pub struct Rule {
 }
 impl Rule {
     /// The spaces around what the person wrote mean nothing, nor does the name beside an address or the comma after it.
-    /// Several addresses stay as they are, to be refused (`problem`).
+    /// Several addresses, also those of two lines pasted here, stay as they are, to be refused (`problem`).
     pub fn trim(&mut self) {
         for condition in &mut self.conditions {
             match condition {
@@ -164,7 +164,7 @@ impl Rule {
                     // A name written without quotes may have a comma of its own.
                     let written: Vec<String> = addresses(value).into_iter().filter(|one| one.contains('@')).collect();
                     *value = match written.as_slice() {
-                        [one] => bare(one).to_owned(),
+                        [one] if one.matches('<').count() < 2 => bare(one).to_owned(),
                         _ => value.trim().to_owned(),
                     };
                 }
@@ -197,7 +197,12 @@ impl Rule {
             Condition::From { value } | Condition::To { value } => Some(value.trim()),
             _ => None,
         });
-        if written.any(|address| address.contains(|ch: char| ch.is_whitespace() || "<>,;".contains(ch)) || !address.contains('@')) {
+        // Not «@example.com» either: it would be kept, and no message has that address.
+        let whole = |address: &str| {
+            !address.contains(|ch: char| ch.is_whitespace() || "<>,;".contains(ch))
+                && address.rsplit_once('@').is_some_and(|(name, domain)| !matches!(name, "" | "*") && !domain.is_empty())
+        };
+        if !written.all(whole) {
             return Some("Write the whole address, such as name@example.com");
         }
         match &self.action {

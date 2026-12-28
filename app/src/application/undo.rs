@@ -273,10 +273,12 @@ fn rearm(has_work: &AtomicBool, schedule_dirty: &AtomicBool, waker: &connectivit
 }
 
 /// How an error of the queue ends the rows of a rule. Nothing sent is tried again, as for the person; an answer
-/// that never came is told by the next sync.
+/// that never came is told by the next sync, or by the next attempt where that looks first.
 fn rule_outcome<'a>(operation: &UndoOperation, error: &'a AppError) -> Outcome<'a> {
     if DEFERRAL_CODES.contains(&error.code) {
         Outcome::Retrying(None)
+    } else if error.code == UNCONFIRMED {
+        Outcome::Unconfirmed(&error.message)
     } else if is_retryable(operation, error) {
         Outcome::Retrying(Some(&error.message))
     } else if error.code == "worker_crash" || connectivity::is_lost_answer(&error.message) {
@@ -616,13 +618,14 @@ impl UndoService {
             let mut marked = Vec::new();
             let mut failed = Vec::new();
             let was_going = |a: &&UndoAction| a.status == UndoStatus::Committing;
-            let unwanted = message_rule::unwanted(store);
-            let looked_at: HashSet<u64> = store.undo_actions.iter().filter(was_going).filter(|a| by_identity(store, &a.operation).is_some() && !unwanted.contains(&a.id)).map(|a| a.id).collect();
-            // What a rule was doing is told by the next sync, not by the person.
-            let interrupted: Vec<u64> = store.undo_actions.iter().filter(was_going).map(|a| a.id).filter(|id| !looked_at.contains(id)).collect();
-            let (_, announced) = message_rule::settle(store, &interrupted,
-                Outcome::Uncertain("Qamille closed before this action was confirmed"), self.context.clock.now_ms());
-            events.extend(message_rules::announce(announced));
+            let (looked_at, interrupted): (Vec<&UndoAction>, Vec<&UndoAction>) = store.undo_actions.iter().filter(was_going).partition(|a| by_identity(store, &a.operation).is_some());
+            let [looked_at, interrupted] = [looked_at, interrupted].map(|rows| rows.iter().map(|a| a.id).collect::<Vec<u64>>());
+            // What a rule was doing is told by the provider, not by the person.
+            let closed = "Qamille closed before this action was confirmed";
+            for (ids, outcome) in [(&looked_at, Outcome::Unconfirmed(closed)), (&interrupted, Outcome::Uncertain(closed))] {
+                let (_, announced) = message_rule::settle(store, ids, outcome, self.context.clock.now_ms());
+                events.extend(message_rules::announce(announced));
+            }
             for action in &mut store.undo_actions {
                 if looked_at.contains(&action.id) {
                     // The provider says what became of it, before anything is asked again.

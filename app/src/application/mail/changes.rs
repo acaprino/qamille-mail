@@ -52,6 +52,13 @@ struct Step {
     accepted: bool,
     /// Asked for by itself: the provider refused a request it was in with others.
     alone: bool,
+    /// Asked for at least once, now or in an earlier attempt: the provider may have done it.
+    tried: bool,
+}
+impl Step {
+    fn is_of(&self, rows: &HashSet<u64>) -> bool {
+        self.act.pending_ids.iter().any(|id| rows.contains(id))
+    }
 }
 
 /// The labels to give and to take away, and the steps that need just those.
@@ -100,7 +107,7 @@ impl MailService {
             match self.claim(act.email_id) {
                 Ok(claim) => {
                     claims.push(claim);
-                    steps.push(Step { act, id: 0, wanted: Vec::new(), end: None, trouble: None, accepted: false, alone: false });
+                    steps.push(Step { act, id: 0, wanted: Vec::new(), end: None, trouble: None, accepted: false, alone: false, tried: false });
                 }
                 Err(error) => failed.push((act.pending_ids, error)),
             }
@@ -184,11 +191,12 @@ impl MailService {
         let attempts = store.undo_actions.iter().filter(|row| ids.contains(&row.id)).map(|row| row.attempts).max().unwrap_or(0);
         let moment = Moment { now: self.context.clock.now(), zone: regional.time_zone, locale: regional.locale, attempts };
         let rows = messages(&store, steps)?;
-        // An attempt that was made may have gone through: it is looked at also for a rule that was stopped since.
         let unwanted = message_rule::unwanted(&store);
-        let stopped: HashSet<u64> = store.undo_actions.iter().filter(|row| row.attempts == 0 && unwanted.contains(&row.id)).map(|row| row.id).collect();
+        let tried: HashSet<u64> = store.undo_actions.iter().filter(|row| row.attempts > 0).map(|row| row.id).collect();
         for step in steps {
-            if step.act.pending_ids.iter().any(|id| stopped.contains(id)) {
+            // An attempt that was made may have gone through: it is looked at also for a rule that was stopped since.
+            step.tried = step.is_of(&tried);
+            if !step.tried && step.is_of(&unwanted) {
                 step.end = Some(Err(message_rules::no_longer_wanted()));
                 continue;
             }
@@ -294,6 +302,23 @@ impl MailService {
             let (alone, together): (Vec<usize>, Vec<usize>) = members.into_iter().partition(|at| steps[*at].alone);
             let lots = alone.chunks(1).chain(together.chunks(CHANGED_AT_ONCE).flat_map(|lot| lot.chunks(if lot.len() < FEW { 1 } else { lot.len() })));
             for lot in lots {
+                // The person can stop a rule while the messages before these are on their way: it is asked for nothing more.
+                let unwanted = match self.context.read_shared() {
+                    Ok(store) => message_rule::unwanted(&store),
+                    Err(error) => {
+                        halted.get_or_insert(error);
+                        HashSet::new()
+                    }
+                };
+                let (stopped, wanted): (Vec<usize>, Vec<usize>) = lot.iter().copied().partition(|at| steps[*at].is_of(&unwanted));
+                for at in stopped {
+                    steps[at].end = Some(Err(if steps[at].tried { unconfirmed() } else { message_rules::no_longer_wanted() }));
+                }
+                if wanted.is_empty() {
+                    continue;
+                }
+                let lot = &wanted[..];
+                lot.iter().for_each(|at| steps[*at].tried |= halted.is_none());
                 let answer = match &halted {
                     Some(error) => Err(error.clone()),
                     None if lot.len() == 1 => source.change(account, steps[lot[0]].id, &on, &off).map(|labels| {

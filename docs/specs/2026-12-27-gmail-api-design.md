@@ -308,6 +308,7 @@ serve già bozze, alias ed etichette di tutti gli account OAuth. Le scelte che l
 | Gruppi | Fino a 9 messaggi uno per uno. Da 10 in su `batchModify`, 200 alla volta, perché una risposta persa mette in dubbio l'intero gruppo. |
 | Conferma | `batchModify` non dice che cosa ha fatto. Qamille legge le variazioni dall'ultimo controllo, 2 unità per tutto il gruppo, e chiede di nuovo solo ciò che non risulta. |
 | Coda | Ogni riga ha il suo esito. Le azioni di una regola si controllano ancora una per una prima di partire. |
+| Regola fermata | «Interrompi» vale anche per i messaggi di un gruppo già partito che non sono stati ancora chiesti. Quello che Gmail può aver fatto senza dirlo non si chiede più: la lettura successiva dice se risulta eseguito, e con «Annulla» lo toglie. |
 | Regole sugli allegati | Le intestazioni non dicono quali file ha un messaggio. Se una regola ne ha bisogno per decidere, la stessa lettura che lo porta ne chiede il contenuto senza i file grandi, 60 unità, fino a dieci messaggi per volta. L'elenco dei file resta nella riga e non si chiede più. |
 | Regole in sospeso | A ogni lettura riuscita, anche senza posta nuova, Qamille riprende le decisioni rimaste aperte: quelle senza elenco dei file e le azioni di cui nessuno ha visto l'esito. |
 | Cancellazione | Il nuovo percorso non cancella nessun messaggio. |

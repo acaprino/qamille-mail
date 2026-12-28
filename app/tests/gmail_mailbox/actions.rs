@@ -444,3 +444,96 @@ fn what_came_while_the_history_was_forgotten_meets_the_rules_in_silence() {
     app.carry_out();
     assert!(writes(&bench.requests()).is_empty(), "each one once");
 }
+
+#[test]
+fn a_rule_stopped_halfway_asks_for_nothing_more() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    arrive(&account, "Primo", json!({"labels": ["\\Inbox", "Clienti"]}));
+    let app = ready(&bench, &account);
+    label_when(&app, &account, subject("ordine"), "Clienti");
+    for number in 0..4 {
+        arrive(&account, &format!("Ordine {number}"), json!({}));
+    }
+    assert_eq!(app.sync(&account), 4);
+    let rule = app.context.read().unwrap().rules[0].id;
+
+    // The first of the four is at Gmail when the person stops the rule.
+    bench.fail(&account, "messages.modify", json!({"hold": true}));
+    std::thread::scope(|scope| {
+        let queue = scope.spawn(|| app.carry_out());
+        until("the first change is at Gmail", || bench.state()["held"] == 1);
+        app.rules.stop(rule, 0).unwrap();
+        google().order(json!({"do": "release"}));
+        queue.join().unwrap();
+    });
+    assert!(writes(&bench.requests()).is_empty(), "nothing leaves after the first");
+    let labelled = (0..4).filter(|number| has(&there(&account, &format!("Ordine {number}")), "Clienti")).count();
+    let ended = |state: DecisionState| decisions(&app).into_iter().filter(|one| *one == state).count();
+    assert_eq!((labelled, ended(DecisionState::Done), ended(DecisionState::Cancelled)), (1, 1, 3));
+    assert!(queue_is_empty(&app));
+}
+
+#[test]
+fn what_nobody_saw_of_a_rule_that_is_stopped_is_told_by_the_next_look() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum When {
+        WhileGmailAnswers,
+        BeforeTheNextAttempt,
+        AfterANewStart,
+    }
+    for (when, back) in [When::WhileGmailAnswers, When::BeforeTheNextAttempt, When::AfterANewStart].into_iter().flat_map(|when| [(when, false), (when, true)]) {
+        let bench = Bench::new();
+        let account = over_api(bench.person("alba", &["modify"]));
+        arrive(&account, "Primo", json!({"labels": ["\\Inbox", "Clienti"]}));
+        let mut app = ready(&bench, &account);
+        label_when(&app, &account, subject("ordine"), "Clienti");
+        let subjects = ["Ordine 0", "Ordine 1"];
+        subjects.iter().for_each(|subject| drop(arrive(&account, subject, json!({}))));
+        assert_eq!(app.sync(&account), 2);
+        let rule = app.context.read().unwrap().rules[0].id;
+        let stop = |app: &App| if back { app.rules.take_back(rule, 0).map(drop) } else { app.rules.stop(rule, 0) }.unwrap();
+
+        // Gmail gives the first label, and neither its answer nor the changes that tell it arrive.
+        bench.fail(&account, "messages.modify", json!({"lost": true}));
+        bench.fail(&account, "history.list", json!({"error": "unavailable", "hold": true}));
+        bench.fail(&account, "history.list", json!({"error": "unavailable", "times": 2}));
+        std::thread::scope(|scope| {
+            let queue = scope.spawn(|| app.carry_out());
+            until("the changes are asked for", || bench.state()["held"] == 1);
+            if when == When::WhileGmailAnswers {
+                stop(&app);
+            }
+            google().order(json!({"do": "release"}));
+            queue.join().unwrap();
+        });
+        if when == When::AfterANewStart {
+            app.change(|store| {
+                store.undo_actions.iter_mut().for_each(|row| row.status = UndoStatus::Committing);
+                store.rule_decisions.iter_mut().for_each(|decision| decision.state = DecisionState::Queued);
+            });
+            drop(app);
+            app = App::new(&bench, &[&account]);
+        }
+        if when != When::WhileGmailAnswers {
+            assert_eq!((decisions(&app), app.context.read().unwrap().undo_actions.len()), (vec![DecisionState::Uncertain; 2], 2), "{when:?}");
+            stop(&app);
+        }
+        assert!(queue_is_empty(&app), "{when:?}: a rule that is stopped asks for nothing more");
+        let labelled = || subjects.iter().filter(|subject| has(&there(&account, subject), "Clienti")).count();
+        assert_eq!(labelled(), 1);
+        bench.requests();
+
+        assert_eq!(app.sync(&account), 0);
+        app.carry_out();
+        let ended = |state: DecisionState| decisions(&app).into_iter().filter(|one| *one == state).count();
+        let asked = bench.requests();
+        if back {
+            assert_eq!((ended(DecisionState::Undone), labelled(), writes(&asked)), (2, 0, vec!["messages.modify"]), "{when:?}");
+        } else {
+            assert_eq!((ended(DecisionState::Done), ended(DecisionState::Cancelled), labelled(), writes(&asked)), (1, 1, 1, vec![]), "{when:?}");
+        }
+        assert!(app.context.read().unwrap().rule_decisions.iter().all(|decision| decision.error.is_none()), "{when:?}");
+        assert!(queue_is_empty(&app));
+    }
+}

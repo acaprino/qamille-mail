@@ -310,8 +310,9 @@ The answer is yes, no or unknown, and an unknown one never acts. The rules are t
 - The queue hands over all that is due. An IMAP mailbox carries it out one message at a
   time, and the action of a rule is looked at again when its turn comes (`plan_actions`):
   one that nobody wants any more is refused with `rule_stopped`. A mailbox read by identity
-  takes the rows of a rule in one job and looks once, before its first request
-  (`plan_together`). What is stopped after that, or was already tried, still goes.
+  takes the rows of a rule in one job and looks before each request (`MailService::ask`).
+  One that was never asked is refused in the same way. One that was already tried is
+  looked for in the changes, and never asked again.
 - The queue carries out the person's rows first, and never in one batch with those of a
   rule: refused together, the person would see their own action fail.
 - `give_way` ends what a rule had still to do, to decide or to take back about a message
@@ -328,7 +329,9 @@ The answer is yes, no or unknown, and an unknown one never acts. The rules are t
   the decision or queues it again. One being taken back is undone whatever the copy
   shows: a sync lists only the newest messages, so an older copy may not tell. `stop` ends
   such a decision too. The next sync then only says how it went (`RuleDecision::unseen`)
-  and sends `RulesChanged` to the page.
+  and sends `RulesChanged` to the page. In a mailbox read by identity such a decision
+  keeps its row (`Outcome::Unconfirmed`): the queue looks before it asks again, and the
+  next sync tells only when the rule is stopped meanwhile.
 - What the provider has in hand when the person stops the rule ends by itself. Its
   decision keeps `STOPPED` in place of the revision of the rule, and is not asked again
   after an error, a lost answer or a restart (`unwanted`). `take_back` writes

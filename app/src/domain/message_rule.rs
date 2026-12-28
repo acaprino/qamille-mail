@@ -329,7 +329,8 @@ pub enum DecisionState {
     /// Decided, not in the queue yet (`feed`).
     Planned,
     Queued,
-    /// Qamille closed, or could not save, while the provider was answering: the next sync tells.
+    /// The provider may have done it. The queue looks before it asks again while it has a row, else the next sync tells
+    /// (`unseen`): Qamille closed, or could not save, while the provider was answering.
     Uncertain,
     Done,
     Already,
@@ -370,10 +371,11 @@ pub struct RuleDecision {
     pub error: Option<String>,
 }
 impl RuleDecision {
-    /// Nobody saw whether the provider did it: the next sync tells. The person may have stopped it meanwhile, and then
-    /// the reason stays beside `Cancelled`.
+    /// Nobody saw whether the provider did it, and the queue does not look: the next sync tells. The person may have
+    /// stopped it meanwhile, and then the reason stays beside `Cancelled`.
     pub fn unseen(&self) -> bool {
-        self.state == DecisionState::Uncertain || (self.state == DecisionState::Cancelled && self.revision == STOPPED && self.error.is_some())
+        let stopped = self.state == DecisionState::Cancelled && self.revision == STOPPED && self.error.is_some();
+        self.undo_id.is_none() && (self.state == DecisionState::Uncertain || stopped)
     }
     /// The change is being taken back, or will be if it turns out to have happened: switching the rule off does not stop
     /// that.
@@ -554,9 +556,9 @@ pub fn give_way(store: &mut Store, email_id: u64, action: &str, value: Option<&s
         match decision.state {
             // Just what that rule may ask for: the next look finds it done, or asks the rule after it.
             DecisionState::Waiting if decision.action.command().0 == action => continue,
-            DecisionState::Waiting | DecisionState::Planned | DecisionState::Uncertain | DecisionState::UndoPlanned => {}
-            DecisionState::Cancelled if decision.unseen() => {}
-            DecisionState::Queued | DecisionState::Undoing => {
+            DecisionState::Waiting | DecisionState::Planned | DecisionState::UndoPlanned => {}
+            DecisionState::Uncertain | DecisionState::Cancelled if decision.unseen() => {}
+            DecisionState::Queued | DecisionState::Uncertain | DecisionState::Undoing => {
                 let waits = |id: &u64| store.undo_actions.iter().any(|action| action.id == *id && action.status == UndoStatus::Pending);
                 let Some(undo_id) = decision.undo_id.filter(waits) else {
                     decision.revision = STOPPED;
@@ -615,6 +617,8 @@ pub enum Outcome<'a> {
     Failed(&'a str),
     /// Nothing was sent: the queue tries again, with the reason when there is one worth telling.
     Retrying(Option<&'a str>),
+    /// The provider may have done it: the queue looks at the message before it asks again.
+    Unconfirmed(&'a str),
     /// Nothing says whether the provider did it.
     Uncertain(&'a str),
 }
@@ -634,17 +638,22 @@ pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> 
         }
         let undoing = decision.state == DecisionState::Undoing;
         let taken_back = decision.revision == TAKEN_BACK;
-        let again = matches!(outcome, Outcome::Retrying(_)) && !decision.unwanted();
+        let again = matches!(outcome, Outcome::Retrying(_) | Outcome::Unconfirmed(_)) && !decision.unwanted();
+        // An attempt before this one may have gone through, whatever became of this one.
+        let doubtful = decision.state == DecisionState::Uncertain && matches!(outcome, Outcome::Retrying(_));
+        let nobody_saw = if decision.revision == STOPPED { DecisionState::Cancelled } else { DecisionState::Uncertain };
         let (state, error) = match outcome {
             Outcome::Applied if undoing => (DecisionState::Undone, None),
             Outcome::Applied => (if taken_back { DecisionState::UndoPlanned } else { DecisionState::Done }, None),
             Outcome::Retrying(text) if again => (decision.state, text),
+            Outcome::Unconfirmed(text) if again => (if undoing { decision.state } else { DecisionState::Uncertain }, Some(text)),
+            Outcome::Retrying(text) if doubtful => (nobody_saw, text),
             Outcome::Retrying(_) => (if undoing { DecisionState::Done } else { DecisionState::Cancelled }, None),
             // The change may still be there, and can be taken back again: `take_back` looks at the message first.
-            Outcome::Failed(text) | Outcome::Uncertain(text) if undoing => (DecisionState::Done, Some(text)),
+            Outcome::Failed(text) | Outcome::Uncertain(text) | Outcome::Unconfirmed(text) if undoing => (DecisionState::Done, Some(text)),
             Outcome::Failed(_) if decision.unwanted() => (DecisionState::Cancelled, None),
             Outcome::Failed(text) => (DecisionState::Failed, Some(text)),
-            Outcome::Uncertain(text) => (if decision.revision == STOPPED { DecisionState::Cancelled } else { DecisionState::Uncertain }, Some(text)),
+            Outcome::Uncertain(text) | Outcome::Unconfirmed(text) => (nobody_saw, Some(text)),
         };
         match outcome {
             Outcome::Applied => decision.held = false,
@@ -657,7 +666,9 @@ pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> 
             _ => unwell.push(decision.account_id),
         }
         decision.state = state;
-        decision.error = error.map(str::to_owned);
+        // To wait for its turn says nothing new of an answer that never came.
+        let reason = decision.error.take().filter(|_| doubtful);
+        decision.error = error.map(str::to_owned).or(reason);
         if !again {
             over.extend(decision.undo_id.take());
             decision.at = now_ms / 1000;
@@ -700,7 +711,7 @@ pub fn stop(store: &mut Store, now_ms: i64, chosen: impl Fn(&RuleDecision) -> bo
         if decision.held {
             announced.push((decision.account_id, decision.email_id));
         }
-        // The next sync still says what became of one whose end nobody saw (`reconcile`).
+        // The next sync still says what became of one whose end nobody saw (`reconcile`): the queue no longer looks.
         let unseen = decision.error.take().filter(|_| decision.state == DecisionState::Uncertain);
         decision.close(state, now_ms);
         decision.error = unseen;

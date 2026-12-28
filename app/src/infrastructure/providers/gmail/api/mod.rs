@@ -20,6 +20,7 @@ pub(super) use sending::can_go_later;
 use super::gmail_downloads::{Budget, Meter, PAUSED, UNAVAILABLE};
 use crate::application::{AppError, AppResult};
 use crate::infrastructure::oauth::{self, Access};
+use crate::infrastructure::refused_sign_in;
 use crate::model::{Account, Store};
 use ledger::{Ledger, Payer, Turn};
 use refusal::Refusal;
@@ -322,7 +323,8 @@ impl GmailApi {
             let refusal = match self.ask(call, &access, &request) {
                 Ok(answer) => {
                     let (found, refusal) = self.parts(&answer, size)?;
-                    if !found.is_empty() {
+                    // A successful neighbour does not give a refused part another renewal or retry.
+                    if refusal.is_none() {
                         progress = Progress::default();
                     }
                     let came: Vec<usize> = found.iter().map(|(at, _)| waiting[*at]).collect();
@@ -373,7 +375,17 @@ impl GmailApi {
         if call.account.oauth_client_id.is_empty() {
             return Err(AppError::new("sign_in_required", "Reconnect using Google OAuth to synchronize cloud drafts"));
         }
-        let access = oauth::access(call.account, rejected).map_err(oauth::provider_error)?;
+        // Before the move, drafts, labels and aliases share the OAuth refusal, but IMAP alone can be disabled.
+        let legacy = !call.account.by_identity() && method != Method::Profile;
+        if legacy && refused_sign_in::held(call.account).as_deref() == Some(oauth::SIGN_IN_EXPIRED) {
+            return Err(Refusal::Token.error(0));
+        }
+        let access = oauth::access(call.account, rejected).map_err(|message| {
+            if legacy && message == oauth::SIGN_IN_EXPIRED {
+                refused_sign_in::record(call.account, message.clone());
+            }
+            oauth::provider_error(message)
+        })?;
         if method.allowed_by(access.scope()) { Ok(access) } else { Err(Refusal::Permission.error(0)) }
     }
 
@@ -465,6 +477,9 @@ impl GmailApi {
             // Google refuses a token it has just given: this sign-in is over, for whoever is still waiting too.
             Refusal::Token => {
                 oauth::forget_access(&call.account.email);
+                if !call.account.by_identity() {
+                    refused_sign_in::record(call.account, oauth::SIGN_IN_EXPIRED.into());
+                }
                 return Err(over());
             }
             Refusal::Limit { .. } | Refusal::Passing { .. } if progress.repeats < call.repeats() => progress.repeats += 1,

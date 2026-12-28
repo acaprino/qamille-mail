@@ -1084,6 +1084,21 @@ fn pu15_new_mail_does_not_wait_for_an_application_to_earlier_mail() {
     assert_eq!(h.entry(kept.id).run.unwrap().done, 12);
 }
 
+#[test]
+fn pu15_new_mail_does_not_wait_for_what_is_being_taken_back() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.sync((640..652).map(|number| message(a, number, "Inbox", "Novita")).collect());
+    h.work();
+    assert_eq!(h.rules.take_back(kept.id, 0).unwrap(), 12);
+    h.sync(vec![message(a, 653, "Inbox", "Preventivo")]);
+    h.work();
+    let numbers: Vec<u64> = h.applied().into_iter().map(|(number, _)| number).collect();
+    assert_eq!((numbers.len(), numbers[17]), (25, 653), "right after the five that were in the queue");
+}
+
 /// Someone else archives a message while it waits for its turn: a later failure does not announce it.
 #[test]
 fn pu15_a_message_that_needs_nothing_more_is_not_announced() {

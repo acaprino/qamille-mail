@@ -490,7 +490,10 @@ fn feed(store: &mut Store, now_ms: i64) -> bool {
         .filter(|(_, decision)| planned(decision) && running.get(&decision.account_id).is_none_or(|count| *count < RUNNING))
         .map(|(index, _)| index)
         .collect();
-    next.sort_by_key(|index| store.rule_decisions[*index].run != 0);
+    next.sort_by_key(|index| {
+        let decision = &store.rule_decisions[*index];
+        decision.run != 0 || decision.state.undoing()
+    });
     let mut fed = false;
     for index in next {
         let decision = &store.rule_decisions[index];

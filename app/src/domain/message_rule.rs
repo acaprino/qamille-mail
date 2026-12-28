@@ -777,6 +777,11 @@ pub fn take_back(store: &mut Store, rule_id: u64, run: u64, now_ms: i64) -> Anno
     announced
 }
 
+/// Whether the next sync of a mailbox is to say how something ended (`reconcile`): the page of the rules changes with it.
+pub fn unseen(store: &Store, account_id: u32) -> bool {
+    store.rule_decisions.iter().any(|decision| decision.account_id == account_id && decision.unseen())
+}
+
 /// After the first sync of a mailbox: what it brought in was already there, and is new for no rule.
 pub fn imported(store: &mut Store, account_id: u32) {
     let last_id = store.next_id;

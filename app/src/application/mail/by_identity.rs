@@ -814,6 +814,9 @@ impl Writing<'_> {
         written.iter().filter(here).map(|one| message_rule::Listed { id: one.id, received: one.received, files_unknown: one.files_unknown }).collect()
     }
     fn ask_rules(&mut self, mail: &MailService, listed: &[message_rule::Listed], announced: &mut Vec<u64>) {
+        if message_rule::unseen(self.store, self.account.id) {
+            self.events.push(AppEvent::RulesChanged);
+        }
         self.rules_due |= message_rule::receive(self.store, self.account.id, listed, announced, mail.rule_queue.get().is_some(), mail.context.clock.now_ms());
     }
 

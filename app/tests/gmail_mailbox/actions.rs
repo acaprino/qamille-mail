@@ -369,7 +369,9 @@ fn an_action_of_a_rule_whose_end_nobody_saw_is_settled_without_new_mail() {
             (decision.state, decision.revision, decision.error) = (DecisionState::Cancelled, 0, Some("No answer".into()));
         }
     });
+    app.events.take();
     app.sync(&account);
+    assert!(app.events.take().contains(&AppEvent::RulesChanged), "the page of the rules reads them again");
     assert_eq!(decisions(&app), [DecisionState::Done; 2]);
     assert!(writes(&bench.requests()).is_empty());
 }

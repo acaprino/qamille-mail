@@ -663,7 +663,9 @@ fn pu14_stopping_reaches_an_action_whose_end_nobody_saw() {
     let shown = h.entry(kept.id).run.unwrap();
     assert_eq!((shown.done, shown.cancelled, shown.pending), (1, 2, 0));
     // The provider had archived one of the two. The other stays where it is.
+    h.announced();
     h.sync(vec![message(a, 411, "Archive", "Preventivo"), message(a, 412, "Inbox", "Preventivo")]);
+    assert!(h.recorder.0.lock().unwrap().contains(&AppEvent::RulesChanged), "the page of the rules reads them again");
     h.work();
     let shown = h.entry(kept.id).run.unwrap();
     assert_eq!((shown.done, shown.cancelled, shown.error), (2, 1, None));

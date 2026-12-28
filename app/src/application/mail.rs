@@ -2447,6 +2447,7 @@ impl MailService {
                                 // A receipt just filed with its message is no arrival.
                                 arrived.retain(|id| current.email(*id).is_some_and(|e| e.folder == "Inbox"));
                             }
+                            let unseen = message_rule::unseen(current, account.id);
                             // Before the notifications.
                             let rules_due = if current.account(account.id).is_some_and(|a| a.last_sync.is_some()) {
                                 message_rule::receive(current, account.id, &inbox, &mut arrived,
@@ -2475,6 +2476,9 @@ impl MailService {
                                 events.push(AppEvent::CountsChanged {
                                     account_id: account.id,
                                 });
+                            }
+                            if unseen {
+                                events.push(AppEvent::RulesChanged);
                             }
                             // Never forwarded to the page: a Windows notification may say it
                             // (desktop `notifications.rs`). Dropped when empty.

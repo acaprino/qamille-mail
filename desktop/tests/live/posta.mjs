@@ -892,16 +892,23 @@ const steps = [
     }
   }],
   ['Un’immagine contenuta nel messaggio si vede al suo posto, e si scarica solo lei', async (app) => {
-    const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
-    await fresh(app, ['Con il logo'], { html: '<p>Saluti</p><img src="cid:logo%40studio" alt="Logo">', pictures: [{ id: 'logo@studio', name: 'logo.gif', type: 'image/gif', bytes: gif }], files: [{ name: 'grande.bin', bytes: Buffer.alloc(300_000, 7) }] });
-    await app.open('Con il logo');
-    const logo = app.page.frameLocator('iframe[title="Contenuto del messaggio"]').getByRole('img', { name: 'Logo' });
-    await until('the logo is drawn', () => logo.evaluate((image) => image.naturalWidth === 1));
-    // The search index takes the whole message on its own: what counts is that the picture was asked alone.
-    const message = app.box.one('Con il logo');
-    const part = leaves(message.mime).findIndex((leaf) => leaf.type === 'image/gif');
-    const prefix = `/gmail/v1/users/me/messages/${message.id.toString(16)}/attachments/`;
-    assert.ok(app.google.requests.some((request) => request.path === `${prefix}ANGjdJ_${part}` && request.status === 200));
+    // The index can cache the original before the reader opens it. Measure the reader alone.
+    const index = (await app.invoke('indexing_status')).find((row) => row.account === ME);
+    const configure = (enabled) => app.invoke('configure_indexing', { accountId: index.account_id, enabled, retryPartial: false });
+    if (index.progress.enabled) await configure(false);
+    try {
+      const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+      await fresh(app, ['Con il logo'], { html: '<p>Saluti</p><img src="cid:logo%40studio" alt="Logo">', pictures: [{ id: 'logo@studio', name: 'logo.gif', type: 'image/gif', bytes: gif }], files: [{ name: 'grande.bin', bytes: Buffer.alloc(300_000, 7) }] });
+      await app.open('Con il logo');
+      const logo = app.page.frameLocator('iframe[title="Contenuto del messaggio"]').getByRole('img', { name: 'Logo' });
+      await until('the logo is drawn', () => logo.evaluate((image) => image.naturalWidth === 1));
+      const message = app.box.one('Con il logo');
+      const part = leaves(message.mime).findIndex((leaf) => leaf.type === 'image/gif');
+      const path = `/gmail/v1/users/me/messages/${message.id.toString(16)}`;
+      const files = app.google.requests.filter((r) => r.path.startsWith(`${path}/attachments/`));
+      assert.deepEqual(files.map((r) => [r.path, r.status]), [[`${path}/attachments/ANGjdJ_${part}`, 200]]);
+      assert.ok(!app.google.requests.some((r) => r.path === path && r.query.get('format') === 'raw'));
+    } finally { if (index.progress.enabled) await configure(true); }
   }],
   ['Stampa di un messaggio e di tutta la conversazione', async (app) => {
     const preview = app.page.getByRole('dialog', { name: 'Anteprima di stampa dell’email' });
@@ -1160,7 +1167,8 @@ const steps = [
         await gone(app, subject);
       }
       // An attempt that did not reach Gmail is a notice of its own, not one of the confirmations the activity counts.
-      for (const subject of ['Caffè perché no', 'Da rinunciare']) await app.notices.locator('[data-action-id]').filter({ hasText: subject }).getByText(/nuovo tentativo/).waitFor();
+      // On Windows a refused TCP connection takes two seconds per attempt, before the API backoff.
+      for (const subject of ['Caffè perché no', 'Da rinunciare']) await app.notices.locator('[data-action-id]').filter({ hasText: subject }).getByText(/nuovo tentativo/).waitFor({ timeout: 60000 });
       await app.button(/^Rinuncia: .*Da rinunciare/, app.notices).click();
       await app.row('Da rinunciare').waitFor();
       assert.ok(app.box.one('Caffè perché no').labels.has(inbox));

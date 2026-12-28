@@ -515,8 +515,8 @@ export default [
           for (const key of Object.getOwnPropertyNames(window)) {
             const listeners = Object.getOwnPropertyDescriptor(window, key)?.value?.['app-event'];
             if (!listeners) continue;
-            for (const [id, listener] of Object.entries(listeners)) {
-              window.__TAURI_INTERNALS__.runCallback(listener.handlerId, { event: 'app-event', id: Number(id), payload: { kind: 'accounts-changed' } });
+            for (const id of Object.getOwnPropertyNames(listeners)) {
+              window.__TAURI_INTERNALS__.runCallback(listeners[id].handlerId, { event: 'app-event', id: Number(id), payload: { kind: 'accounts-changed' } });
             }
             return;
           }

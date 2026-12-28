@@ -184,7 +184,14 @@ impl MailService {
         let attempts = store.undo_actions.iter().filter(|row| ids.contains(&row.id)).map(|row| row.attempts).max().unwrap_or(0);
         let moment = Moment { now: self.context.clock.now(), zone: regional.time_zone, locale: regional.locale, attempts };
         let rows = messages(&store, steps)?;
+        // An attempt that was made may have gone through: it is looked at also for a rule that was stopped since.
+        let unwanted = message_rule::unwanted(&store);
+        let stopped: HashSet<u64> = store.undo_actions.iter().filter(|row| row.attempts == 0 && unwanted.contains(&row.id)).map(|row| row.id).collect();
         for step in steps {
+            if step.act.pending_ids.iter().any(|id| stopped.contains(id)) {
+                step.end = Some(Err(message_rules::no_longer_wanted()));
+                continue;
+            }
             let commands = &step.act.commands;
             let Some(row) = rows.get(&step.act.email_id).filter(|row| row.account_id == account_id) else {
                 step.end = Some(Err(AppError::missing("Message")));

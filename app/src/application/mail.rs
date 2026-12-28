@@ -1897,6 +1897,10 @@ impl MailService {
             .lock()
             .map_err(|_| AppError::storage("Mail operation lock failed"))?;
         let store = self.context.read_shared()?;
+        let unwanted = message_rule::unwanted(&store);
+        if pending_ids.iter().any(|id| unwanted.contains(id)) {
+            return Err(message_rules::no_longer_wanted());
+        }
         let now = self.context.clock.now();
         let regional = self.context.clock.regional(&store.settings);
         let email = store

@@ -25,7 +25,7 @@ const NEW_SECS: i64 = 60 * 86_400;
 /// How long the decision about an arrival is kept: longer than its message can be new.
 const KEEP_SECS: i64 = 90 * 86_400;
 /// Messages of a mailbox that rules may have in the queue at once, whether they just arrived or are earlier mail.
-/// Switching a rule off stops all the others, and closing Qamille leaves only these few without an answer.
+/// Closing Qamille leaves only these few without an answer.
 const RUNNING: usize = 5;
 /// Up to so many messages with a decision are read one by one. For more, a glance at the whole mailbox costs less.
 const FEW: usize = 4_000;
@@ -444,7 +444,7 @@ pub fn last_run(store: &Store, rule_id: u64) -> Option<u64> {
 pub fn rows(store: &Store) -> HashSet<u64> {
     store.rule_decisions.iter().filter_map(|decision| decision.undo_id).collect()
 }
-/// Those of them that are not to be asked again.
+/// Those of them that are not to be asked, or asked again.
 pub fn unwanted(store: &Store) -> HashSet<u64> {
     store.rule_decisions.iter().filter(|decision| decision.unwanted()).filter_map(|decision| decision.undo_id).collect()
 }
@@ -636,8 +636,12 @@ pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> 
         };
         match outcome {
             Outcome::Applied => decision.held = false,
-            // Only its turn to wait for: nothing went wrong.
-            Outcome::Retrying(None) if again => {}
+            // Only its turn to wait for: nothing went wrong. Stopped meanwhile, it is announced by itself.
+            Outcome::Retrying(None) => {
+                if !again && std::mem::take(&mut decision.held) {
+                    announced.push((decision.account_id, decision.email_id));
+                }
+            }
             _ => unwell.push(decision.account_id),
         }
         decision.state = state;
@@ -662,7 +666,8 @@ pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> 
 }
 
 /// Stops what `chosen` still has to start, and leaves the room to the others; what the provider is already doing
-/// ends by itself, and is not tried again. Answers the messages to announce now.
+/// ends by itself, and is not tried again. What the queue has taken and not sent yet ends when its turn comes
+/// (`unwanted`). Answers the messages to announce now.
 pub fn stop(store: &mut Store, now_ms: i64, chosen: impl Fn(&RuleDecision) -> bool) -> Announced {
     let waiting: HashSet<u64> = store.undo_actions.iter().filter(|action| action.status == UndoStatus::Pending).map(|action| action.id).collect();
     let mut dropped = Vec::new();

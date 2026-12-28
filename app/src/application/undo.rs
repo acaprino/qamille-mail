@@ -39,12 +39,14 @@ fn backoff_ms(attempts: u32) -> i64 {
 /// message, or a message sent a moment ago that the provider does not list yet;
 /// the queue codes are a worker that cannot accept the job right now (full,
 /// throttled, or stopping). A dispatch refusal never became a provider contact,
-/// so it must never look like a provider failure (INV-010).
-const DEFERRAL_CODES: [&str; 4] = [
+/// so it must never look like a provider failure (INV-010). `rule_stopped` ends
+/// the row of that rule (`message_rule::settle`); one of another rule goes on.
+const DEFERRAL_CODES: [&str; 5] = [
     "mail_in_flight",
     "queue_full",
     "queue_throttled",
     "worker_stopped",
+    "rule_stopped",
 ];
 
 /// How far ahead a due row waits while a `Committing` same-target sibling holds
@@ -1179,12 +1181,12 @@ impl UndoService {
         result: &AppResult<()>,
     ) -> AppResult<()> {
         let failed_at_ms = self.context.clock.now_ms();
+        let outcome = result.as_ref().map_or_else(|error| rule_outcome(operation, error), |()| Outcome::Applied);
         let (failed, ruled) = self.context.update_with_events(|store| {
             let mut events = Vec::new();
             // The rows this settlement failed for good, for the activity log.
             let mut failed = Vec::new();
             // Those of a rule first: they end by themselves, with nothing on screen to update or to dismiss.
-            let outcome = result.as_ref().map_or_else(|error| rule_outcome(operation, error), |()| Outcome::Applied);
             let (ruled, announced) = message_rule::settle(store, ids, outcome, failed_at_ms);
             events.extend(message_rules::announce(announced));
             if !ruled.is_empty() {
@@ -1280,7 +1282,10 @@ impl UndoService {
             }
             Ok(((failed, ruled), events))
         })?;
-        message_rules::record(&self.context, &ruled);
+        // Nothing was sent: there is nothing to tell in the activity log.
+        if !matches!(outcome, Outcome::Retrying(_)) {
+            message_rules::record(&self.context, &ruled);
+        }
         if operation.draft_id().is_some() {
             super::scheduler::note_schedule_change();
         }

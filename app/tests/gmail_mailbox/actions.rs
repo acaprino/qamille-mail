@@ -386,6 +386,9 @@ fn what_gmail_was_doing_for_a_rule_switched_off_since_is_not_asked_again_at_the_
     app.change(|store| store.undo_actions.iter_mut().for_each(|row| row.status = UndoStatus::Committing));
     let rule = app.rules.list().unwrap().remove(0).rule;
     app.rules.enable(rule.id, rule.revision, false).unwrap();
+    bench.requests();
+    app.mail.act_queued(&app.context.read().unwrap().undo_actions).unwrap_err();
+    assert!(writes(&bench.requests()).is_empty(), "the queue had it, and had not asked for it yet");
     // Qamille closes there.
     app.undo.recover_interrupted().unwrap();
     bench.requests();

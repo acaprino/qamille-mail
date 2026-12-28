@@ -254,6 +254,22 @@ impl Harness {
             self.undo.process_due().unwrap();
         }
     }
+    /// As in the app: each mailbox has a worker of its own.
+    fn workers(&self) -> WorkerRegistry {
+        WorkerRegistry::new(self.mail.clone(), DraftService::new(self.context.clone()), self.context.clone(), self.recorder.clone(), Arc::new(self.undo.clone()))
+    }
+    /// The queue with its workers, until it is empty.
+    fn finish(&self, workers: &WorkerRegistry) {
+        let left = || self.context.read().unwrap().undo_actions.len();
+        for _ in 0..500 {
+            self.undo.commit_due(workers).unwrap();
+            if left() == 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("{} actions are still in the queue", left());
+    }
     fn restart(&mut self) {
         (self.mail, self.undo, self.rules) = services(&self.context);
     }
@@ -961,7 +977,7 @@ fn pu15_an_action_of_the_person_goes_before_those_of_a_rule() {
     let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
     h.sync(vec![]);
     h.sync((220..232).map(|number| message(a, number, "Inbox", "Novita")).collect());
-    let workers = WorkerRegistry::new(h.mail.clone(), DraftService::new(h.context.clone()), h.context.clone(), h.recorder.clone(), Arc::new(h.undo.clone()));
+    let workers = h.workers();
     let busy = h.gateway.busy.lock().unwrap();
     h.undo.commit_due(&workers).unwrap();
     h.undo.queue_mail(mine, "markAsSeen".into(), None).unwrap();
@@ -969,17 +985,37 @@ fn pu15_an_action_of_the_person_goes_before_those_of_a_rule() {
     h.undo.commit_due(&workers).unwrap();
     h.rules.enable(kept.id, kept.revision, false).unwrap();
     drop(busy);
-    let left = || h.context.read().unwrap().undo_actions.len();
-    for _ in 0..500 {
-        h.undo.commit_due(&workers).unwrap();
-        if left() == 0 {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    h.finish(&workers);
     let numbers: Vec<u64> = h.applied().into_iter().map(|(number, _)| number).collect();
-    assert_eq!((left(), numbers.len()), (0, 6), "the five of the rule that were in the queue, and no other: {numbers:?}");
-    assert!(numbers[..2].contains(&219), "at most the one that was already going comes first: {numbers:?}");
+    assert!(numbers.contains(&219) && numbers.len() <= 2, "besides the person's, at most the one that was already going: {numbers:?}");
+}
+
+/// As in the app, where the queue hands over at once all that is due: the provider gets nothing more for a rule that was
+/// switched off, and the mail of another rule goes on without a word.
+#[test]
+fn pu15_a_rule_switched_off_leaves_alone_what_waits_behind_the_provider() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let [kept, other] = [from_supplier(), Condition::Subject { value: "fattura".into() }]
+        .map(|condition| h.rules.save(rule(a, vec![condition], RuleAction::Archive)).unwrap());
+    h.sync(vec![]);
+    let mut arrivals: Vec<Email> = (240..243).map(|number| message(a, number, "Inbox", "Novita")).collect();
+    arrivals.extend((243..245).map(|number| Email { from_addr: "altri@x.test".into(), ..message(a, number, "Inbox", "Fattura") }));
+    h.sync(arrivals);
+    h.announced();
+    let workers = h.workers();
+    let busy = h.gateway.busy.lock().unwrap();
+    h.undo.commit_due(&workers).unwrap();
+    h.rules.enable(kept.id, kept.revision, false).unwrap();
+    drop(busy);
+    h.finish(&workers);
+    let numbers: Vec<u64> = h.applied().into_iter().map(|(number, _)| number).collect();
+    assert!(numbers.ends_with(&[243, 244]) && numbers.len() <= 3, "at most the one that was already going: {numbers:?}");
+    let mut told = h.announced();
+    told.sort();
+    assert_eq!(told, (240..243).filter(|number| !numbers.contains(number)).collect::<Vec<u64>>(), "they stay in sight");
+    let [off, on] = [kept.id, other.id].map(|id| h.entry(id).arrivals);
+    assert_eq!((off.done, off.cancelled, on.done), (numbers.len() - 2, 5 - numbers.len(), 2));
 }
 
 /// What the person does to a message is never undone by a rule that comes late, nor taken for an arrival.

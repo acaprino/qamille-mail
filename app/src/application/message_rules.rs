@@ -336,6 +336,11 @@ fn preview_changed() -> AppError {
     AppError::new("rule_preview_changed", "The messages or the rules changed after this preview. Look at the new one and confirm again.")
 }
 
+/// The person stopped the rule, or takes its change back, while this action waited for its turn: nothing is sent.
+pub(super) fn no_longer_wanted() -> AppError {
+    AppError::new("rule_stopped", "The rule no longer asks for this action")
+}
+
 /// The notifications that waited for a rule, one for each mailbox.
 pub(super) fn announce(messages: Announced) -> Vec<AppEvent> {
     let mut mailboxes: BTreeMap<u32, Vec<u64>> = BTreeMap::new();

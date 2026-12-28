@@ -1,5 +1,5 @@
 //! A Gmail mailbox that lives on the Gmail API alone (docs/specs/2026-12-27-gmail-api-design.md). What it cannot do it
-//! refuses: it never goes back to IMAP or SMTP by itself. No mailbox uses it outside the tests.
+//! refuses: it never goes back to IMAP or SMTP by itself.
 use super::{Call, GmailApi, can_go_later};
 use crate::application::{AppError, AppResult, indexing_ports::IndexSource, mailbox_ports::MailboxSource, ports::*};
 use crate::domain::outbox::{Accepted, ProviderCapabilities, RemoteDraft};

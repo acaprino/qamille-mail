@@ -57,6 +57,20 @@ fn main() {
     // A start for a mail link has the link first and nothing after it counts: a link passed unquoted
     // (`mailto:x" --worker "`) never picks one of these modes.
     let args = launch_args::effective(std::env::args().collect());
+    if args.get(1).is_some_and(|argument| argument == "--gmail-transport") {
+        let Ok(command) = qamille::infrastructure::providers::gmail::command::Command::parse(&args[2..]) else {
+            eprintln!("Qamille --gmail-transport <account-id> status | (api|imap|suspend) --confirm | probe [--send-to-self]");
+            std::process::exit(2);
+        };
+        match command.in_workspace() {
+            Ok(result) => println!("{result}"),
+            Err(error) => {
+                eprintln!("Gmail transport failed ({})", error.code);
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if args.get(1).is_some_and(|argument| argument == "--provider-report") {
         let Some(id) = args.get(2).and_then(|value| value.parse::<u32>().ok()).filter(|_| args.len() == 3) else {
             eprintln!("Qamille --provider-report <account-id>");

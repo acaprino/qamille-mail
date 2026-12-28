@@ -1,7 +1,7 @@
 //! Moves one mailbox from a way of reaching its provider to another, or stops it (docs/specs/2026-12-27-gmail-api-design.md,
 //! 8). One transaction changes who may write. Whoever asked something on the way before finds the mailbox moved, and what
 //! it brings is not written; an action that waits in the queue leaves on the new way. While something is on its way to the
-//! provider the mailbox stays where it is. The program does not call this yet: no mailbox moves outside the tests.
+//! provider the mailbox stays where it is. Only an explicit local command requests a move.
 use super::{MailService, lock_set};
 use crate::application::{AppError, AppResult, events::AppEvent, mailbox_ports::Start};
 use crate::domain::{

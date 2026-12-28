@@ -196,6 +196,10 @@ fn back_over_imap_every_message_is_found_again_and_an_uncertain_send_is_not_repe
         app.change(|store| store.outbox[0].status = DeliveryStatus::Sending);
         assert_eq!(app.mail.move_to(alba.id, Transport::Folders).unwrap_err().code, "mailbox_busy");
         app.change(|store| store.outbox[0].status = DeliveryStatus::Unknown);
+        let command = qamille::infrastructure::providers::gmail::command::Command::parse(&[
+            alba.id.to_string(), "imap".into(), "--confirm".into(),
+        ]).unwrap();
+        assert_eq!(command.run(app.context.clone()).unwrap_err().code, "mailbox_busy");
         app.mail.move_to(alba.id, Transport::Folders).unwrap();
         let own = app.account(&alba);
         assert_eq!((own.transport(), own.remote.generation, own.remote.cursor.as_str(), own.history.complete), (Transport::Folders, 2, "", false));
@@ -381,15 +385,17 @@ fn the_local_command_changes_one_google_login_and_sends_only_when_asked() {
             Command::parse(&args)?.run(app.context.clone())
         };
         for bad in ["", "all api --confirm", "0 api --confirm", "1 api", "1 imap", "1 api --confirm extra",
-            "1 probe --send-to-self extra", "1 test-to-self", "1 --mcp", "1 api --send-to-self"] {
+            "1 probe --send-to-self extra", "1 test-to-self", "1 --mcp", "1 api --send-to-self", "+1 status", "4294967296 status"] {
             assert!(Command::parse(&bad.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).is_err(), "{bad}");
         }
         assert_eq!(run(&alba, "status").unwrap(), "imap");
+        assert_eq!(run(&Account { id: u32::MAX, ..alba.clone() }, "api --confirm").unwrap_err().code, "not_found");
         for account in [&password, &pec] {
             assert_eq!(run(account, "api --confirm").unwrap_err().code, "unsupported_capability");
         }
         assert!(run(&alba, "probe --send-to-self").is_err());
         assert!(bench.requests().is_empty());
+        assert_eq!(run(&alba, "probe").unwrap(), "imap");
         assert_eq!(run(&alba, "api --confirm").unwrap(), "api");
         assert_eq!(run(&alba, "probe").unwrap(), "api");
         assert_eq!(run(&alba, "api --confirm").unwrap(), "api");
@@ -406,9 +412,35 @@ fn the_local_command_changes_one_google_login_and_sends_only_when_asked() {
         assert_eq!(writes(requests(&state)), ["drafts.create", "drafts.send"]);
         assert_eq!(run(&alba, "imap --confirm").unwrap(), "imap");
         assert_eq!(run(&alba, "status").unwrap(), "imap");
+        assert_eq!(run(&alba, "probe").unwrap(), "imap");
         assert_eq!(app.account(&alba).remote.generation, 2);
         for account in [&bice, &password, &pec] {
             assert_eq!(app.account(account).remote.generation, 0);
         }
+    });
+}
+
+#[test]
+fn the_local_command_refuses_partial_access_and_does_not_repeat_a_lost_send() {
+    use qamille::infrastructure::providers::gmail::command::Command;
+    alone("transfer::the_local_command_refuses_partial_access_and_does_not_repeat_a_lost_send", || {
+        let bench = Bench::new();
+        let alba = bench.person("alba", &["readonly"]);
+        let bice = over_api(bench.person("bice", &["modify"]));
+        let app = App::new(&bench, &[&alba, &bice]);
+        let run = |account: &Account, op: &str, flag: &str| {
+            Command::parse(&[account.id.to_string(), op.into(), flag.into()])?.run(app.context.clone())
+        };
+        assert_eq!(run(&alba, "api", "--confirm").unwrap_err().code, "gmail_permission_missing");
+        assert_eq!(app.account(&alba).remote.generation, 0);
+        bench.fail(&bice, "drafts.send", json!({"lost": true}));
+        assert!(run(&bice, "probe", "--send-to-self").is_err());
+        let state = bench.state();
+        assert_eq!(writes(requests(&state)), ["drafts.create", "drafts.send"]);
+        assert_eq!(state["outbox"].as_array().unwrap().len(), 1);
+        assert_eq!(run(&bice, "suspend", "--confirm").unwrap(), "suspended");
+        bench.state();
+        assert!(run(&bice, "probe", "--send-to-self").is_err());
+        assert!(bench.requests().is_empty());
     });
 }

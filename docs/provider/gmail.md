@@ -128,6 +128,10 @@ Qamille guarda i permessi che Google elenca insieme al token (`scope`) prima di 
 passare alle API solo con `gmail.modify` o con l'accesso completo, e solo se `getProfile` risponde con l'indirizzo
 dell'account.
 
+Il 28 dicembre 2026 abbiamo ricontrollato [i permessi di `getProfile`](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/getProfile).
+Anche `gmail.metadata` permette di leggere il profilo. Qamille controlla quindi il permesso di gestire la posta
+anche sul token rinnovato dopo un 401. Se manca l'elenco dei permessi, Qamille non avvia il passaggio né IMAP IDLE.
+
 ### Lotti HTTP
 
 Il [documento di discovery](https://gmail.googleapis.com/$discovery/rest?version=v1) (revisione 20261214) indica
@@ -183,6 +187,13 @@ Fonti: [errori della Gmail API](https://developers.google.com/workspace/gmail/ap
 documenta la forma esatta del tempo di attesa. Qamille legge sia l'intestazione `Retry-After` sia l'orario scritto
 nel messaggio, e con nessuno dei due usa le proprie attese. Una pausa è scritta su disco prima di qualunque altra
 richiesta e vale anche dopo un riavvio.
+
+Il 28 dicembre 2026 abbiamo ricontrollato [le risposte dei lotti](https://developers.google.com/workspace/gmail/api/guides/batch),
+[gli errori di Gmail](https://developers.google.com/workspace/gmail/api/guides/handle-errors) e
+[`Retry-After` in RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
+In un lotto Qamille conserva le risposte valide e registra separatamente le pause della casella e del progetto.
+Una parte riuscita non autorizza un altro rinnovo per la parte rifiutata. Un 503 con `Retry-After` lascia
+in pausa la casella anche dopo un riavvio. Se riguarda una scrittura, l'esito resta incerto.
 
 Il simulatore riproduce queste risposte, le unità per metodo e i limiti per casella e progetto. Le prove sono in
 [G01–G24](../playbook/gmail-api.md#prove-automatiche).

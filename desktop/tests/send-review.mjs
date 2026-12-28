@@ -92,6 +92,25 @@ try {
   await expect(inQuestion('Attach files')).toBeFocused();
   await inQuestion('Back to draft').click();
   await expect(question).toHaveCount(0);
+
+  // Answered with «Back to draft», that first draft stays in front: the other question comes when a third one takes its place.
+  await page.evaluate(() => { window.__previewCommandDelay = { queue_draft_action: 3000 }; });
+  await send.click();
+  await page.getByRole('button', { name: /^New message/ }).click();
+  await to.fill('sample@example.com');
+  await settled(to);
+  await text.fill('See attached');
+  await page.evaluate(() => { window.__previewCommandDelay = {}; });
+  await send.click();
+  await expect(front).toHaveText('See attached');
+  await expect(page.locator('.composer-dock [role="tab"]').first()).toHaveAttribute('title', /A question before the send$/);
+  await inQuestion('Back to draft').click();
+  await expect(question).toHaveCount(0);
+  await page.getByRole('button', { name: /^New message/ }).click();
+  await expect(front).toContainText('Please find attached the contract');
+  await expect(inQuestion('Attach files')).toBeFocused();
+  await inQuestion('Back to draft').click();
+  await expect(question).toHaveCount(0);
   assert.deepEqual(errors, []);
   console.log('PASS one question before a send, its corrections, and one queued message');
 } finally {

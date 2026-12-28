@@ -166,10 +166,11 @@ export default function ComposerDock(props: ComposerDockProps) {
     const current = latest.current.activeId;
     if (current === null || !states[current]?.asking) select(id);
   }
-  const waiting = activeId === null ? drafts.find((draft) => states[draft.id]?.asking)?.id : undefined;
   useEffect(() => {
-    if (waiting !== undefined) select(waiting);
-  }, [waiting]);
+    if (activeId !== null && states[activeId]?.asking) return;
+    const waiting = drafts.find((draft) => states[draft.id]?.asking);
+    if (waiting) select(waiting.id);
+  }, [activeId]);
   const tabItems: DraftTab[] = drafts.map((draft) => {
     const state = states[draft.id];
     return {
@@ -205,6 +206,12 @@ export default function ComposerDock(props: ComposerDockProps) {
             'Wait for the current draft operation to finish before closing.',
           ),
         );
+        return false;
+      }
+      // A question that nobody has seen yet: that message has not left.
+      const unseen = now().find((draft) => draft.id !== latest.current.activeId && states[draft.id]?.asking);
+      if (unseen) {
+        setActiveId(unseen.id);
         return false;
       }
       setWindowClosing(true);

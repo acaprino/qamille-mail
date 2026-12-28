@@ -1212,7 +1212,7 @@ fn a_deliberate_return_to_imap_requests_full_access_even_after_an_app_password()
         old.remote.keep_folders = true;
         Ok(())
     }).unwrap();
-    service.connect_password("Lavoro", email, "app-password").unwrap();
+    service.connect_password("Lavoro", email, &"a".repeat(16)).unwrap();
     assert_eq!(service.connect_google(email).unwrap().account_id, id);
     assert_eq!(*identity.hints.lock().unwrap(), ["", "imap:new-user@example.com"]);
     let saved = ctx.read().unwrap();
@@ -1229,7 +1229,8 @@ fn an_uncertain_send_keeps_the_working_credential_until_the_switch_can_commit() 
     let identity = Arc::new(LegacyGoogleIdentity { calls: Mutex::new(Vec::new()), hints: Mutex::new(Vec::new()), cancels: Mutex::new(0) });
     let service = AccountService::new(ctx.clone(), identity);
     let email = "new-user@example.com";
-    let id = service.connect_password("Lavoro", email, "app-password").unwrap().account_id;
+    let original = "b".repeat(16);
+    let id = service.connect_password("Lavoro", email, &original).unwrap().account_id;
     let drafts = DraftService::new(ctx.clone());
     let mut draft = drafts.create(Some(id), None, false).unwrap();
     draft.to = "recipient@example.invalid".into();
@@ -1241,7 +1242,7 @@ fn an_uncertain_send_keeps_the_working_credential_until_the_switch_can_commit() 
         Ok(())
     }).unwrap();
     assert_eq!(service.connect_google(email).unwrap_err().code, "mailbox_busy");
-    assert_eq!(ctx.secrets.get(&account_key(email)).unwrap(), "app-password");
+    assert_eq!(ctx.secrets.get(&account_key(email)).unwrap(), original);
     assert!(!ctx.read().unwrap().account(id).unwrap().has_google_login());
 }
 

@@ -9,26 +9,7 @@ use crate::domain::{
 };
 use std::sync::{Arc, Mutex};
 
-pub fn addresses(s: &str) -> Vec<String> {
-    let (mut quoted, mut escaped, mut angle) = (false, false, false);
-    s.split(|ch| {
-        if escaped {
-            escaped = false;
-        } else if quoted && ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            quoted = !quoted;
-        } else if !quoted {
-            match ch {
-                '<' => angle = true,
-                '>' => angle = false,
-                ',' | ';' if !angle => return true,
-                _ => {}
-            }
-        }
-        false
-    }).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
-}
+pub use crate::domain::mail_identity::addresses;
 
 /// The worker rechecks the exact version the compose window approved, under the write lock.
 /// Entries from older versions without a revision require a fresh user confirmation.

@@ -354,11 +354,20 @@ fn pu13_a_rule_is_checked_each_time_it_is_kept() {
     assert_eq!(refusal(rule(99, vec![from_supplier()], label())), "The mailbox of this rule is no longer connected. Choose another one.");
     assert!(h.rules.list().unwrap().is_empty());
 
-    // An address pasted with its name is the same address.
-    for written in [format!(" {SUPPLIER} "), format!("Fornitore <{SUPPLIER}>"), format!("\"Rossi, Ada\"<{SUPPLIER}> ")] {
+    // An address pasted with its name, or with what separates it from the next, is the same address. Two are not one.
+    for written in [
+        format!(" {SUPPLIER} "),
+        format!("Fornitore <{SUPPLIER}>"),
+        format!("\"Rossi, Ada\"<{SUPPLIER}> "),
+        format!("Rossi, Ada <{SUPPLIER}>; "),
+        format!("{SUPPLIER},"),
+    ] {
         let kept = h.rules.save(rule(a, vec![Condition::From { value: written.clone() }], label())).unwrap();
         assert_eq!(kept.conditions, [from_supplier()], "{written}");
         h.rules.delete(kept.id, kept.revision).unwrap();
+    }
+    for written in [format!("Ada <ada@a.test>, Fornitore <{SUPPLIER}>"), format!("ada@a.test; Fornitore <{SUPPLIER}>"), format!("ada@a.test,{SUPPLIER}"), format!("Ada<ada@a.test>;<{SUPPLIER}>")] {
+        assert_eq!(refusal(rule(a, vec![Condition::To { value: written.clone() }], label())), "Write the whole address, such as name@example.com", "{written}");
     }
 
     // Two editors open on the same rule: the second one is told, and nothing is lost.

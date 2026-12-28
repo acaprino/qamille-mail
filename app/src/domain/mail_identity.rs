@@ -115,6 +115,28 @@ pub fn members_revision<'a>(members: impl IntoIterator<Item = &'a Email>) -> Str
     format!("{:016x}", hash.finish())
 }
 
+/// The recipients of a line: a comma or a semicolon outside quotes and angle brackets ends one.
+pub fn addresses(s: &str) -> Vec<String> {
+    let (mut quoted, mut escaped, mut angle) = (false, false, false);
+    s.split(|ch| {
+        if escaped {
+            escaped = false;
+        } else if quoted && ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            quoted = !quoted;
+        } else if !quoted {
+            match ch {
+                '<' => angle = true,
+                '>' => angle = false,
+                ',' | ';' if !angle => return true,
+                _ => {}
+            }
+        }
+        false
+    }).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
+}
+
 /// A recipient as a draft holds it: an address, or `name <address>` where the name may contain any
 /// character. One grammar for checking, sending, and recognising a sent message.
 pub fn parse_recipient(text: &str) -> Result<lettre::message::Mailbox, String> {

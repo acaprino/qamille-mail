@@ -4,6 +4,7 @@
 //! a decision that has to change a message owns a row of it (`RuleDecision::undo_id`).
 use super::{
     emails::{Parts, SharedEmail, Unreadable, Which},
+    mail_identity::addresses,
     model::{Email, Store},
     pec::{self, PecKind},
     search::{Truth, normalized_contains, normalized_text},
@@ -149,11 +150,19 @@ pub struct Rule {
     pub seen_id: u64,
 }
 impl Rule {
-    /// The spaces around what the person wrote mean nothing, nor does the name beside an address.
+    /// The spaces around what the person wrote mean nothing, nor does the name beside an address or the comma after it.
+    /// Several addresses stay as they are, to be refused (`problem`).
     pub fn trim(&mut self) {
         for condition in &mut self.conditions {
             match condition {
-                Condition::From { value } | Condition::To { value } => *value = bare(value).to_owned(),
+                Condition::From { value } | Condition::To { value } => {
+                    // A name written without quotes may have a comma of its own.
+                    let written: Vec<String> = addresses(value).into_iter().filter(|one| one.contains('@')).collect();
+                    *value = match written.as_slice() {
+                        [one] => bare(one).to_owned(),
+                        _ => value.trim().to_owned(),
+                    };
+                }
                 Condition::Subject { value } | Condition::AttachmentName { value } => *value = value.trim().to_owned(),
                 Condition::Attachment => {}
             }
@@ -179,11 +188,11 @@ impl Rule {
         if self.conditions.iter().any(|condition| condition.value().is_some_and(str::is_empty)) {
             return Some("Complete every condition");
         }
-        let addresses = self.conditions.iter().filter_map(|condition| match condition {
+        let mut written = self.conditions.iter().filter_map(|condition| match condition {
             Condition::From { value } | Condition::To { value } => Some(value.trim()),
             _ => None,
         });
-        if addresses.into_iter().any(|address| address.contains(char::is_whitespace) || !address.contains('@')) {
+        if written.any(|address| address.contains(|ch: char| ch.is_whitespace() || "<>,;".contains(ch)) || !address.contains('@')) {
             return Some("Write the whole address, such as name@example.com");
         }
         match &self.action {

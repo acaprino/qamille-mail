@@ -265,7 +265,7 @@ impl RuleService {
         let (count, account_id) = self.change(|store, now_ms| {
             let announced = message_rule::take_back(store, id, run, now_ms);
             let undoing: Vec<&RuleDecision> = store.rule_decisions.iter()
-                .filter(|decision| decision.of(id, run) && decision.state.undoing()).collect();
+                .filter(|decision| decision.of(id, run) && decision.taking_back()).collect();
             Ok(((undoing.len(), undoing.first().map(|decision| decision.account_id)), announced))
         })?;
         if let Some(account_id) = account_id {
@@ -320,7 +320,7 @@ fn order_of(store: &Store) -> Vec<(u64, u64)> {
 }
 /// Stops what a rule had still to start; what is being taken back goes on.
 fn halt(store: &mut Store, id: u64, now_ms: i64) -> Announced {
-    message_rule::stop(store, now_ms, |decision| decision.rule_id == id && !decision.state.undoing())
+    message_rule::stop(store, now_ms, |decision| decision.rule_id == id && !decision.taking_back())
 }
 fn busy(store: &Store, id: u64) -> bool {
     message_rule::last_run(store, id).is_some_and(|run| message_rule::tally(store, id, run).pending > 0)

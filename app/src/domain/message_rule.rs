@@ -29,9 +29,11 @@ const KEEP_SECS: i64 = 90 * 86_400;
 const RUNNING: usize = 5;
 /// Up to so many messages with a decision are read one by one. For more, a glance at the whole mailbox costs less.
 const FEW: usize = 4_000;
-/// In place of the revision of the rule, which is never this one: the person stopped it. What the provider was doing
-/// then, and what nobody saw the end of, is not asked again.
+/// In place of the revision of the rule, which is never one of these two: the person stopped it. What the provider was
+/// doing then, and what nobody saw the end of, is not asked again.
 const STOPPED: u64 = 0;
+/// The person takes the change back, also one that only later turns out to have happened.
+const TAKEN_BACK: u64 = u64::MAX;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -337,8 +339,7 @@ impl DecisionState {
     fn over(self) -> bool {
         matches!(self, Self::Done | Self::Already | Self::Failed | Self::Cancelled | Self::Undone)
     }
-    /// The change is being taken back: switching the rule off does not stop that.
-    pub fn undoing(self) -> bool {
+    fn undoing(self) -> bool {
         matches!(self, Self::UndoPlanned | Self::Undoing)
     }
 }
@@ -351,7 +352,7 @@ pub struct RuleDecision {
     pub email_id: u64,
     pub run: u64,
     pub rule_id: u64,
-    /// That of the rule when it decided, or `STOPPED`.
+    /// That of the rule when it decided, `STOPPED` or `TAKEN_BACK`.
     pub revision: u64,
     pub action: RuleAction,
     pub state: DecisionState,
@@ -369,9 +370,14 @@ impl RuleDecision {
     pub fn unseen(&self) -> bool {
         self.state == DecisionState::Uncertain || (self.state == DecisionState::Cancelled && self.revision == STOPPED && self.error.is_some())
     }
-    /// Stopped since the provider has it: should it not be done, it is not asked again.
+    /// The change is being taken back, or will be if it turns out to have happened: switching the rule off does not stop
+    /// that.
+    pub fn taking_back(&self) -> bool {
+        self.state.undoing() || (self.revision == TAKEN_BACK && matches!(self.state, DecisionState::Queued | DecisionState::Uncertain))
+    }
+    /// Stopped or taken back since the provider has it: should it not be done, it is not asked again.
     fn unwanted(&self) -> bool {
-        self.revision == STOPPED
+        self.revision == STOPPED || (self.revision == TAKEN_BACK && !self.state.undoing())
     }
     /// Whether it is one of those the person sees together: about the arrivals (`run` 0) or, whichever application did
     /// it, about earlier mail.
@@ -600,7 +606,8 @@ pub enum Outcome<'a> {
 /// The messages whose notification waited for a rule and is due now, each with its mailbox.
 pub type Announced = Vec<(u32, u64)>;
 /// Records the outcome of the rows `ids` that belong to a rule, and answers the decisions it changed.
-/// The rows leave the queue here, but for those the queue tries again.
+/// The rows leave the queue here, but for those the queue tries again. When they were `Applied` the messages have to be
+/// already as the action leaves them.
 pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> (Vec<RuleDecision>, Announced) {
     let mut settled = Vec::new();
     let mut announced = Vec::new();
@@ -611,9 +618,11 @@ pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> 
             continue;
         }
         let undoing = decision.state == DecisionState::Undoing;
+        let taken_back = decision.revision == TAKEN_BACK;
         let again = matches!(outcome, Outcome::Retrying(_)) && !decision.unwanted();
         let (state, error) = match outcome {
-            Outcome::Applied => (if undoing { DecisionState::Undone } else { DecisionState::Done }, None),
+            Outcome::Applied if undoing => (DecisionState::Undone, None),
+            Outcome::Applied => (if taken_back { DecisionState::UndoPlanned } else { DecisionState::Done }, None),
             Outcome::Retrying(text) if again => (decision.state, text),
             Outcome::Retrying(_) => (if undoing { DecisionState::Done } else { DecisionState::Cancelled }, None),
             // The change may still be there, and can be taken back again: `moot` looks at the message first.
@@ -661,9 +670,7 @@ pub fn stop(store: &mut Store, now_ms: i64, chosen: impl Fn(&RuleDecision) -> bo
             DecisionState::UndoPlanned | DecisionState::Undoing => DecisionState::Done,
             _ => continue,
         };
-        if !decision.state.undoing() {
-            decision.revision = STOPPED;
-        }
+        decision.revision = STOPPED;
         if let Some(undo_id) = decision.undo_id {
             if !waiting.contains(&undo_id) {
                 continue;
@@ -731,6 +738,15 @@ pub fn retry(store: &mut Store, rule: &Rule, run: u64, now_ms: i64) {
 pub fn take_back(store: &mut Store, rule_id: u64, run: u64, now_ms: i64) -> Announced {
     let of_run = |decision: &RuleDecision| decision.of(rule_id, run);
     let announced = stop(store, now_ms, of_run);
+    // What the provider is doing, and what nobody saw the end of, is taken back when it turns out done.
+    for decision in store.rule_decisions.iter_mut().filter(|decision| of_run(decision)) {
+        if decision.unseen() {
+            decision.state = DecisionState::Uncertain;
+        } else if decision.undo_id.is_none() {
+            continue;
+        }
+        decision.revision = TAKEN_BACK;
+    }
     let changed = |at: &usize| of_run(&store.rule_decisions[*at]) && store.rule_decisions[*at].state == DecisionState::Done;
     let changed: Vec<usize> = (0..store.rule_decisions.len()).filter(changed).collect();
     // Here, and not when its turn comes: the person is told how many there are.
@@ -741,6 +757,7 @@ pub fn take_back(store: &mut Store, rule_id: u64, run: u64, now_ms: i64) -> Anno
             let decision = &mut store.rule_decisions[*at];
             let shown = emails.get(&decision.email_id).is_some_and(|email| decision.action.shows(email));
             decision.state = if shown { DecisionState::UndoPlanned } else { DecisionState::Undone };
+            decision.revision = TAKEN_BACK;
         }
     }
     feed(store, now_ms);
@@ -888,7 +905,7 @@ fn reconcile(store: &mut Store, account_id: u32) {
         let Some(email) = heads(store, &[decision.email_id]).remove(&decision.email_id) else { continue };
         let asks = |rule: &Rule| rule.id == decision.rule_id && rule.enabled && rule.revision == decision.revision;
         let state = if decision.action.done(&email) {
-            DecisionState::Done
+            if decision.revision == TAKEN_BACK { DecisionState::UndoPlanned } else { DecisionState::Done }
         } else if decision.state == DecisionState::Uncertain && store.rules.iter().any(asks) {
             // The same label, read mark or archiving asked twice changes nothing more. Whether this sync listed the message
             // says nothing: the list of the Inbox holds the newest ones only.

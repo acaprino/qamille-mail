@@ -2093,6 +2093,9 @@ impl MailService {
         let now_ms = self.context.clock.now_ms();
         // Only the message acted on changes (and the queue): no copy of the mailbox.
         let committed = self.context.update_with_events(|current| {
+            for (action, value) in &plan.commands {
+                actions::apply_at(current, plan.id, action, value.as_deref(), plan.now, &plan.time_zone, &plan.locale).map_err(AppError::validation)?;
+            }
             let (ruled, _) = message_rule::settle(current, &plan.pending_ids, message_rule::Outcome::Applied, now_ms);
             // The queue rows this commit consumes leave the UI first, then the
             // message it changed and the counters follow (ADR-0007 decision 5).
@@ -2102,9 +2105,6 @@ impl MailService {
                 .filter(|a| plan.pending_ids.contains(&a.id))
                 .map(|a| AppEvent::UndoRemoved { id: a.id })
                 .collect();
-            for (action, value) in &plan.commands {
-                actions::apply_at(current, plan.id, action, value.as_deref(), plan.now, &plan.time_zone, &plan.locale).map_err(AppError::validation)?;
-            }
             current
                 .undo_actions
                 .retain(|a| !plan.pending_ids.contains(&a.id));

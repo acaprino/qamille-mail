@@ -379,7 +379,6 @@ impl MailService {
         let now_ms = self.context.clock.now_ms();
         let pending: Vec<u64> = done.iter().flat_map(|step| &step.act.pending_ids).copied().collect();
         let ruled = self.context.update_with_events(|store| {
-            let (ruled, _) = message_rule::settle(store, &pending, message_rule::Outcome::Applied, now_ms);
             let over: HashSet<u64> = pending.iter().copied().collect();
             let mut events: Vec<AppEvent> = store.undo_actions.iter().filter(|row| over.contains(&row.id)).map(|row| AppEvent::UndoRemoved { id: row.id }).collect();
             store.undo_actions.retain(|row| !over.contains(&row.id));
@@ -422,6 +421,7 @@ impl MailService {
                 own.remote = remote;
             }
             events.extend([AppEvent::EmailChanged { account_id, ids }, AppEvent::CountsChanged { account_id }]);
+            let (ruled, _) = message_rule::settle(store, &pending, message_rule::Outcome::Applied, now_ms);
             if !ruled.is_empty() {
                 events.push(AppEvent::RulesChanged);
             }

@@ -696,6 +696,56 @@ fn pu14_a_refusal_that_comes_after_a_change_is_not_tried_again() {
     assert!(h.applied().is_empty());
 }
 
+/// «Annulla» while the rule is still being applied: also what the provider had at that moment goes back, and switching
+/// the rule off right after does not stop that.
+#[test]
+fn pu14_undoing_reaches_what_the_provider_was_doing() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.seed((480..492).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    let preview = h.rules.preview(kept.clone()).unwrap();
+    h.rules.apply(preview.token).unwrap();
+    h.undo.process_due().unwrap();
+    let run = h.entry(kept.id).run.unwrap();
+    assert!(run.done > 0 && run.pending > 1, "{run:?}");
+    let id = kept.id;
+    h.meanwhile(move |rules| {
+        assert_eq!(rules.take_back(kept.id, run.run).unwrap(), run.done + 1);
+        rules.enable(kept.id, kept.revision, false).unwrap();
+    });
+    h.work();
+    let end = h.entry(id).run.unwrap();
+    assert_eq!((end.done, end.undone, end.cancelled, end.pending), (0, run.done + 1, run.pending - 1, 0));
+    assert!((480..492).all(|number| h.stored(number).folder == "Inbox"));
+    assert_eq!(h.applied().len(), 2 * (run.done + 1), "there and back, and nothing else");
+}
+
+/// The same when the provider had one whose end nobody saw. What the person does by hand meanwhile stays.
+#[test]
+fn pu14_undoing_reaches_an_action_whose_end_nobody_saw() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.seed((493..496).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    (494..496).for_each(|number| h.refuse(number, LOST));
+    let preview = h.rules.preview(kept.clone()).unwrap();
+    h.rules.apply(preview.token).unwrap();
+    h.work();
+    h.recover();
+    let run = h.entry(kept.id).run.unwrap().run;
+    assert_eq!(h.rules.take_back(kept.id, run).unwrap(), 3);
+    h.undo.queue_mail(h.stored(495).id, "archive".into(), None).unwrap();
+    h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    h.work();
+    // The provider had archived it.
+    h.sync(vec![message(a, 493, "Inbox", "Preventivo"), message(a, 494, "Archive", "Preventivo")]);
+    h.work();
+    assert_eq!([493, 494, 495].map(|number| h.stored(number).folder), ["Inbox", "Inbox", "Archive"]);
+    let run = h.entry(kept.id).run.unwrap();
+    assert_eq!((run.undone, run.cancelled, run.pending), (2, 1, 0));
+}
+
 /// A mailbox has few places in the queue: those of an application that is stopped go to the next one.
 #[test]
 fn pu14_stopping_an_application_leaves_its_places_to_the_next() {

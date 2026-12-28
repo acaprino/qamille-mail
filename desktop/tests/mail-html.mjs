@@ -374,8 +374,8 @@ try {
     [12, `<table>${thousand((i) => `<tr><td><font color="#${100_000 + i}">12,50</font></td><td><b id="r${i}">Row</b></td></tr>`)}</table>`]);
   await page.getByText('Photos from the trip', { exact: true }).first().click();
   await expect(frame.locator('font')).toHaveCount(1000);
-  // Nor does a log of 2 MB in one piece.
-  await page.evaluate((id) => window.__previewEdit(id, { body_html: `<pre id="log">${'12:00 the job finished\n'.repeat(87_000)}</pre>` }), 5);
+  // Nor does a log of 3 MB in one piece.
+  await page.evaluate((id) => window.__previewEdit(id, { body_html: `<pre id="log">${'12:00 the job finished\n'.repeat(130_000)}</pre>` }), 5);
   await page.getByText('Dinner on Saturday?', { exact: true }).first().click();
   await expect(frame.locator('#log')).toHaveCount(1);
   // One tag of 24 MB, on which an expression gives up: whatever is shown, the window is still there.

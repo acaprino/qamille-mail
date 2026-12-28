@@ -1,5 +1,7 @@
 # Leggere, scrivere e organizzare la posta
 
+[Limiti noti e verifiche ancora aperte](known-limits.md)
+
 [Precaricamento](#1-passare-da-un-messaggio-allaltro) · [Allegati](#2-controllare-gli-allegati) · [Oggetto](#3-inviare-senza-oggetto) · [Ricerche](#4-salvare-una-ricerca) · [Regole](#5-creare-una-regola-da-un-messaggio) · [Immagini](#6-bloccare-le-immagini-remote) · [Link](#7-aprire-e-copiare-un-link) · [Originale](#8-leggere-le-intestazioni-e-il-sorgente)
 
 ## 1. Passare da un messaggio all'altro

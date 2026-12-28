@@ -72,6 +72,14 @@ test('PU11 the editor goes from a period to its dates and back', () => {
   assert.deepEqual([today.query, today.period], ['fattura', 'today']);
 });
 
+test('PU11 the editor leaves a date of the person where it was typed', () => {
+  const typed = kept({ query: 'fattura before:2026-12-25' });
+  const beside = withPeriod(typed, 'week', TODAY);
+  assert.deepEqual(beside, { ...typed, period: 'week' }, 'the backend refuses the two together and says why');
+  assert.deepEqual(withPeriod(beside, 'month', TODAY), { ...typed, period: 'month' });
+  assert.deepEqual(withPeriod(beside, '', TODAY), typed, 'without a period the date typed is the one that applies');
+});
+
 test('a kept search is the one open while the list asks for the same', () => {
   const search = kept({ query: 'fattura', period: 'yesterday', accounts: [2], sort: 'relevance' });
   const shown = { query: 'fattura on:2026-12-26', accountId: 2, sort: 'relevance' };

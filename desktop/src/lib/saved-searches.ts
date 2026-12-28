@@ -12,9 +12,16 @@ export const PERIODS: Exclude<SavedPeriod, ''>[] = ['today', 'yesterday', 'week'
 const dated = (query: string, when: string, today: string) => withSearchDates(query, { when, day: '', end: '', radius: '' }, today);
 const sameParts = (a: string, b: string) => queryParts(a).sort().join(' ') === queryParts(b).sort().join(' ');
 
-/** The kept search with another period: '' puts the dates of the period it had into the text, where they stay fixed. */
+/**
+ * The kept search with another period: '' puts the dates of the period it had into the text, where they stay fixed. A date
+ * of the person's own stays where it was typed: beside a period the backend refuses it and says why.
+ */
 export function withPeriod(search: SavedSearch, period: SavedPeriod, today: string): SavedSearch {
-  return { ...search, period, query: dated(search.query, period ? 'none' : search.period || 'query', today) };
+  const undated = dated(search.query, 'none', today);
+  const typed = !sameParts(undated, search.query)
+    && !(period && PERIODS.some((when) => sameParts(dated(undated, when, today), search.query)));
+  const query = typed ? search.query : period ? undated : dated(search.query, search.period || 'query', today);
+  return { ...search, period, query };
 }
 
 /**

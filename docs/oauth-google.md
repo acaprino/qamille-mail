@@ -24,6 +24,8 @@ vedi il [piano Gmail](superpowers/plans/2026-12-27-gmail-api.md#punto-di-partenz
 Qamille controlla i permessi del token e confronta l'indirizzo restituito da `getProfile` con quello della casella.
 La prima sincronizzazione dopo l'aggiornamento riusa le credenziali locali per ogni casella idonea.
 La sospensione e la scelta esplicita di IMAP impediscono il passaggio automatico.
+Solo **Ricollega** su una casella mantenuta esplicitamente su IMAP richiede di nuovo
+`https://mail.google.com/`. Un consenso del calendario o della rubrica non sostituisce quel token.
 
 | Messaggio in Qamille | Causa | Rimedio |
 | --- | --- | --- |

@@ -138,6 +138,10 @@ dell'account.
 Il 28 dicembre 2026 abbiamo ricontrollato [i permessi di `getProfile`](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/getProfile).
 Anche `gmail.metadata` permette di leggere il profilo. Qamille controlla quindi il permesso di gestire la posta
 anche sul token rinnovato dopo un 401. Se manca l'elenco dei permessi, Qamille non avvia il passaggio né IMAP IDLE.
+Se il progetto o il dominio rifiuta l'API e il token permette ancora IMAP, l'app mostra il motivo e continua
+la sincronizzazione esistente. Riprova il passaggio dopo un riavvio o un aggiornamento delle credenziali.
+Un rifiuto della sola IMAP con Gmail API funzionante comporta una nuova verifica del profilo e la lettura
+della posta in arrivo via API.
 
 ### Lotti HTTP
 

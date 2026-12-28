@@ -326,6 +326,7 @@ fn a_limit_shrinks_the_batch_and_every_message_still_comes() {
     let bench = Bench::new();
     let account = bench.person("alba", &["modify"]);
     let ids = bench.archive(&account, 100);
+    bench.manual_time();
     bench.fail(&account, "messages.get", json!({"error": "userQuota"}));
     let found = headers(&bench.api(), &bench.background(&account), &ids).unwrap();
     assert!(ids.iter().zip(&found).all(|(id, message)| message.as_ref().is_some_and(|message| message["id"] == id.as_str())));
@@ -333,7 +334,8 @@ fn a_limit_shrinks_the_batch_and_every_message_still_comes() {
     // One part came back: 24 are good and are not asked again.
     assert_eq!(requests.len(), 101);
     assert_eq!(batches(&requests), [25, 12, 12, 12, 12, 15, 13]);
-    assert!((1000..3000).contains(&bench.waited()));
+    let waited = bench.waited();
+    assert!((1000..2000).contains(&waited), "first quota pause: {waited} ms");
 }
 
 #[test]

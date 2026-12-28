@@ -50,7 +50,7 @@ pub struct AccountService {
     retire_mailbox: MailboxRetirement,
 }
 fn gmail_account<'a>(store: &'a Store, email: &str) -> Option<&'a Account> {
-    store.accounts.iter().find(|old| old.resolved_provider_id() == "gmail" && old.email.eq_ignore_ascii_case(email.trim()))
+    store.accounts.iter().find(|old| old.is_gmail() && old.email.eq_ignore_ascii_case(email.trim()))
 }
 
 impl AccountService {

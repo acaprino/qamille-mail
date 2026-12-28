@@ -464,8 +464,11 @@ impl Account {
     pub fn is_real(&self) -> bool {
         self.resolved_provider_id() != "sample"
     }
+    pub fn is_gmail(&self) -> bool {
+        self.resolved_provider_id() == "gmail"
+    }
     pub fn has_google_login(&self) -> bool {
-        self.resolved_provider_id() == "gmail" && !self.oauth_client_id.is_empty()
+        self.is_gmail() && !self.oauth_client_id.is_empty()
     }
     /// Who reads and changes this mailbox now. An app password opens folders only, whatever was chosen before it.
     pub fn transport(&self) -> super::remote_sync::Transport {

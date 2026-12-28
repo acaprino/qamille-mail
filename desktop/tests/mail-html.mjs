@@ -319,6 +319,10 @@ try {
     [4, `<p>${Array.from({ length: 1000 }, (_, i) => `<font color="#${i}">`).join('')}</p>${'<p>x'.repeat(1000)}`, 'The words of the message.']);
   await page.getByText('Design review moved to 3 pm', { exact: true }).first().click();
   await expect(page.locator('article.message-body')).toHaveText('The words of the message.');
+  // One tag of 24 MB, on which an expression gives up: whatever is shown, the window is still there.
+  await page.evaluate((id) => window.__previewEdit(id, { body_html: `<b${' a'.repeat(12_000_000)}` }), 13);
+  await page.getByText('Your flight to Berlin is confirmed', { exact: true }).first().click();
+  await expect(page.getByRole('heading', { name: 'Your flight to Berlin is confirmed' })).toBeVisible();
 
   // A large picture named in many places fills only the first ones: each of them costs the window its whole address.
   await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }), [7, '<img src="cid:grande@studio" alt="">'.repeat(40)]);

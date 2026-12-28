@@ -53,14 +53,26 @@ function tangled(html: string): boolean {
   return false;
 }
 
+type MessageDocument = { srcDoc: string; blocked: boolean };
+
+/** The document of a received message (`wrap`), or `null` for one that would stop the window. */
+export function messageDocument(html: string, dark: boolean, remote: RemoteContent): MessageDocument | null {
+  try {
+    return tangled(html) ? null : wrap(html, dark, remote);
+  } catch (error) {
+    // An expression may give up on a tag or a style of a few megabytes, and an error while drawing empties the whole window.
+    console.warn('Message shown as text only', error);
+    return null;
+  }
+}
+
 /**
  * Sanitize received HTML and wrap it as the complete document of a sandboxed `srcdoc` frame.
  * Scripts never run: the frame has no `allow-scripts`, and the policy below allows
  * no script source. `remote` says what the frame may ask of the web; the parsers used here make a document without a
- * window, which asks for nothing. `blocked`: a remote picture was kept out. `null` for a message that would stop the window.
+ * window, which asks for nothing. `blocked`: a remote picture was kept out.
  */
-export function messageDocument(html: string, dark: boolean, remote: RemoteContent): { srcDoc: string; blocked: boolean } | null {
-  if (tangled(html)) return null;
+function wrap(html: string, dark: boolean, remote: RemoteContent): MessageDocument {
   const clean = DOMPurify.sanitize(html, {
     WHOLE_DOCUMENT: true,
     // `title`: in a drawing it is the tooltip, which says where a link leads (MessageHtml.tsx).

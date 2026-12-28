@@ -12,8 +12,8 @@ const REMOTE = /^[\x00-\x20]*(?:https?:|[\\/]{2})/i;
 // (`a[href^="https://"]`) and a comment ask for nothing.
 const LOCAL_OR_REMOTE =
   /("\s*data:[^"]*"?|'\s*data:[^']*'?|\(\s*data:[^)]*|(?<=^|[\s,])data:[\w.+/;=-]*,\S*|\[[^\][{}]*\]|\/\*[^]*?(?:\*\/|$))|(?:https?:|\/\/)[^\s"'()<>,;]+/gi;
-// Rules whose address is not a picture's.
-const NOT_PICTURES = /@import[^;]*;?|@font-face\s*\{[^}]*\}?/gi;
+// Rules whose address is not a picture's, and the comments first: one may name such a rule.
+const NOT_PICTURES = /\/\*[^]*?(?:\*\/|$)|@import[^;]*;?|@font-face\s*\{[^}]*\}?/gi;
 
 // The URL parser drops a tab or a line break wherever it stands.
 export const isRemote = (address: string) => REMOTE.test(address.replace(/[\t\n\r]/g, ''));

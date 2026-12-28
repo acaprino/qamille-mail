@@ -16,6 +16,9 @@ test('PU16 no address of the web stays in the style, and a picture among them is
     'td{background:url( "//a.example/x.png" )}',
     "td{background-image:image-set('https://a.example/x.png' 1x, 'https://a.example/y.png' 2x)}",
     '@font-face{font-family:F;src:url(https://a.example/f.woff2)} p{list-style:url(http://a.example/x.png)}',
+    // A comment that names a rule without a picture
+    '/* Gmail ignores @import */ p{margin:0} td{background:url(https://a.example/x.png)}',
+    '/* @font-face { for Outlook */ td{background:url(https://a.example/x.png)}',
   ]) {
     const blocked = blockCss(css);
     assert.ok(!/a\.example/.test(blocked.css), blocked.css);

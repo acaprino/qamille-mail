@@ -27,16 +27,21 @@ const PROMISES: [&str; 4] = [
     "^ attached|enclosed is|are|you|please|the|a|my|our",
 ];
 /// Words that promise a file unless they speak of one that somebody else sends (`OF_OTHERS`).
-const LIKELY_PROMISES: [&str; 12] = [
+const LIKELY_PROMISES: [&str; 11] = [
     // Italian
     "in allegato", "INVIO .. ALLEGATO", "VEDI|vedere|vedasi * ALLEGATO", "è|sono ALLEGATO", "come da .. ALLEGATO",
     "VEDI * <file>",
     // English
-    "find .. attached|enclosed", "see|review|check|open|read the attached|enclosed", "see attached|enclosed",
-    "is|are attached|enclosed", "see * <file>", "here is|are|s * <file>",
+    "find .. attached|enclosed", "see attached|enclosed", "is|are attached|enclosed", "see * <file>",
+    "here is|are|s * <file>",
 ];
 /// «Fammi sapere se la bozza in allegato va bene»: the question is about the file, not whether there is one.
 const ABOUT_THE_FILE: &str = "se IL .. in allegato";
+/// Asks to look at the file, unless it is the author who does: «I have read the attached file».
+const LOOK_AT_IT: &str = "see|review|check|open|read the attached|enclosed";
+const AUTHOR: &str = "i we";
+/// «I need you to review the attached contract».
+const READER: &str = "you";
 /// They say there is none when they stand in a promise or in the four words before it.
 const DENIALS: &str = "non né nessun nessuno nessuna senza no not t cannot never nothing without";
 /// They say that it is not there yet, or not for sure, in the same places.
@@ -197,6 +202,9 @@ fn promises_file(text: &str) -> bool {
             || says(sentence, &PROMISES, |near, _| has(near, &[DENIALS, CONDITIONS]))
             || says(sentence, &LIKELY_PROMISES, |near, _| has(near, &[DENIALS, CONDITIONS, OF_OTHERS]))
             || says(sentence, &[ABOUT_THE_FILE], |near, at| has(&near[at..], &[DENIALS, OF_OTHERS]))
+            || says(sentence, &[LOOK_AT_IT], |near, _| {
+                has(near, &[DENIALS, CONDITIONS, OF_OTHERS]) || (has(near, &[AUTHOR]) && !has(near, &[READER]))
+            })
     })
 }
 

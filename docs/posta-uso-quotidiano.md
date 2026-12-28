@@ -43,7 +43,7 @@ Se il file è già stato consegnato in un altro modo, puoi scegliere **Invia com
 Qamille non chiede nulla se nella stessa frase dici che il file non c'è, o non ancora:
 «Nessun allegato», «Non lo allego», «Se vuoi te lo allego». Non chiede nemmeno quando
 parli del file di un altro: «Grazie per il file in allegato», «Manca il file in
-allegato», «Mi mandi la fattura in allegato?».
+allegato», «Mi mandi la fattura in allegato?», «I have read the attached file».
 
 Chiede invece quando il «se» o il «non» riguardano altro: «Fammi sapere se la bozza in
 allegato va bene», «Senza impegno le allego il preventivo», «Non avendo ricevuto risposta

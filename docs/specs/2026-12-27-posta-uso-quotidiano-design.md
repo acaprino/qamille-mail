@@ -92,10 +92,12 @@ in [`send_review.rs`](../../app/src/domain/send_review.rs), con gli esempi nella
   «ti mando» seguito da «allegato» o da un nome di file. Tacciono solo con una negazione o
   una condizione.
 - **Può parlare del file di un altro.** «In allegato», «mando … allegato», «vedi allegato»,
-  «è allegata», «come da … allegato», «find … attached», «see attached», «is attached», e
-  «vedi», «ecco», «see» o «here's» con un nome di file PDF, DOCX, XLSX, PPTX o ZIP. Tacciono
-  anche con le parole di chi il file lo riceve o lo aspetta, come «grazie», «ricevuto»,
-  «manca», «mandami», «thanks» e «received».
+  «è allegata», «come da … allegato», «find … attached», «see attached», «is attached»,
+  «review the attached», e «vedi», «ecco», «see» o «here's» con un nome di file PDF, DOCX,
+  XLSX, PPTX o ZIP. Tacciono anche con le parole di chi il file lo riceve o lo aspetta, come
+  «grazie», «ricevuto», «manca», «mandami», «thanks» e «received». «Review», «see»,
+  «check», «open» e «read the attached» tacciono anche quando a farlo è chi scrive: «I have
+  read the attached file».
 
 Sono negazioni parole come «non», «senza», «nessun», «not» e «without», condizioni «se» e
 «if». Una parola fa tacere l'espressione solo se ne fa parte o sta nelle quattro prima,

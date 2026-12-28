@@ -146,8 +146,11 @@ export default [
       await until(`${value} in the clipboard`, async () => (await app.clipboard()) === value);
     }
     await app.button('Scrivi').click();
-    await app.field('Oggetto', app.composer).fill('Dalla rubrica');
+    await app.waitForDraftFocus();
+    const subject = app.field('Oggetto', app.composer);
+    await subject.fill('Dalla rubrica');
     await app.field('Corpo del messaggio', app.composer).fill('Ciao Bruno.');
+    assert.equal(await subject.inputValue(), 'Dalla rubrica');
     await app.send();
     assert.deepEqual((await app.sent('Dalla rubrica')).to, [FRIEND]);
   }],

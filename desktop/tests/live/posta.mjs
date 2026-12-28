@@ -1006,6 +1006,7 @@ const steps = [
     await until('no draft', async () => !(await app.invoke('workspace_snapshot')).drafts.length);
     await app.folder('Bozze');
     await app.button('Nuovo messaggio', app.page.locator('.drafts-page')).click();
+    await app.waitForDraftFocus();
     await app.field('Oggetto', app.composer).fill('Dalla pagina delle bozze');
     await app.button('Salva e chiudi la bozza', app.composer).click();
     await app.page.getByRole('list', { name: 'Bozze' }).getByRole('button', { name: /Dalla pagina delle bozze/ }).click();

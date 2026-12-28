@@ -87,6 +87,6 @@ export const releasePictures = (html: string) =>
     }
   });
 
-/** An answer of the assistant without the pictures its Markdown would ask the web for: it may quote what a sender wrote. The
- *  bracket is escaped and not the mark before it, which a backslash of the sender would free again. */
-export const withoutPictures = (markdown: string) => markdown.replaceAll('![', '!\\[');
+/** Leave simple brackets without an image destination alone (e.g. Rust's vec![1]). For nested, escaped or
+ *  ambiguous brackets keep escaping the opening bracket: a sender's backslash could free an escaped bang. */
+export const withoutPictures = (markdown: string) => markdown.replace(/!\[(?![^\[\]\\`\r\n]*\](?!\())/g, '!\\[');

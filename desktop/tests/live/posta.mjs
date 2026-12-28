@@ -857,10 +857,11 @@ const steps = [
       await discard(app);
     } finally { app.page.off('request', spy); }
   }],
-  ['Le schede al centro e il testo in fondo si leggono per intero, la barra fissa lascia libero il titolo', async (app) => {
+  ['Le schede alte e il testo in fondo si leggono per intero, la barra fissa lascia libero il titolo', async (app) => {
     const card = (position) => `<div style="position:${position};top:50%;left:50%;transform:translate(-50%,-50%);width:70%;height:330px">${position}</div>`;
     const cases = [
-      ['Scheda fissa', `${card('fixed')}<div style="position:fixed;top:300%">Fuori pagina</div>`, 'fixed'],
+      ['Scheda fissa', `${card('fixed')}<div style="position:fixed;top:300%;height:900px">Fuori pagina</div>`, 'fixed'],
+      ['Scheda laterale', '<html><head><style>aside{position:fixed;right:4px;top:12px;width:25%;height:330px}</style></head><body><aside>Laterale</aside></body></html>', 'Laterale'],
       ['Scheda sulla pagina', `<body style="position:relative;height:100vh">${card('absolute')}</body>`, 'absolute'],
       ['Testo in fondo', '<body style="padding:0"><div style="height:60px"><div style="height:330px">Codice</div></div></body>', 'Codice'],
     ];
@@ -870,17 +871,22 @@ const steps = [
     const body = app.page.frameLocator('iframe[title="Contenuto del messaggio"]');
     const bar = await body.getByText('Negozio').evaluate((node) => node.getBoundingClientRect().toJSON());
     assert.equal(bar.top, 0);
+    assert.equal(bar.height, 60);
     assert.ok(bar.bottom <= await body.getByRole('heading', { name: 'Ricevuta' }).evaluate((node) => node.getBoundingClientRect().top));
     for (const [subject, , text] of cases) {
+      await app.row(subject).first().waitFor({ timeout: 60000 });
       await app.open(subject);
+      const content = body.getByText(text, { exact: true });
+      await content.waitFor();
       await until(subject, async () => {
-        const [top, bottom, height, whole] = await body.getByText(text, { exact: true }).evaluate((node) => {
+        const [top, bottom, height, whole] = await content.evaluate((node) => {
           const box = node.getBoundingClientRect();
           const doc = node.ownerDocument;
           // A nested scrollbar can hide the last line even if the frame itself is tall enough.
           return [box.top, box.bottom, doc.documentElement.clientHeight, doc.elementFromPoint(box.left + 5, box.bottom - 2) === node];
         });
-        assert.ok(top >= -1 && bottom <= height + 1 && height <= 365 && whole, JSON.stringify({ top, bottom, height, whole }));
+        // The 330px card plus at most the message's two 16px paddings and rounding.
+        assert.ok(Math.round(bottom - top) === 330 && top >= -1 && bottom <= height + 1 && height <= 365 && whole, JSON.stringify({ top, bottom, height, whole }));
         return true;
       });
     }

@@ -28,6 +28,58 @@ const OWN_GROWTHS = 50;
  *  each half of the one before. */
 const FOLLOWED = 13;
 
+/** A fixed card does not count towards scrollHeight. An absolute one on a positioned body can start above its top.
+ *  Keep their anchors: making a fixed header absolute inside another box would put it over the title. */
+function messageCards(body: HTMLElement) {
+  const fixed: Element[] = [];
+  const placed: Element[] = [];
+  const onPage = getComputedStyle(body).position !== 'static';
+  const parts = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_ELEMENT);
+  // shortcut: inspect the first 1024 nodes and track 16 cards to keep large logs responsive, revisit for longer layouts.
+  for (let i = 0; i < 1024 && fixed.length + placed.length < 16; i++) {
+    const part = parts.nextNode() as Element | null;
+    if (!part) break;
+    const position = getComputedStyle(part).position;
+    if (position === 'fixed') fixed.push(part);
+    if (position === 'absolute' && onPage && 'offsetParent' in part && part.offsetParent === body) placed.push(part);
+  }
+  return { fixed, placed };
+}
+
+/** Grow only for a tall card already in sight, never for what is parked offscreen. Roll back a layout that runs away. */
+function fitCards(cards: Element[], box: HTMLElement, page: boolean) {
+  if (!cards.length) return;
+  const start = box.clientHeight;
+  const width = box.clientWidth;
+  const missing = () => {
+    const top = page ? box.getBoundingClientRect().top + box.clientTop : 0;
+    const height = box.clientHeight;
+    let more = 0;
+    for (const card of cards) {
+      const rect = card.getBoundingClientRect();
+      if (rect.height <= start || rect.right <= 0 || rect.left >= width || rect.bottom <= top || rect.top >= top + Math.max(1, height)) continue;
+      more = Math.max(more, rect.height - height, rect.bottom - top - height, top - rect.top);
+    }
+    return Math.ceil(more);
+  };
+  let gap = missing();
+  if (!gap) return;
+  const property = page ? 'min-height' : 'height';
+  const before = box.style.getPropertyValue(property);
+  const priority = box.style.getPropertyPriority(property);
+  let pixels = Number.parseFloat(getComputedStyle(box).height);
+  if (!Number.isFinite(pixels)) return;
+  for (let i = 0; i < FOLLOWED; i++) {
+    pixels += gap;
+    box.style.setProperty(property, `${pixels}px`, priority);
+    const next = missing();
+    if (!next) return;
+    if (next >= gap) break;
+    gap = next;
+  }
+  box.style.setProperty(property, before, priority);
+}
+
 /** A link to a part of the message, as the browser would follow it: the element whose `id` is the
  *  fragment, else the `a` it names with `name`, else the top (an empty fragment, or `top`). The
  *  frame is as tall as its message, so this scrolls the reader around it. */
@@ -74,12 +126,23 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
   const reading = useRef(choices);
   reading.current = choices;
 
+  const cards = useRef<ReturnType<typeof messageCards> | null>(null);
   const growths = useRef(new Map<number, number>());
   /** Makes the frame as tall as its message. `arrived`: an image did, which makes the message grow for a reason. */
   function measure(arrived: boolean) {
     const host = frame.current;
     const root = host?.contentDocument?.documentElement;
-    if (!host || !root) return;
+    if (!host || !root || root.ownerDocument !== wired.current) return;
+    const { body } = root.ownerDocument;
+    // The reader's overflow-x:auto makes a second vertical scrollbar for text taller than the last box.
+    if (body.scrollHeight > body.clientHeight && !body.style.overflowX) {
+      const style = getComputedStyle(body);
+      if (style.position === 'static' && style.overflowX === 'auto') body.style.overflowX = 'visible';
+    }
+    if (cards.current) {
+      fitCards(cards.current.placed, body, true);
+      fitCards(cards.current.fixed, host, false);
+    }
     const missing = () => root.scrollHeight - root.clientHeight;
     // On the element, not in a state: what comes next depends on the layout this gives.
     const grow = () => { host.style.height = `${host.clientHeight + missing()}px`; };
@@ -230,9 +293,10 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
   }
   function wire() {
     const doc = frame.current?.contentDocument;
-    if (!doc || wired.current === doc) return;
+    if (!doc?.body || wired.current === doc) return;
     wired.current = doc;
     growths.current.clear();
+    cards.current = /fixed|absolute/i.test(html) ? messageCards(doc.body) : null;
     doc.addEventListener('mousedown', (event) => {
       pressed.current = linkHref(event.target as Element);
     });

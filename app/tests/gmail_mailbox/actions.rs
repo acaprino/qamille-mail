@@ -229,6 +229,35 @@ fn a_change_that_is_not_confirmed_is_looked_at_before_it_is_asked_again() {
     assert!(app.row(&account, "Avviso 5").remote_deleted);
 }
 
+#[test]
+fn a_message_put_back_from_the_bin_before_gmail_answers_stays_in_the_inbox() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    arrive(&account, "Ordine", json!({}));
+    let app = ready(&bench, &account);
+    let id = app.row(&account, "Ordine").id;
+
+    // Gmail is in trouble for two attempts, each of two requests: the third is fifteen seconds away.
+    bench.fail(&account, "messages.trash", json!({"error": "unavailable", "times": 4}));
+    app.undo.queue_mail(id, "moveToTrash".into(), None).unwrap();
+    for _ in 0..2 {
+        bench.pass(5_000);
+        app.carry_out();
+    }
+    assert_eq!(writes(&bench.requests()), ["messages.trash"; 4]);
+    assert_eq!(app.context.read().unwrap().undo_actions[0].attempts, 2);
+
+    app.undo.queue_mail(id, "moveToInbox".into(), None).unwrap();
+    for _ in 0..3 {
+        bench.pass(5_000);
+        app.carry_out();
+    }
+    assert!(queue_is_empty(&app));
+    assert!(writes(&bench.requests()).is_empty(), "it is where it has to be");
+    assert_eq!(app.row(&account, "Ordine").folder, "Inbox");
+    assert!(has(&there(&account, "Ordine"), "\\Inbox"));
+}
+
 // G18
 
 #[test]

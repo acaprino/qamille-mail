@@ -1178,6 +1178,8 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [/^IMAP connect: (.+)$/, unreached('Nessuna connessione con il server di posta')],
   [/^IMAP TLS: (.+)$/, 'TLS IMAP: $1'],
   [/^IMAP login: (.+)$/, 'Accesso IMAP: $1'],
+  // A connection that broke while it was open: Windows alone says why.
+  [/^io: ([^\n]+ \(os error (?:1005\d|1006[0-5]|1100[1-4])\))$/, unreached('La connessione si è interrotta')],
   // A send that did not start, in the words of the SMTP library (`mail::nothing_delivered`).
   [/^(?:SMTP: )?[Cc]onnection error: (.+)$/, unreached('Nessuna connessione con il server di posta')],
   [/^transient error \((\d+)\): (.+)$/, 'Il server di posta chiede di riprovare più tardi (codice $1): $2'],

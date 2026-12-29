@@ -2174,12 +2174,15 @@ function MainWindow() {
     }
     // Google calendars are read into the local cache at startup and every 5 minutes, so the
     // calendar page already shows every appointment when it opens.
-    let lastCalendarNotice = '';
+    let calendarTrouble = '';
+    let retireCalendarNotice: (() => void) | undefined;
     const syncCalendars = () =>
       void syncGoogleCalendars().then(({ errors }) => {
         const message = errors.length ? errorText(errors[0]) : '';
-        if (message && message !== lastCalendarNotice) notify(message, true, [], noticeTopic(errors[0]));
-        lastCalendarNotice = message;
+        if (message === calendarTrouble) return;
+        calendarTrouble = message;
+        retireCalendarNotice?.();
+        retireCalendarNotice = message ? showNotice(message, true, [], noticeTopic(errors[0])) : undefined;
       });
     const calendarSync = desktop ? window.setInterval(syncCalendars, 5 * 60_000) : 0;
     const calendarFirstSync = desktop ? window.setTimeout(syncCalendars, 3000) : 0;

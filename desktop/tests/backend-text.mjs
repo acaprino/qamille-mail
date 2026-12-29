@@ -39,6 +39,7 @@ test('a connection that never opened says what to check, without the words of Wi
     [`connection error: ${blocked}`, 'Nessuna connessione con il server di posta (errore 10013)'],
     [`SMTP: connection error: ${blocked}`, 'Nessuna connessione con il server di posta (errore 10013)'],
     ['IMAP connect: os error 10060', 'Nessuna connessione con il server di posta (errore 10060)'],
+    ['io: An established connection was aborted by the software in your host machine. (os error 10053)', 'La connessione si è interrotta (errore 10053)'],
     ["Couldn't reach Google: timeout: global", 'Impossibile raggiungere Google'],
     ["Couldn't reach Google: io: failed to lookup address information (os error 11001)", 'Impossibile raggiungere Google (errore 11001)'],
     [`Calendar request did not complete: ${blocked}`, 'La richiesta al calendario non è stata completata (errore 10013)'],

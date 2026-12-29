@@ -390,6 +390,12 @@ pub fn execute(context: Arc<ServiceContext>, operation_id: u64) -> AppResult<Del
             && initial.account(existing.draft.account_id).is_some_and(|account| {
                 context.mail.retry_scheduled_delivery(account, error.as_deref().unwrap_or_default())
             });
+        // Nobody watches the send of an assistant: what the provider certainly did not take waits here and leaves by
+        // itself. After a quarter of an hour the person decides (`announce_uncertain`).
+        let waits = status == Status::Failed && existing.requires_mcp_send
+            && initial.account(existing.draft.account_id).is_some_and(|account| {
+                context.mail.retry_refused_delivery(account, error.as_deref().unwrap_or_default())
+            });
         let (deferred, proved) = context.update_with_events(|store| {
             let mut events = Vec::new();
             if retry && !pending_draft_action(store, existing.draft.id)
@@ -410,6 +416,15 @@ pub fn execute(context: Arc<ServiceContext>, operation_id: u64) -> AppResult<Del
             if !events.is_empty() {
                 o.send_at = o.updated_at.saturating_add(120);
                 o.owner_pid = None;
+            }
+            if waits {
+                o.owner_pid = None;
+                if o.updated_at.saturating_sub(existing.requested_send_at.unwrap_or(existing.created_at)) > 900 {
+                    o.status = Status::NeedsReview;
+                } else {
+                    o.status = existing.status.clone();
+                    o.send_at = o.updated_at.saturating_add(60);
+                }
             }
             if o.status == Status::Sent {
                 o.compact(receipt_id);

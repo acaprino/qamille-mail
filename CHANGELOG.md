@@ -35,7 +35,7 @@ version. Qamille upgrades the mail archive automatically. You will need the back
   The attachment reminder recognises more English and Italian phrases. Each prompt appears over its own draft.
 - An empty attached file (0 bytes) is part of that review, because Gmail does not deliver it.
 - When a firewall, a VPN or a missing network blocks the connection to Gmail, your message waits and leaves once by
-  itself when the connection is back.
+  itself when the connection is back. A message an assistant sends waits up to 15 minutes, then asks you to decide.
 - Actions that failed or wait for the network stand at the top of the page and no longer cover buttons or the calendar.
 
 **Search and the assistant**

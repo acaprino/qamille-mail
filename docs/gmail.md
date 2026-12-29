@@ -98,7 +98,9 @@ Se la modifichi anche in Gmail e cambia la versione sul server, controlla le due
 copie prima di procedere. Quando Gmail accetta l'invio, la copia compare in Inviati.
 
 Se la connessione non si apre, perché manca la rete o perché un firewall o una VPN
-la bloccano, il messaggio resta in coda e parte da solo quando torna.
+la bloccano, il messaggio resta in coda e parte da solo quando torna. Un invio
+chiesto da un assistente aspetta al massimo un quarto d'ora: poi un avviso ti
+chiede di decidere.
 
 In una casella migrata un messaggio che scrivi al tuo stesso indirizzo è uno solo e
 compare sia in Posta in arrivo sia in Inviati. **Archivia** lo toglie da Posta in

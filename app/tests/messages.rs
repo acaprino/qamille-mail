@@ -197,6 +197,46 @@ fn an_invitation_and_a_failure_notice_keep_their_machine_readable_parts() {
     assert!(String::from_utf8_lossy(&report[0].1).contains("Status: 5.1.1"));
 }
 
+/// An invitation from Google Calendar, as Gmail delivered it on 29 December 2026: the same calendar as a third form of
+/// the text, without a name, and as a file.
+#[test]
+fn a_calendar_that_repeats_a_named_one_is_shown_once() {
+    const ICS: &str = "QkVHSU46VkNBTEVOREFSDQpNRVRIT0Q6UkVRVUVTVA0KRU5EOlZDQUxFTkRBUg0K";
+    let raw = format!(
+        "From: calendario@example.invalid\r\nSubject: Invito: Sopralluogo\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=fuori\r\n\r\n\
+         --fuori\r\nContent-Type: multipart/alternative; boundary=dentro\r\n\r\n\
+         --dentro\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSopralluogo\r\n\
+         --dentro\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Sopralluogo</p>\r\n\
+         --dentro\r\nContent-Type: text/calendar; charset=utf-8; method=REQUEST\r\nContent-Transfer-Encoding: base64\r\n\r\n{ICS}\r\n\
+         --dentro--\r\n\
+         --fuori\r\nContent-Type: application/ics; name=\"invite.ics\"\r\nContent-Disposition: attachment; filename=\"invite.ics\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{ICS}\r\n\
+         --fuori--\r\n"
+    );
+    let whole = Message::parse(raw.as_bytes()).unwrap().email(7, 2);
+    let names = |email: &Email| email.attachments.iter().map(|file| file.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&whole), ["attachment.ics", "invite.ics"], "whoever forwards or exports it has both");
+    assert_eq!((pec::files(&whole).count(), pec::attachment_count(&whole)), (1, 1));
+    let shown = pec::without_repeated_calendars(whole.clone());
+    assert_eq!(shown.attachments, whole.attachments[1..], "it opens by the id it had");
+    assert!(attached_message::files(raw.as_bytes()).unwrap()[1].1.starts_with(b"BEGIN:VCALENDAR"));
+
+    let file = |name: &str, mime: &str, size: u64| Attachment { name: name.into(), mime: mime.into(), size, ..Default::default() };
+    let unnamed = |size: u64| file("attachment.ics", "text/calendar", size);
+    // In doubt every one stays.
+    for files in [
+        vec![unnamed(48)],
+        vec![unnamed(48), file("invite.ics", "application/ics", 47)],
+        vec![unnamed(0), file("invite.ics", "application/ics", 0)],
+        vec![unnamed(48), unnamed(48)],
+        vec![unnamed(48), file("nota.txt", "text/plain", 48)],
+        vec![file("attachment.ics", "application/ics", 48), file("invite.ics", "application/ics", 48)],
+    ] {
+        let email = Email { attachments: files.clone(), ..Default::default() };
+        assert_eq!(pec::attachment_count(&email), files.len(), "{files:?}");
+        assert_eq!(pec::without_repeated_calendars(email).attachments, files);
+    }
+}
+
 #[test]
 fn detached_signature_and_tnef_are_downloadable_files() {
     for (raw, name, mime, size) in [

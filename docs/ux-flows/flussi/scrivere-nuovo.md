@@ -148,7 +148,7 @@ await finish(page, false, 300);
 
 ### 5. Lascia scadere il tempo per annullare
 
-L’anteprima non invia. L’avviso rosso dice «Impossibile confermare: Invio del messaggio» e spiega in inglese che serve l’app. La X ha il nome «Ignora l’azione non riuscita». La bozza resta disponibile.
+L’anteprima non invia. In cima alla pagina un avviso rosso, che non copre nulla, dice «Impossibile confermare: Invio del messaggio» e spiega in inglese che serve l’app. «Ignora» ha il nome «Ignora l’azione non riuscita». La bozza resta disponibile.
 
 ![Lascia scadere il tempo per annullare](../screenshot/scrivere-nuovo/05-invio-non-riuscito.png)
 

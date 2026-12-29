@@ -42,6 +42,16 @@ fn labeled(list: &Value, value_key: &str, fallback_key: &str) -> Vec<Labeled> {
         .unwrap_or_default()
 }
 
+/// Google's own id for the contact inside a person: not the one of `people/c…`, and an etag beside another id counts as missing.
+fn contact_source(sources: &[&Value]) -> Option<String> {
+    sources.iter().filter(|source| source["type"] == "CONTACT").find_map(|source| source["id"].as_str().filter(|id| !id.is_empty())).map(String::from)
+}
+/// The same id as the groups read with a saved card carry it.
+fn saved_source(unmanaged: &Value) -> Option<String> {
+    let groups = unmanaged["_raw"].as_object()?;
+    contact_source(&groups.values().filter_map(Value::as_array).flatten().map(|item| &item["metadata"]["source"]).collect::<Vec<_>>())
+}
+
 /// A person from the API as a remote contact; everything not managed here goes to `unmanaged`.
 pub fn person_to_remote(person: &Value) -> RemoteContact {
     let name = &person["names"][0];
@@ -211,10 +221,10 @@ pub fn list_request(other: bool, page: Option<&str>, sync_token: Option<&str>) -
     (path.to_string(), params)
 }
 
-/// Maps an HTTP failure to the error codes the service understands.
+/// Maps an HTTP failure to the error codes the service understands, each with our own sentence: Google's is in English,
+/// speaks of the request and may name an address.
 pub fn map_error(status: u16, body: &Value) -> AppError {
-    let message = body["error"]["message"].as_str().unwrap_or("Google Contacts rejected the operation").to_string();
-    let lowered = message.to_lowercase();
+    let lowered = body["error"]["message"].as_str().unwrap_or("").to_lowercase();
     let code = match status {
         401 => "consent_required",
         403 if lowered.contains("scope") || lowered.contains("insufficient") => "consent_required",
@@ -222,12 +232,23 @@ pub fn map_error(status: u16, body: &Value) -> AppError {
         404 => "not_found",
         410 => "sync_token_expired",
         400 | 412 if body.to_string().contains("EXPIRED_SYNC_TOKEN") => "sync_token_expired",
-        400 | 412 if lowered.contains("etag") || body.to_string().to_lowercase().contains("failed_precondition") || body.to_string().contains("failedPrecondition") => "etag_conflict",
+        // A request that names no source with its etag is a 400 too, INVALID_ARGUMENT: reading the contact again does not cure it.
+        400 | 412 if body.to_string().to_lowercase().contains("failed_precondition") || body.to_string().contains("failedPrecondition") => "etag_conflict",
+        412 => "etag_conflict",
         429 => "rate_limited",
         502 | 503 | 504 => "provider_unavailable",
         _ => "contacts_provider_error",
     };
-    AppError::new(code, message)
+    AppError::new(code, match code {
+        "consent_required" => "Allow access to Google Contacts for this account first",
+        "contacts_permission_denied" => "Google does not allow this operation on the contacts of this account.",
+        "not_found" => "Google Contacts no longer has this contact.",
+        "sync_token_expired" => "Google Contacts asks to read this address book again from the start.",
+        "etag_conflict" => "This contact changed on Google Contacts. Sync the address books and retry.",
+        "rate_limited" => "Google Contacts limits the requests. Try again in a few minutes.",
+        "provider_unavailable" => "Google Contacts is not answering now. Try again in a moment.",
+        _ => "Google Contacts rejected the operation",
+    })
 }
 
 fn resource(remote_id: &str) -> AppResult<&str> {
@@ -239,10 +260,10 @@ fn resource(remote_id: &str) -> AppResult<&str> {
 }
 
 type TokenSource = Arc<dyn Fn(&Account) -> AppResult<String> + Send + Sync>;
-/// An access token and the refresh token it came from: a new sign-in replaces both.
+/// An access token and the refresh tokens it can come from, of the contacts and of the mail: a new sign-in replaces them.
 #[derive(Clone)]
 struct Access {
-    refresh: String,
+    refresh: [String; 2],
     token: String,
     until: Instant,
     writes: bool,
@@ -256,19 +277,17 @@ pub struct GooglePeopleGateway {
     cache: TokenCache,
 }
 
-fn credentials(secrets: &dyn SecretStore, account: &Account) -> AppResult<(String, String)> {
+fn client_secret(secrets: &dyn SecretStore, account: &Account) -> AppResult<String> {
     let saved_secret = secrets.get(GOOGLE_SECRET)?;
     if account.oauth_client_id.is_empty() {
         return Err(AppError::new("sign_in_required", "Use Google OAuth sign-in in Settings first"));
     }
-    let secret = super::google_oauth_config::secret_for_client(&account.oauth_client_id, &saved_secret);
-    Ok((account.oauth_client_id.clone(), secret))
+    Ok(super::google_oauth_config::secret_for_client(&account.oauth_client_id, &saved_secret))
 }
 
 /// Only a sign-in Google no longer accepts needs the person; anything else is tried again later.
 fn refresh_error(message: String) -> AppError {
-    // unauthorized_client: the token belongs to another client, only a new consent gives one for this.
-    let code = if message.contains(super::oauth::SIGN_IN_EXPIRED) || message.contains("unauthorized_client") { "consent_required" } else { "token_unavailable" };
+    let code = if message == super::oauth::SIGN_IN_EXPIRED { "consent_required" } else { "token_unavailable" };
     AppError::new(code, message)
 }
 
@@ -277,17 +296,17 @@ impl GooglePeopleGateway {
         let cache: TokenCache = Arc::new(Mutex::new(HashMap::new()));
         let (source_secrets, source_cache) = (secrets.clone(), cache.clone());
         let token: TokenSource = Arc::new(move |account: &Account| {
-            let refresh = source_secrets.get(&format!("contacts:{}", account.id))?;
+            let refresh = [source_secrets.get(&format!("contacts:{}", account.id))?, source_secrets.get(&account.credential_key())?];
             if let Some(access) = source_cache.lock().ok().and_then(|c| c.get(&account.id).cloned()) {
                 if access.refresh == refresh && Instant::now() < access.until {
                     return Ok(access.token);
                 }
             }
-            if refresh.is_empty() {
-                return Err(AppError::new("consent_required", "Allow access to Google Contacts for this account first"));
-            }
-            let (client, secret) = credentials(source_secrets.as_ref(), account)?;
-            let tokens = super::oauth::refresh(super::oauth::TOKEN_URL, &client, &secret, &refresh).map_err(refresh_error)?;
+            let secret = client_secret(source_secrets.as_ref(), account)?;
+            let account = Account { password: refresh[1].clone(), ..account.clone() };
+            let tokens = super::oauth::service_tokens(&account, &secret, &refresh[0], super::oauth::CONTACTS_SCOPE)
+                .map_err(refresh_error)?
+                .ok_or_else(|| AppError::new("consent_required", "Allow access to Google Contacts for this account first"))?;
             let until = Instant::now() + Duration::from_secs(tokens.expires_in.saturating_sub(60));
             if let Ok(mut cache) = source_cache.lock() {
                 cache.insert(account.id, Access { refresh, token: tokens.access.clone(), until, writes: super::oauth::covers(&tokens.scope, super::oauth::CONTACTS_SCOPE) });
@@ -361,7 +380,14 @@ impl ContactGateway for GooglePeopleGateway {
     fn update(&self, account: &Account, remote_id: &str, etag: &str, fields: &ContactFields, unmanaged: &Value) -> AppResult<RemoteContact> {
         let path = format!("/{}:updateContact", resource(remote_id)?);
         let mut person = fields_to_person_preserving(fields, unmanaged);
-        let id = remote_id.strip_prefix("people/").unwrap_or(remote_id);
+        let id = match saved_source(unmanaged) {
+            Some(id) => id,
+            None => {
+                let now = self.request(account, "GET", &format!("/{remote_id}"), &Self::person_query(), None)?;
+                contact_source(&now["metadata"]["sources"].as_array().into_iter().flatten().collect::<Vec<_>>())
+                    .ok_or_else(|| AppError::external("Google returned a contact without its source"))?
+            }
+        };
         person["metadata"] = json!({"sources": [{"type": "CONTACT", "id": id, "etag": etag}]});
         let mut params = Self::person_query();
         params.push(("updatePersonFields".into(), WRITE_FIELDS.into()));
@@ -497,18 +523,23 @@ mod tests {
         assert_eq!(map_error(404, &body("gone")).code, "not_found");
         assert_eq!(map_error(410, &body("gone")).code, "sync_token_expired");
         assert_eq!(map_error(400, &body("Sync token is expired. EXPIRED_SYNC_TOKEN")).code, "sync_token_expired");
-        assert_eq!(map_error(400, &body("Request person.etag is different than the current person.etag")).code, "etag_conflict");
+        assert_eq!(map_error(400, &json!({"error": {"message": "Request person.etag is different than the current person.etag", "status": "FAILED_PRECONDITION"}})).code, "etag_conflict");
+        assert_eq!(map_error(400, &json!({"error": {"message": "Request must set person.etag or person.metadata.sources.etag for the source that is being updated.", "status": "INVALID_ARGUMENT"}})).code, "contacts_provider_error");
         assert_eq!(map_error(412, &body("etag")).code, "etag_conflict");
         assert_eq!(map_error(429, &body("slow down")).code, "rate_limited");
         assert_eq!(map_error(500, &body("boom")).code, "contacts_provider_error");
         assert_eq!(map_error(503, &body("busy")).code, "provider_unavailable");
+        // The words are ours, whatever Google wrote.
+        for status in [400, 401, 403, 404, 409, 410, 412, 429, 500, 503] {
+            let error = map_error(status, &body("The caller does not have permission"));
+            assert!(!error.message.contains("caller"), "{status}: {}", error.message);
+        }
     }
 
     #[test]
     fn only_a_refused_sign_in_asks_for_the_permission_again() {
         assert_eq!(refresh_error(crate::infrastructure::oauth::SIGN_IN_EXPIRED.into()).code, "consent_required");
         assert_eq!(refresh_error("Couldn't reach Google: io: timed out".into()).code, "token_unavailable");
-        assert_eq!(refresh_error("Google refused the sign-in: unauthorized_client Unauthorized".into()).code, "consent_required");
     }
 
     #[test]
@@ -527,8 +558,8 @@ mod tests {
 
     fn rich_person() -> Value {
         json!({
-            "resourceName": "people/c7", "etag": "pe", "metadata": {"sources": [{"type": "CONTACT", "id": "c7", "etag": "se"}]},
-            "names": [{"displayName": "Dott. Maria Teresa Verdi", "givenName": "Maria", "middleName": "Teresa", "familyName": "Verdi", "honorificPrefix": "Dott.", "metadata": {"primary": true, "source": {"type": "CONTACT"}}}],
+            "resourceName": "people/c7", "etag": "pe", "metadata": {"sources": [{"type": "CONTACT", "id": "2645dbf8c902e90", "etag": "se"}]},
+            "names": [{"displayName": "Dott. Maria Teresa Verdi", "givenName": "Maria", "middleName": "Teresa", "familyName": "Verdi", "honorificPrefix": "Dott.", "metadata": {"primary": true, "source": {"type": "CONTACT", "id": "2645dbf8c902e90"}}}],
             "addresses": [{"formattedValue": "Via Roma 1
 20100 Milano MI
 Italia", "streetAddress": "Via Roma 1", "city": "Milano", "postalCode": "20100", "country": "Italia", "type": "home", "metadata": {"primary": true}}],
@@ -555,6 +586,7 @@ Italia", "streetAddress": "Via Roma 1", "city": "Milano", "postalCode": "20100",
         assert_eq!(body["names"][0]["honorificPrefix"], "Dott.");
         assert!(body["names"][0].get("displayName").is_none(), "output-only fields are not sent");
         assert_eq!(body["names"][0]["metadata"], json!({"primary": true}));
+        assert_eq!(body["metadata"]["sources"], json!([{"type": "CONTACT", "id": "2645dbf8c902e90", "etag": "se"}]));
         assert_eq!(body["addresses"][0]["city"], "Milano");
         assert_eq!(body["addresses"][0]["postalCode"], "20100");
         assert!(body["addresses"][0].get("formattedValue").is_none());
@@ -658,16 +690,19 @@ Italia", "streetAddress": "Via Roma 1", "city": "Milano", "postalCode": "20100",
     #[test]
     fn update_patches_with_the_etag_and_only_the_managed_fields() {
         let answer = json!({"resourceName": "people/c1", "etag": "new", "names": [{"displayName": "Ada"}]}).to_string();
-        let (base, seen) = serve(vec![(200, answer)]);
+        // A card with no group read from Google: its source is asked for first.
+        let source = json!({"metadata": {"sources": [{"type": "PROFILE", "id": "p9"}, {"type": "CONTACT", "id": "9c506a68cecee69", "etag": "now"}]}}).to_string();
+        let (base, seen) = serve(vec![(200, source), (200, answer)]);
         let gateway = GooglePeopleGateway::with_base(Arc::new(NoSecrets), &base, "t");
         let fields = ContactFields { name: "Ada".into(), ..Default::default() };
         let remote = gateway.update(&account(), "people/c1", "old-etag", &fields, &json!({"memberships": []})).unwrap();
         assert_eq!(remote.etag, "new");
-        let request = seen.lock().unwrap()[0].clone();
+        assert!(seen.lock().unwrap()[0].starts_with("GET /people/c1?"));
+        let request = seen.lock().unwrap()[1].clone();
         assert!(request.starts_with("PATCH /people/c1:updateContact?"), "{request}");
         assert!(request.contains("updatePersonFields=names%2CemailAddresses") || request.contains("updatePersonFields=names,emailAddresses"), "{request}");
         let body: Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-        assert_eq!(body["metadata"]["sources"], json!([{"type": "CONTACT", "id": "c1", "etag": "old-etag"}]));
+        assert_eq!(body["metadata"]["sources"], json!([{"type": "CONTACT", "id": "9c506a68cecee69", "etag": "old-etag"}]));
         assert!(body.get("memberships").is_none(), "unmanaged data is never sent");
     }
 
@@ -676,7 +711,7 @@ Italia", "streetAddress": "Via Roma 1", "city": "Milano", "postalCode": "20100",
         let error = json!({"error": {"code": 400, "message": "Request person.etag is different than the current person.etag", "status": "FAILED_PRECONDITION"}}).to_string();
         let (base, _) = serve(vec![(400, error)]);
         let gateway = GooglePeopleGateway::with_base(Arc::new(NoSecrets), &base, "t");
-        let failure = gateway.update(&account(), "people/c1", "old", &ContactFields::default(), &Value::Null).unwrap_err();
+        let failure = gateway.update(&account(), "people/c1", "old", &ContactFields::default(), &person_to_remote(&rich_person()).unmanaged).unwrap_err();
         assert_eq!(failure.code, "etag_conflict");
     }
 

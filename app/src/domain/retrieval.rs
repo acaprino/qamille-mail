@@ -60,8 +60,8 @@ pub fn accounts(store: &Store, query: &ParsedQuery, account: Option<u32>) -> Vec
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Coverage {
     pub messages: usize,
-    /// Those that the words of the question were looked for in: the rest have a text that is not here
-    /// nor in the index.
+    /// Those that the words of the question, and the files it asks for, were looked for in: the rest have
+    /// a text, or a list of files, that is not here nor in the index.
     pub words: usize,
     /// Those that were compared by meaning; `None` when nothing was to compare.
     pub meaning: Option<usize>,
@@ -127,6 +127,8 @@ pub struct Results {
     pub matches: Vec<Match>,
     pub candidates: Vec<Candidate>,
     pub coverage: Coverage,
+    /// The messages left undecided whose files the query asks for, when nobody has read yet which ones they have.
+    pub without_files: usize,
 }
 
 /// How many of the messages `ids` of `store` each search finds, and how much of them it could look in. Every message is read
@@ -214,6 +216,7 @@ impl Search<'_> {
             return true;
         }
         found.coverage.words += usize::from(words != Truth::Unknown);
+        found.without_files += usize::from(words == Truth::Unknown && query.waits_for_files(email));
         self.keep(found, email, words == Truth::True, close == Truth::True, order);
         false
     }

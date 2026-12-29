@@ -134,7 +134,7 @@ Oggi l'annulla copre solo posta e bozze (`domain/undo.rs:6`). Per le unioni serv
 | Lettura incrementale | `people.connections.list` con `requestSyncToken=true`, poi `syncToken`; i cancellati arrivano con `metadata.deleted` | Come il calendario: un token per account |
 | Scadenza token | "Sync tokens expire 7 days after the full sync"; token scaduto → errore `EXPIRED_SYNC_TOKEN` | Se l'app resta chiusa più di 7 giorni serve una risincronizzazione completa. Prevedere il caso come normale |
 | Pagina | `pageSize` da 1 a 1000, predefinito 100 | Usare 1000 per la prima sincronizzazione |
-| Modifica | `updateContact` richiede `metadata.sources.etag` e `updatePersonFields`; l'etag fa fallire l'aggiornamento se il contatto è cambiato | Stesso schema dell'aggiornamento ottimistico delle bozze (`ARCHITECTURE.md:61`) |
+| Modifica | `updateContact` richiede `metadata.sources.etag` e `updatePersonFields`; l'etag fa fallire l'aggiornamento se il contatto è cambiato. L'`id` della fonte `CONTACT` non è quello di `people/c…` (visto su un account vero il 29 dicembre 2026): con un `id` sbagliato Google risponde 400 `INVALID_ARGUMENT`, come se l'etag mancasse | Stesso schema dell'aggiornamento ottimistico delle bozze (`ARCHITECTURE.md:61`) |
 | Scritture | Le richieste di modifica per lo stesso utente vanno inviate **in sequenza** | Coda scritture seriale per account |
 | Propagazione | "Writes may have a propagation delay of several minutes for sync requests" | Mai rileggere via sync dopo una scrittura: applicare localmente la risposta della scrittura |
 | Solo contatti | Solo i contatti veri sono modificabili; i profili (`people/me`) sono sola lettura | Il proprio profilo non entra nella rubrica modificabile |

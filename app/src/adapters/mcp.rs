@@ -5,7 +5,7 @@
 use crate::actions;
 use crate::ai;
 use crate::attach;
-use crate::domain::{emails::Parts, glance::mark};
+use crate::domain::{emails::Parts, glance::{Glance, mark}};
 use crate::model::{Access, Draft, Event, Store, now_ts};
 use crate::rag;
 use crate::rules;
@@ -58,9 +58,11 @@ pub fn call(store: &mut Store, name: &str, a: &Value) -> Result<(String, bool), 
             }
             let mut folders = std::collections::BTreeMap::<String, (usize, usize)>::new();
             store.emails.glances(None, |e| {
-                let (all, unread) = folders.entry(e.folder.to_owned()).or_default();
-                *all += 1;
-                *unread += usize::from(!e.has(mark::READ));
+                for folder in e.folders() {
+                    let (all, unread) = folders.entry(folder.to_owned()).or_default();
+                    *all += 1;
+                    *unread += usize::from(!e.has(mark::READ));
+                }
             }).map_err(|error| error.0)?;
             s.push_str("\nFolders:\n");
             for (f, (n, u)) in folders {
@@ -86,7 +88,9 @@ pub fn call(store: &mut Store, name: &str, a: &Value) -> Result<(String, bool), 
                 let listed = match folder.to_lowercase().as_str() {
                     "tasks" => e.is_task(),
                     "snoozed" => e.is_snoozed(now),
-                    f => e.folder.to_lowercase() == f && !e.is_snoozed(now) && !(f == "inbox" && e.done),
+                    f => {
+                        Glance::of(&e).folders().any(|own| own.to_lowercase() == f) && !e.is_snoozed(now) && !(f == "inbox" && e.done)
+                    }
                 };
                 if listed {
                     found.push((e.inbox_date(), e.id));

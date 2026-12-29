@@ -81,6 +81,9 @@ const list = (params) => {
   const items = Object.entries(params).flatMap(([key, item]) => [quote(key.toUpperCase()), quote(item)]);
   return items.length ? `(${items.join(' ')})` : 'NIL';
 };
+/** The name of an attached file, also when a long or accented one is split over `filename*0`, `filename*1`… */
+export const fileName = ({ disposition: { params } }) => (params.filename !== undefined ? words(params.filename)
+  : Object.keys(params).filter((key) => key.startsWith('filename*')).map((key) => (key.endsWith('*') ? decodeURIComponent(params[key].replace(/^utf-8''/i, '')) : params[key])).join(''));
 export const addresses = (header) => [...header.matchAll(/(?:"((?:\\.|[^"])*)"|([^<,"]*))\s*<([^>]+)>|([^\s,<>]+@[^\s,<>]+)/g)]
   .map((m) => ({ name: words((m[1] ?? m[2] ?? '').trim()), email: (m[3] ?? m[4]).trim() }));
 

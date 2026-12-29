@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  canGiveUp,
   canUndo,
   confirmingUndoActions,
   hasOpenUndoWindow,
@@ -134,13 +133,11 @@ test('the tick also runs while a retry row counts down, and stops when it is due
   assert.equal(hasOpenUndoWindow([retrying(1), action(2)], 4999), true);
 });
 
-test('giving up is offered on a retry row and on a real failure only', () => {
-  assert.equal(canGiveUp(retrying(1), 60_000), true);
-  assert.equal(canGiveUp(action(1, { status: 'failed' }), 60_000), true);
+test('a send can be given up only once an attempt did not reach the provider', () => {
   // An open window is cancelled with Annulla, and a first attempt is still running.
-  assert.equal(canGiveUp(action(1), 4999), false);
-  assert.equal(canGiveUp(send(1), 60_000), false);
-  assert.equal(canGiveUp(send(1, { attempts: 2, retry_at_ms: 90_000 }), 60_000), true);
+  assert.equal(isRetryNotice(send(1), 4999), false);
+  assert.equal(isRetryNotice(send(1), 60_000), false);
+  assert.equal(isRetryNotice(send(1, { attempts: 2, retry_at_ms: 90_000 }), 60_000), true);
 });
 
 test('the read mark of an opened message waits for the connection without a notice', () => {

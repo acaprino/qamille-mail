@@ -15,7 +15,7 @@ import { ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
 import { Card, Column, ScrollArea, Text } from '../ui/Layout';
 import { NavItem } from '../ui/NavList';
 import { SidebarGroup } from '../ui/Sidebar';
-import { backendText, tr } from '../lib/i18n';
+import { failureText, tr } from '../lib/i18n';
 import { regionalLocale, regionalTimeZone } from '../lib/regional';
 import {
   activityHideDelayMs,
@@ -53,7 +53,7 @@ export type ActivityCenterProps = {
   showAll: () => void;
 };
 
-const words = { tr, backendText };
+const words = { tr, backendText: failureText };
 const icons: Record<Activity['kind'], string> = {
   sync: 'refresh',
   index: 'search',

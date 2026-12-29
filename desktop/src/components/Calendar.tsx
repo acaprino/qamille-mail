@@ -35,6 +35,7 @@ import {
   type VisibleCalendarEvent,
 } from '../lib/calendar';
 import { LoadGate } from '../lib/load-gate';
+import { noticeTopic, type NoticeTopic } from '../lib/notice-topic';
 import {
   calendarFormChanges,
   calendarTimeChanges,
@@ -68,7 +69,7 @@ import type { NoticeAction } from '../ui/Toaster';
 
 export type CalendarProps = {
   active?: boolean;
-  notify: (message: string, error?: boolean, actions?: NoticeAction[]) => (() => void) | undefined;
+  notify: (message: string, error?: boolean, actions?: NoticeAction[], topic?: NoticeTopic) => (() => void) | undefined;
   openSettings?: () => void;
   resume?: () => void;
 };
@@ -160,6 +161,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   const dismissResult = useRef<(() => void) | undefined>(undefined);
   notifyRef.current = notify;
   const say = (message: string, error?: boolean, actions?: NoticeAction[]) => notifyRef.current(message, error, actions);
+  /** What Google answered to a reading: when it cannot be reached, one notice says it for the mail and the contacts too. */
+  const sayFailure = (error: unknown) => notifyRef.current(errorText(error), true, [], noticeTopic(error));
   const activeRef = useRef(active);
   activeRef.current = active;
 
@@ -188,8 +191,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       connectCancelled: false,
       syncing: false,
       syncedAt: null as number | null,
-      // Google did not answer the last read: its calendars show what the last sync saved.
-      stale: false,
+      // Google did not answer the last read, or refused it: its calendars show what the last sync saved.
+      stale: '' as '' | 'unreachable' | 'access',
       // Event editor
       form: false,
       sheetVisible: false,
@@ -395,12 +398,13 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       const state: AccountState =
         s.connectingId === id
           ? 'connecting'
-          : items.length
-            ? 'ready'
-            : error?.code === 'sign_in_required'
-              ? 'signin'
-              : error?.code === 'sign_in_expired'
-                ? 'expired'
+          : error?.code === 'sign_in_required'
+            ? 'signin'
+            // Calendars already read once: the permission was there, and ended.
+            : error?.code === 'sign_in_expired' || (error?.code === 'calendar_consent_required' && items.length)
+              ? 'expired'
+            : items.length
+              ? 'ready'
               : (error && error.code !== 'calendar_consent_required') || s.calendarsFailed
                 ? 'error'
                 : s.calendarsLoaded
@@ -641,24 +645,30 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     const from = rangeDays[0];
     try {
       const to = addDays(rangeDays[rangeDays.length - 1], 1);
-      // Google is read live, or from the last sync when it cannot be reached; the 2-second refresh
-      // re-reads only local calendars and keeps the last Google read.
+      // Google is read live, or from the last sync when it cannot be reached or refuses the access; the
+      // 2-second refresh re-reads only local calendars and keeps the last Google read.
       const previous = s.events;
-      let stale = false;
+      // Known to be refused: Google is asked again when the list of the calendars is.
+      const denied = new Set(s.calendarErrors.filter((e) => ACCESS_CODES.includes(errorCode(e))).map((e) => e.account_id));
+      let unreachable = false;
+      let lost = false;
       const parts = await Promise.allSettled(
         sources.map(async (source): Promise<VisibleCalendarEvent[]> => {
           if (cached && source.provider_id !== 'local')
             return previous.filter((event) => event.calendar && calendarKey(event.calendar) === calendarKey(source));
           const read = async (saved: boolean) =>
             (await calendarEvents(source, from, to, saved)).map((event) => ({ ...event, calendar: source }));
+          if (source.provider_id !== 'local' && denied.has(source.account_id)) return read(true);
           try {
             return await read(false);
           } catch (error) {
-            if (source.provider_id === 'local' || !UNREACHABLE_CODES.includes(errorCode(error))) throw error;
+            const refused = ACCESS_CODES.includes(errorCode(error));
+            if (source.provider_id === 'local' || !(refused || UNREACHABLE_CODES.includes(errorCode(error)))) throw error;
+            if (refused) lost = true;
             const saved = await read(true).catch(() => {
               throw error;
             });
-            stale = true;
+            unreachable ||= !refused;
             return saved;
           }
         }),
@@ -668,22 +678,21 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       s.events = parts.flatMap((part, index) => {
         if (part.status === 'fulfilled') return part.value;
         const source = sources[index];
-        // An access that ended is the account's, not one calendar's: said once.
-        errors.push(ACCESS_CODES.includes(errorCode(part.reason)) ? errorText(part.reason) : `${source.name} — ${errorText(part.reason)}`);
+        // An access that ended is the account's, not one calendar's: its row and the note above the calendar say it.
+        if (!ACCESS_CODES.includes(errorCode(part.reason))) errors.push(`${source.name} — ${errorText(part.reason)}`);
         return previous.filter((event) => event.calendar && calendarKey(event.calendar) === calendarKey(source)
           && dateKey(event.start) < to && dateKey(Math.max(event.start, event.end - 1)) >= from);
       });
       if (!cached) {
-        s.stale = stale;
+        s.stale = lost || sources.some((source) => source.provider_id !== 'local' && denied.has(source.account_id)) ? 'access' : unreachable ? 'unreachable' : '';
         // Its account's row must offer to connect again; asked once per loss, because new calendars start a new read.
-        const lost = parts.some((part) => part.status === 'rejected' && ACCESS_CODES.includes(errorCode(part.reason)));
         if (lost && !accessLost.current) void choices();
         accessLost.current = lost;
       }
       if (!cached && !quiet && errors.length) say([...new Set(errors)].join('\n'), true);
-      if (!cached && !errors.length && !stale && sources.length === 1 && sources[0].provider_id !== 'local') s.syncedAt = Date.now() / 1000;
+      if (!cached && !errors.length && !s.stale && sources.length === 1 && sources[0].provider_id !== 'local') s.syncedAt = Date.now() / 1000;
     } catch (e) {
-      if (!cached && !quiet) say(errorText(e), true);
+      if (!cached && !quiet) sayFailure(e);
     }
   }
   async function choices() {
@@ -702,7 +711,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     } catch (e) {
       if (request !== choicesRequest.current) return;
       s.calendarsFailed = true;
-      say(errorText(e), true);
+      sayFailure(e);
     } finally {
       if (request === choicesRequest.current) s.calendarsLoaded = true;
     }
@@ -719,19 +728,20 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       const checkAccess = tr('Verifica l’accesso a Google Calendar.', 'Check access to Google Calendar.');
       if (failure || !own.length) {
         const needsAccess = ACCESS_CODES.includes(errorCode(failure));
-        say(failure && !needsAccess ? errorText(failure.message) : checkAccess, true);
+        if (failure && !needsAccess) sayFailure(failure);
+        else say(checkAccess, true);
         return;
       }
       void syncGoogleCalendars(own).then(({ synced, errors }) => {
         if (result.request !== choicesRequest.current) return;
-        if (errors.length) say(errorText(errors[0]), true);
+        if (errors.length) sayFailure(errors[0]);
         else if (synced !== own.length) say(checkAccess, true);
         else say(tr('Google Calendar collegato', 'Google Calendar connected'));
         if (synced) void load(true);
       });
     } catch (e) {
       // The person stopped it from the row: nothing went wrong.
-      if (!s.connectCancelled) say(errorText(e), true);
+      if (!s.connectCancelled) sayFailure(e);
     } finally {
       s.connectingId = null;
       s.connectCancelled = false;
@@ -760,12 +770,13 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     try {
       const result = await syncGoogleCalendars(shown);
       if (result.synced) s.syncedAt = Date.now() / 1000;
-      if (result.errors.length) say(errorText(result.errors[0]), true);
-      // One that did not sync may have lost Google's permission: its row says so.
-      if (result.synced < shown.filter((c) => c.provider_id !== 'local').length) await choices();
+      if (result.errors.length) sayFailure(result.errors[0]);
+      // One that did not sync may have lost Google's permission, and one that had lost it may have it again: its row says so.
+      const regained = shown.some((c) => c.provider_id !== 'local' && s.calendarErrors.some((e) => e.account_id === c.account_id));
+      if (regained || result.synced < shown.filter((c) => c.provider_id !== 'local').length) await choices();
       await load();
     } catch (e) {
-      say(errorText(e), true);
+      sayFailure(e);
     } finally {
       s.syncing = false;
     }
@@ -1161,11 +1172,10 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     description: choice.writable ? undefined : tr('Sola lettura', 'Read-only'),
     onSelect: () => toggleCalendar(choice),
   });
-  // An account without its calendars yet has one row: what it needs next.
-  function accountEntries(group: (typeof accountGroups)[number]): SidebarEntry[] {
+  // What an account needs next; its calendars, when it has them, are the rows after it.
+  function accountSteps(group: (typeof accountGroups)[number]): SidebarEntry[] {
     switch (group.state) {
       case 'ready':
-        return group.items.map(calendarEntry);
       case 'loading':
         return [];
       case 'connecting':
@@ -1223,7 +1233,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
             id: 'retry',
             label: tr('Riprova', 'Try again'),
             icon: 'refresh',
-            description: group.error ? errorText(group.error.message) : tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.'),
+            description: group.error ? errorText(group.error) : tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.'),
             onSelect: () => void choices(),
           },
         ];
@@ -1241,7 +1251,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
         ]
       : []),
     { id: 'local', label: tr('Su questo computer', 'On this computer'), entries: localCalendars.map(calendarEntry) },
-    ...accountGroups.map((group) => ({ id: `account-${group.id}`, label: group.name, entries: accountEntries(group) })),
+    ...accountGroups.map((group) => ({ id: `account-${group.id}`, label: group.name, entries: [...accountSteps(group), ...group.items.map(calendarEntry)] })),
     ...(desktop && s.calendarsLoaded && !accountGroups.length && openSettings
       ? [
           {
@@ -1269,7 +1279,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                 id: 'retry',
                 label: tr('Riprova', 'Try again'),
                 icon: 'refresh',
-                description: looseErrors.map((error) => errorText(error.message)).join(' · '),
+                description: looseErrors.map((error) => errorText(error)).join(' · '),
                 onSelect: () => void choices(),
               },
             ],
@@ -1342,11 +1352,15 @@ export default function Calendar({ active = true, notify, openSettings, resume }
         {folderLabel('Calendar')}
       </h1>
       {s.stale && (
-        <Note tone="warning" title={tr('Google Calendar non risponde', 'Google Calendar isn’t answering')}>
+        <Note
+          tone="warning"
+          title={s.stale === 'access' ? tr('Manca l’accesso a Google Calendar', 'Google Calendar needs your permission') : tr('Google Calendar non risponde', 'Google Calendar isn’t answering')}
+        >
           {tr(
             'Vedi gli appuntamenti dell’ultima sincronizzazione: potrebbero non essere aggiornati.',
             'These are the appointments of the last sync: they may be out of date.',
           )}
+          {s.stale === 'access' && tr(' Ricollega l’account dall’elenco dei calendari.', ' Reconnect the account from the list of calendars.')}
         </Note>
       )}
       <Schedule

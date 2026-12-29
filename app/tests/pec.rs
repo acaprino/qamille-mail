@@ -297,8 +297,8 @@ impl SecretStore for Secrets {
 }
 struct Files;
 impl AttachmentGateway for Files {
-    fn total_size(&self, _: &[String]) -> AppResult<u64> {
-        Ok(0)
+    fn total_size(&self, paths: &[String]) -> AppResult<u64> {
+        Ok(paths.len() as u64)
     }
     fn read_text(&self, _: &Attachment) -> AppResult<String> {
         Ok(String::new())

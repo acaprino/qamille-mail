@@ -109,7 +109,9 @@ are read when somebody asks for them.
    be read marks the list, and a marked list is never written.
 3. **Pages.** `domain/listing.rs` describes a page: its rows in order and what the whole
    list counts. `infrastructure/list_store.rs` finds it in `conversation_rows` or in
-   `message_glances`. `application/mail_rows.rs` reads the heads of the conversations of
+   `message_glances`. Sent is a mark of the message and not only its folder
+   (`Email::is_sent`): a message to oneself has one row, in the Inbox, and both lists show
+   it. `application/mail_rows.rs` reads the heads of the conversations of
    that page and the texts it shows. The cursor names the list, the last row and how many
    rows were given. A cursor of another list answers `list_changed`.
 4. **One state for a page.** `StoreRepository::read_pinned` takes a pooled connection and
@@ -215,7 +217,7 @@ the marker; `store.json` stays as it was that day. While another process uses
 the workspace, or when the move fails, everything stays on `store.json` and the
 next start tries again. The sample workspace (`QAMILLE_DEMO`) always uses JSON.
 
-The changes to schema versions 10 and 11 follow the same lock. An earlier Qamille that
+The changes to schema versions 10, 11 and 14 follow the same lock. An earlier Qamille that
 is still running would write mail without its conversations or its rows at a glance.
 While any other process holds `workspace-engine.lock`, the database stays at its version
 and mail works without them. The next start that finds the workspace free changes
@@ -556,6 +558,8 @@ validation, which is an error and not a question, then the advice.
   subject. Its list of expressions has a version. A denial just before an expression
   silences it, and for some so do the words about a file of somebody else.
   Quotations, signatures, addresses and markup do not count.
+- `send_warnings` itself names every attached file of 0 bytes, for every mailbox
+  too. Gmail leaves it out when it delivers, while the copy in Sent keeps it.
 - The PEC adapter measures the encoded message with the same writer as delivery.
 
 The composer's Send calls `UndoService::queue_send` with the revision and the

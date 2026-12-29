@@ -88,7 +88,8 @@ installato, riaprilo e controlla che bozze, invii e modifiche ci siano ancora, u
 blocco con gli stessi passi, poi prosegui dal caso successivo. Lo stesso blocco non deve fermare il collaudo. Se
 Qamille non si apre più, non toccare «data»: fermati e dimmelo.
 Per provare senza rete non spegnere quella del PC: ti fermeresti anche tu. Chiedimi di confermare una regola del
-firewall che blocca solo Qamille.exe, e toglila subito dopo.
+firewall che blocca solo Qamille.exe, e toglila subito dopo. Il blocco del firewall e il nome che non si risolve sono due
+casi diversi: annota quale hai provato.
 
 COME SCRIVI GLI ESITI
 - verbale.md, una riga per caso: ID, gesto, atteso, osservato, secondi, esito, prova.

@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub(super) const SCHEMA: &str = include_str!("sqlite_conversations.sql");
 /// The work of `index_jobs` that builds the conversations of an account, and the version of the rules it applies.
 const JOB: &str = "conversations";
-const RULES: i64 = 1;
+const RULES: i64 = 2;
 /// The most messages of a new account whose conversations are made in the write that brings them.
 const AT_ONCE: usize = 1_000;
 /// How long a failed building waits, doubled at each attempt.
@@ -170,7 +170,7 @@ fn gather(connection: &Connection, account: u32, wanted: Wanted, mail: &mut BTre
         &format!(
             "SELECT e.seq, e.account_id, e.id, e.folder, e.message_id, e.thread_id, e.in_reply_to, e.local_sent, e.date, e.read, \
              e.pinned, e.done, e.set_aside, e.category, e.snoozed_until, e.reminder_at, e.due, e.returned_at, \
-             e.pec <> 'null' FROM {from}"
+             e.pec <> 'null', e.remote_labels FROM {from}"
         ),
         (account, key),
         |c| {
@@ -196,6 +196,7 @@ fn gather(connection: &Connection, account: u32, wanted: Wanted, mail: &mut BTre
                     returned_at: c.get()?,
                     // The rules only ask whether the message is certified.
                     pec: c.get::<bool>()?.then(Box::<PecInfo>::default),
+                    remote_labels: c.json()?,
                     ..Default::default()
                 },
             ))
@@ -600,9 +601,23 @@ fn clear(connection: &Connection, account: u32) -> AppResult<()> {
     Ok(())
 }
 
-/// Starts the account from its first message. What is written from now on is in the feed after `feed_seq`.
+/// Starts the account from nothing.
 fn restart(connection: &Connection, account: u32) -> AppResult<()> {
     clear(connection, account)?;
+    begin(connection, account)
+}
+
+/// After the rules changed: every account is read again, and only the rows that differ are written.
+pub(super) fn begin_all(connection: &Connection) -> AppResult<()> {
+    execute(connection, "DELETE FROM index_jobs WHERE kind = ?1", [JOB])?;
+    for account in all(connection, "SELECT account_id FROM conversation_state", [], |c| c.get::<u32>())? {
+        begin(connection, account)?;
+    }
+    Ok(())
+}
+
+/// Starts the account from its first message. What is written from now on is in the feed after `feed_seq`.
+fn begin(connection: &Connection, account: u32) -> AppResult<()> {
     execute(
         connection,
         "INSERT INTO conversation_state (account_id, generation, status, after_seq, feed_seq) \

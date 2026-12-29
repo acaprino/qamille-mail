@@ -17,10 +17,11 @@ impl Size {
     }
 
     /// The server counts transport bytes. A usual base64 line encodes 57
-    /// bytes in 76 characters followed by CRLF. Quoted printable varies.
+    /// bytes in 76 characters followed by CRLF, and fewer than 4 characters
+    /// hold none: an empty file may travel as one CRLF. Quoted printable varies.
     pub(crate) fn from_wire(octets: u32, base64: bool) -> Self {
         let n = u64::from(octets);
-        Self::Estimate(if base64 { n * 57 / 78 } else { n })
+        Self::Estimate(if !base64 { n } else if n < 4 { 0 } else { n * 57 / 78 })
     }
 }
 

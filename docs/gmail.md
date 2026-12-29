@@ -82,7 +82,7 @@ l'anteprima prima di estenderla ai messaggi precedenti.
 | Permesso mancante, Gmail API disattivata o divieto del dominio | Segui il rimedio nella [tabella degli accessi](oauth-google.md#scegliere-i-permessi-della-posta). Riprovare senza cambiare nulla dà lo stesso esito. |
 | Spazio locale insufficiente | Controlla lo spazio libero e la quota della casella. Liberare spazio locale lascia gli originali in Gmail. |
 | Accesso da rinnovare | Usa **Riconnetti** per la casella indicata. Se il dominio blocca il servizio, consulta l'amministratore. |
-| Senza connessione | Consulta i dati disponibili sul dispositivo. Al ritorno della rete Qamille recupera le modifiche. |
+| Senza connessione | Consulta i dati disponibili sul dispositivo. Un messaggio che non hai mai aperto mostra «Connettiti per leggere il messaggio»: quando la rete torna premi **Riprova**. Al ritorno della rete Qamille recupera le modifiche. |
 
 Il limite di **2 GB in 24 ore** riguarda i download IMAP automatici di Gmail.
 Le API hanno [quote e limiti di banda propri](provider/gmail.md#quote-e-banda-delle-api).
@@ -96,6 +96,15 @@ sul disco. Aumentare lo spazio locale lascia invariate le quote Google.
 Qamille controlla la [bozza prima dell'invio](posta-uso-quotidiano.md#2-controllare-gli-allegati).
 Se la modifichi anche in Gmail e cambia la versione sul server, controlla le due
 copie prima di procedere. Quando Gmail accetta l'invio, la copia compare in Inviati.
+
+Se la connessione non si apre, perché manca la rete o perché un firewall o una VPN
+la bloccano, il messaggio resta in coda e parte da solo quando torna. Un invio
+chiesto da un assistente aspetta al massimo un quarto d'ora: poi un avviso ti
+chiede di decidere.
+
+In una casella migrata un messaggio che scrivi al tuo stesso indirizzo è uno solo e
+compare sia in Posta in arrivo sia in Inviati. **Archivia** lo toglie da Posta in
+arrivo e lo lascia in Inviati. Il cestino lo toglie da entrambe.
 
 Se vedi **Invio da verificare**, la connessione potrebbe essersi interrotta dopo
 che Gmail ha accettato il messaggio. Controlla Inviati e lascia che Qamille

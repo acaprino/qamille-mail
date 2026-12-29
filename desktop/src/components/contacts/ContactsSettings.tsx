@@ -54,10 +54,11 @@ export default function ContactsSettings({ notify, onDraft }: ContactsSettingsPr
         ...known.filter((id) => !order.includes(id)),
       ];
       const roles = settings.roles.join(', ');
-      // «Aggiorna ora» and a book's switch read the settings again: edits not saved yet stay.
-      const edited = dirty();
-      s.priority = complete(edited ? s.priority : settings.priority);
-      if (!edited) s.roles = roles;
+      // The first read, «Aggiorna ora» and a book's switch: each field edited since the last read stays as it is.
+      const [readPriority, readRoles]: [string[], string] = s.initial ? JSON.parse(s.initial) : [[], ''];
+      const priorityEdited = JSON.stringify(s.priority) !== JSON.stringify(readPriority);
+      s.priority = complete(priorityEdited ? s.priority : settings.priority);
+      if (s.roles === readRoles) s.roles = roles;
       s.initial = JSON.stringify([complete(settings.priority), roles]);
     } catch (e) {
       notify(errorText(e), true);

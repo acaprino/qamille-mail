@@ -521,6 +521,13 @@ impl DraftService {
         let to = self.validate(&store, draft)?;
         validate_sender(&store, draft)?;
         let mut warnings = send_review::warnings(draft);
+        // Gmail leaves a file of 0 bytes out of what it delivers, and says nothing.
+        for path in &draft.attachments {
+            if self.context.attachments.total_size(std::slice::from_ref(path))? == 0 {
+                let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+                warnings.push(SendWarning::EmptyFile { name: name.into() });
+            }
+        }
         if self.context.mail.capabilities(account).send_limits.is_none() { return Ok(warnings); }
         let sender = account.sender_name(draft.from_alias.as_deref(), &store.settings.user_name);
         let id = super::mcp_outbox::message_id(draft, self.context.attachments.as_ref())?;

@@ -136,6 +136,10 @@ le mantiene con queste scelte.
   byte occupati. Da lì vengono le liste per singolo messaggio, i contatori, le quote e
   la coda dell'indice. A indice completo la coda si rilegge solo quando l'archivio
   cambia. Un archivio esistente la riempie a lotti, come le conversazioni.
+- **Inviati.** Lo schema 14 aggiunge l'indice dei messaggi elencati in Inviati, che
+  comprende un messaggio scritto a sé stessi mentre la sua riga è in Posta in arrivo.
+  Al passaggio le righe brevi e le conversazioni si rileggono a lotti. Si riscrive
+  solo ciò che cambia e le conversazioni conservano il loro ID.
 
 ## 3. Lista, lettore e memoria
 

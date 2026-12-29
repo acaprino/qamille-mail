@@ -3,6 +3,12 @@ import crypto from 'node:crypto';
 
 const GROUPS = ['names', 'emailAddresses', 'phoneNumbers', 'addresses', 'organizations', 'birthdays', 'biographies'];
 const fail = (status, code, message) => { throw Object.assign(new Error(message), { status, body: { error: { code: status, status: code, message } } }); };
+/** The refusals a test can ask for, by name (`People.fail`). */
+export const REFUSALS = {
+  denied: [403, 'PERMISSION_DENIED', 'The caller does not have permission'],
+  tooMany: [429, 'RESOURCE_EXHAUSTED', "Quota exceeded for quota metric 'Critical read requests (Contact and Profile Reads)'"],
+  unavailable: [503, 'UNAVAILABLE', 'The service is currently unavailable.'],
+};
 
 export class People {
   constructor() {
@@ -10,8 +16,11 @@ export class People {
     this.others = new Map();
     this.version = 1;
     this.expiredTokens = false;
+    this.failures = [];
     this.pageSize = 1000;
   }
+  /** The next `times` requests with this method are refused with `error`, a name of REFUSALS. */
+  fail({ method, times = 1, error }) { this.failures.push({ method, times, refusal: REFUSALS[error] }); }
   of(email) {
     if (!this.contacts.has(email)) { this.contacts.set(email, new Map()); this.others.set(email, new Map()); }
     return this.contacts.get(email);
@@ -20,13 +29,16 @@ export class People {
     const id = person.resourceName ?? `people/c${crypto.randomInt(1e12)}`;
     const etag = `e${++this.version}`;
     const tail = id.split('/')[1];
+    // The source is the contact too, with the number of its name in hexadecimal: Google's answers are like this.
+    const source = { type: 'CONTACT', id: BigInt(tail.slice(1)).toString(16) };
     const saved = {
       ...person, resourceName: id, etag: `%${etag}`, version: this.version,
-      metadata: { sources: [{ type: 'CONTACT', id: tail, etag, updateTime: new Date().toISOString() }], objectType: 'PERSON' },
+      metadata: { sources: [{ ...source, etag, updateTime: new Date().toISOString() }], objectType: 'PERSON' },
     };
+    for (const group of GROUPS) if (saved[group]) saved[group] = saved[group].map((item, i) => ({ ...item, metadata: { ...(i ? {} : { primary: true }), source } }));
     if (saved.names?.[0]) {
       const [name] = saved.names;
-      saved.names = [{ ...name, metadata: { primary: true }, displayName: [name.givenName, name.middleName, name.familyName].filter(Boolean).join(' ') }];
+      saved.names = [{ ...name, displayName: [name.givenName, name.middleName, name.familyName].filter(Boolean).join(' ') }];
     }
     for (const group of GROUPS) if (saved[group] && !saved[group].length) delete saved[group];
     this.of(email).set(id, saved);
@@ -42,6 +54,8 @@ export class People {
   }
 
   handle({ method, path, query, body, email }) {
+    const failure = this.failures.find((one) => one.times > 0 && one.method === method);
+    if (failure) { failure.times--; fail(...failure.refusal); }
     const mine = this.of(email);
     if (path === '/people/me/connections' && method === 'GET') return this.list(mine, 'connections', 'personFields', query);
     if (path === '/otherContacts' && method === 'GET') return this.list(this.others.get(email), 'otherContacts', 'readMask', query);
@@ -65,6 +79,7 @@ export class People {
     }
     if (action === 'updateContact' && method === 'PATCH') {
       const source = body.metadata?.sources?.find((s) => s.type === 'CONTACT') ?? fail(400, 'INVALID_ARGUMENT', 'Request must have a contact source.');
+      if (!body.etag && !(source.etag && source.id === person.metadata.sources[0].id)) fail(400, 'INVALID_ARGUMENT', 'Request must set person.etag or person.metadata.sources.etag for the source that is being updated.');
       if (source.etag !== person.metadata.sources[0].etag) fail(400, 'FAILED_PRECONDITION', 'Request person.etag is different than the current person.etag. Clear local cache and get the latest person.');
       this.check(body);
       const fields = (query.get('updatePersonFields') ?? '').split(',').filter(Boolean);

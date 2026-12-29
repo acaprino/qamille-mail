@@ -33,10 +33,10 @@ fn verified_location(location: &RemoteLocation, email: &Email) -> bool {
 
 /// The copy written here when a message left, and Gmail's own among the sent as a listing gives it: without its text,
 /// so without its fingerprint. Qamille wrote that Message-ID for that one delivery, and only the owner puts messages
-/// among the sent.
+/// among the sent; one to oneself is in the Inbox too.
 fn own_sent(local: &Email, listed: &Email) -> bool {
     local.local_sent && local.remote_global_id.is_none()
-        && listed.remote_global_id.is_some() && listed.folder == "Sent"
+        && listed.remote_global_id.is_some() && listed.is_sent()
         && !local.message_id.is_empty()
         && local.message_id.trim_matches(['<', '>']) == listed.message_id.trim_matches(['<', '>'])
 }
@@ -241,6 +241,8 @@ mod tests {
         let local = Email { local_sent: true, folder: "Sent".into(), uid: None, message_id: "<same-header@example.com>".into(), ..email() };
         let listed = Email { folder: "Sent".into(), remote_folder: Some("All Mail".into()), remote_global_id: Some(1), date: 101, ..email() };
         assert!(same_message(&local, &listed) && same_message(&listed, &local));
+        let to_oneself = Email { folder: "Inbox".into(), remote_labels: vec!["INBOX".into(), "SENT".into()], ..listed.clone() };
+        assert!(same_message(&local, &to_oneself) && same_message(&to_oneself, &local));
         for other in [
             Email { folder: "Inbox".into(), ..listed.clone() },
             Email { message_id: "another@example.com".into(), ..listed.clone() },

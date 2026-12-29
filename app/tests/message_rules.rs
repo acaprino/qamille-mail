@@ -16,6 +16,7 @@ use qamille::{
     },
     domain::{
         activity::ActivityFilter,
+        indexing::{MessageIndexState, VERSION},
         message_rule::{Condition, DecisionState, Effect, Rule, RuleAction, Tally},
         pec::{PecInfo, PecKind},
         undo::UndoStatus,
@@ -367,6 +368,28 @@ fn pu13_the_preview_tells_the_effects_apart_and_touches_nothing() {
 
     assert_eq!(h.stored_whole(), before, "a preview writes nothing");
     assert!(h.applied().is_empty() && h.recorder.0.lock().unwrap().is_empty(), "and asks nothing of the provider");
+}
+
+/// Gmail lists a message without its files, and the index is what reads them.
+#[test]
+fn pu13_the_index_answers_for_the_files_and_leaves_the_other_previews_as_they_are() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let ids = h.seed(vec![Email { remote_only: true, attachments_unknown: true, ..message(a, 18, "Inbox", "Preventivo") }]);
+    let with_files = rule(a, vec![Condition::Attachment], label());
+    assert_eq!(counts(&h.rules.preview(with_files.clone()).unwrap()), [0, 0, 0, 1, 0]);
+
+    let kept = h.rules.save(rule(a, vec![from_supplier()], label())).unwrap();
+    let seen = h.rules.preview(kept).unwrap();
+    // As the versions that never cleared `attachments_unknown` left it.
+    h.context.update(|store| {
+        let email = store.email_mut(ids[0]).unwrap();
+        email.remote_content_hash = "read".into();
+        email.search_index = MessageIndexState { version: VERSION, content_hash: "read".into(), ..Default::default() };
+        Ok(())
+    }).unwrap();
+    assert_eq!(h.rules.apply(seen.token).unwrap(), 1, "that rule does not ask for the files");
+    assert_eq!(counts(&h.rules.preview(with_files).unwrap()), [0; 5], "read, and it has none");
 }
 
 #[test]

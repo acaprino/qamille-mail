@@ -485,8 +485,8 @@ export interface ListFilter {
 }
 /**
  * One message as `read_rows` answers it: the summary `list_mail` returns (`date` is the inbox
- * date, the list's sort key) plus three flags that decide whether it belongs to Inbox, Tasks or
- * Snoozed. The flags are always present, `null` / `false` when unset, because the backend
+ * date, the list's sort key) plus four flags that decide whether it belongs to Inbox, Tasks,
+ * Snoozed or Sent. The flags are always present, `null` / `false` when unset, because the backend
  * serializes an `Option` as `null` and never leaves the key out. The summary alone is not
  * enough: without `snoozed_until` a message that was just snoozed would still match the Inbox.
  * `flushRows` (App.svelte) reloads the list instead of patching it when any row lacks a flag
@@ -496,6 +496,8 @@ export interface MailRow extends EmailSummary {
   snoozed_until: number | null;
   set_aside: boolean;
   reminder_at: number | null;
+  /** Listed in Sent, whatever its folder: a message to oneself is in the Inbox too. */
+  sent: boolean;
 }
 
 /** Mirror of `SyncPhase` in app/src/application/mail_sync_status.rs (snake_case). */

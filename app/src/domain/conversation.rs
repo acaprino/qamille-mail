@@ -121,6 +121,7 @@ impl<'a> View<'a> {
             Self::Tasks => email.is_task() && email.is_live(),
             Self::Snoozed => email.is_snoozed(now) && email.is_live(),
             Self::Label(_) => email.is_live(),
+            Self::Folder(folder) if folder.eq_ignore_ascii_case("Sent") => email.has(mark::SENT),
             Self::Folder(folder) => email.folder.eq_ignore_ascii_case(folder),
         }
     }
@@ -141,7 +142,7 @@ impl<'a> View<'a> {
 /// snoozed mail included, is not one of them: no list of the app opens it.
 pub fn views(email: &Email, now: i64) -> BTreeSet<String> {
     let folder = (!email.folder.eq_ignore_ascii_case("Inbox")).then_some(View::Folder(&email.folder));
-    [View::Inbox, View::Waiting, View::Tasks, View::Snoozed]
+    [View::Inbox, View::Waiting, View::Tasks, View::Snoozed, View::Folder("Sent")]
         .into_iter()
         .chain(email.labels.iter().map(|label| View::Label(label)))
         .chain(folder)
@@ -246,6 +247,7 @@ pub fn known_parents(conversation: &[&Email]) -> HashMap<u64, u64> {
 pub fn same_place(a: &Email, b: &Email) -> bool {
     (a.id, a.account_id, a.local_sent) == (b.id, b.account_id, b.local_sent)
         && a.folder == b.folder
+        && a.is_sent() == b.is_sent()
         && a.message_id == b.message_id
         && a.thread_id == b.thread_id
         && a.in_reply_to == b.in_reply_to

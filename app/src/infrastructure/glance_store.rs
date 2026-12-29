@@ -55,9 +55,16 @@ pub(super) fn start(connection: &Connection) -> AppResult<()> {
 pub(super) fn ready(connection: &Connection) -> AppResult<bool> {
     Ok(progress(connection)? == Some(Progress::Ready))
 }
-/// Whether there is a batch to make.
+/// Whether there is a batch to make. A database left in an older shape waits: the older Qamille that shares it
+/// would make every row again by its own rules, and this one by these, without end.
 pub(super) fn pending(connection: &Connection) -> AppResult<bool> {
-    Ok(matches!(progress(connection)?, Some(Progress::After(_))))
+    Ok(matches!(progress(connection)?, Some(Progress::After(_))) && current(connection)?)
+}
+/// Whether the database has the shape these rules came with (schema 14).
+fn current(connection: &Connection) -> AppResult<bool> {
+    connection
+        .query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'message_glances_sent')", [], |row| row.get(0))
+        .map_err(db)
 }
 
 fn write(connection: &Connection, email: &Email) -> AppResult<()> {

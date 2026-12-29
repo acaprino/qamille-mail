@@ -75,6 +75,23 @@ fn one_reading_serves_the_index_the_text_the_files_and_the_export() {
     assert!(asked(&bench).is_empty());
 }
 
+/// The copy among the Sent keeps a file of 0 bytes, and Gmail gives nothing to ask for it by.
+#[test]
+fn an_empty_file_is_read_as_it_is() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    let file = json!({"name": "vuoto.pdf", "type": "application/pdf", "bytes": ""});
+    arrive(&account, "Vuoto", json!({"labels": ["\\Sent"], "flags": ["\\Seen"], "from": account.email, "to": "bruno@example.invalid", "files": [file]}));
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    // The first look lists the inbox alone: what was sent comes with the rest of the mailbox.
+    app.finish(&bench, &account);
+    let id = app.row(&account, "Vuoto").id;
+    let file = app.mail.read(id).unwrap().attachments.remove(0);
+    assert_eq!((file.name.as_str(), file.size), ("vuoto.pdf", 0));
+    assert!(app.mail.attached_document(id, file.id, &[]).unwrap().bytes.is_empty());
+}
+
 #[test]
 fn who_opens_a_message_does_not_wait_for_the_index() {
     let bench = Bench::new();
@@ -187,6 +204,45 @@ fn a_label_costs_no_download_and_no_vector() {
     assert_eq!(asked(&bench), ["messages.get raw"]);
     assert_eq!(index(&app), before);
     assert_eq!(found(&app), [row.id]);
+}
+
+/// Gmail lists a message without its files: in the acceptance run of 29 December 2026 they were known 38 seconds after it.
+#[test]
+fn a_search_by_file_says_that_some_files_are_not_read_yet() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    arrive(&account, "Listino", json!({"body": "I prezzi.", "files": [{"name": "listino.csv", "type": "text/csv", "bytes": "vite;10"}]}));
+    arrive(&account, "Saluti", json!({"body": "A presto."}));
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    app.finish(&bench, &account);
+    let find = |search: &str| {
+        let page = app.mail.list(MailQuery { folder: "Inbox".into(), search: search.into(), limit: 10, ..Default::default() }).unwrap();
+        let info = page.search.unwrap();
+        (page.items.into_iter().map(|item| item.subject).collect::<Vec<_>>(), info.coverage, info.notice)
+    };
+    for search in ["type:csv", "filename:listino", "has:attachment", "-has:attachment"] {
+        assert_eq!(find(search), (vec![], "partial".to_owned(), Some("Attachments not read yet in 2 messages.".to_owned())), "{search}");
+    }
+
+    // Gmail knows them, and its answer covers the search that asked.
+    for (search, subject) in [("has:attachment", "Listino"), ("-has:attachment", "Saluti")] {
+        assert!(app.mail.search_remote(search, None, None).unwrap().errors.is_empty());
+        let (found, coverage, _) = find(search);
+        assert_eq!((found, coverage.as_str()), (vec![subject.to_owned()], "complete"), "{search}");
+    }
+
+    app.index(&bench);
+    let read = [("type:csv", "Listino"), ("filename:listino", "Listino"), ("-type:csv", "Saluti")];
+    for (search, subject) in read {
+        assert_eq!(find(search), (vec![subject.to_owned()], "complete".to_owned(), None), "{search}");
+    }
+    // As the versions that never cleared the mark left it.
+    let id = app.row(&account, "Saluti").id;
+    app.change(|store| store.emails.by_id_mut(id).unwrap().attachments_unknown = true);
+    for (search, subject) in read {
+        assert_eq!(find(search), (vec![subject.to_owned()], "complete".to_owned(), None), "{search}");
+    }
 }
 
 // G15

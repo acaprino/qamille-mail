@@ -1,6 +1,9 @@
 use chrono::{NaiveDate, TimeZone, Utc};
 use qamille::{
-    domain::search::{ParsedQuery, execute},
+    domain::{
+        indexing::{MessageIndexState, VERSION},
+        search::{ParsedQuery, execute},
+    },
     model::*,
 };
 
@@ -348,6 +351,38 @@ fn headers_of_mail_without_a_downloaded_body_still_match_plain_words() {
     assert!(!ids(&store, "-rossi").contains(&1));
     assert!(!ids(&store, "-firmato").contains(&1));
     assert!(ids(&store, "body:cucina").is_empty());
+}
+
+/// Gmail lists a message without its files, and the index is what reads them.
+#[test]
+fn files_not_read_yet_neither_bring_a_message_in_nor_leave_it_out() {
+    let mut store = fixture();
+    store.emails[0].remote_only = true;
+    store.emails[0].attachments_unknown = true;
+    let asked = ["type:csv", "filename:listino", "has:attachment", "has:spreadsheet"];
+    for query in asked {
+        assert!(ids(&store, query).is_empty(), "{query}");
+        assert_eq!(ids(&store, &format!("-{query}")), vec![2], "{query}: only the message known to have none");
+    }
+    assert_eq!(ids(&store, "from:maria@example.com OR type:csv"), vec![1], "the sender is enough");
+    let may_answer = |query: &str| ParsedQuery::parse(&store, query, 0).unwrap().may_answer(&store.emails[0]);
+    assert!(!may_answer("type:csv") && !may_answer("firmato -has:attachment"));
+    assert!(may_answer("\"firmato\""), "a word not read yet does not leave it out");
+
+    store.emails[0].attachments.push(Attachment { id: 99, name: "listino.csv".into(), mime: "text/csv".into(), ..Default::default() });
+    for query in asked {
+        assert_eq!(ids(&store, query), vec![1], "{query}");
+    }
+
+    // Without files: listed whole, read by a version that left it marked, and set aside unread.
+    store.emails[0].attachments.clear();
+    for (marked, version, hash, found) in [(false, 0, "", vec![1, 2]), (true, VERSION, "read", vec![1, 2]), (true, VERSION, "", vec![2])] {
+        let email = &mut store.emails[0];
+        email.attachments_unknown = marked;
+        email.remote_content_hash = hash.into();
+        email.search_index = MessageIndexState { version, content_hash: hash.into(), ..Default::default() };
+        assert_eq!(ids(&store, "-has:attachment"), found, "{marked} {hash:?}");
+    }
 }
 
 #[test]

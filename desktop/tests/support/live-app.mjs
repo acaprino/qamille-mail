@@ -164,6 +164,8 @@ export class LiveApp {
   get reader() { return this.page.getByRole('region', { name: 'Pannello di lettura' }); }
   get composer() { return this.page.getByRole('tabpanel').filter({ visible: true }); }
   get notices() { return this.page.getByRole('region', { name: 'Azioni recenti sulle email' }); }
+  /** What failed, and what waits for another attempt, stands in the page; the notices above float while they count down. */
+  get unfinished() { return this.page.getByRole('region', { name: 'Azioni non completate' }); }
   /** A command of the message being read, from its bar or from «Altre azioni». */
   async command(name) {
     const inBar = this.button(name, this.reader).first();

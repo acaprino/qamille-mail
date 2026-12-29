@@ -70,11 +70,13 @@ await page.addInitScript(() => {
         if (window.holdPreviousVisit) {
           await new Promise(resolve => { window.releaseCalendars = resolve; });
           errors.push({ account_id: 1, code: 'sign_in_required', message: 'Previous account' });
-        } else if (consented && !window.needsConsent) items.push(
-          { id: 'ada@example.com', provider_id: 'google', account_id: 1, name: 'ada@example.com', time_zone: 'Europe/Rome', writable: true },
+        } else if ((consented && !window.needsConsent) || window.permissionExpired) items.push(
+          // The saved ones, when the permission has ended: nothing can be written there.
+          { id: 'ada@example.com', provider_id: 'google', account_id: 1, name: 'ada@example.com', time_zone: 'Europe/Rome', writable: !window.permissionExpired },
           { id: 'holidays', provider_id: 'google', account_id: 1, name: 'Holidays', time_zone: 'Europe/Rome', writable: false },
         );
-        else if (window.permissionExpired) errors.push({ account_id: 1, code: 'sign_in_expired', message: 'Google sign-in expired' });
+        if (window.holdPreviousVisit || (consented && !window.needsConsent)) return { items, errors };
+        if (window.permissionExpired) errors.push({ account_id: 1, code: 'sign_in_expired', message: 'Google sign-in expired' });
         else errors.push({ account_id: 1, code: 'calendar_consent_required', message: 'Run authorize_calendar to grant calendar access for this account' });
         return { items, errors };
       }
@@ -93,7 +95,7 @@ await page.addInitScript(() => {
         if (args.args.calendar_id !== 'local') {
           if (window.heldReads) await window.heldReads;
           if (window.offline && !args.args.cached) throw { code: 'provider_unavailable', message: 'Calendar request did not complete: no network' };
-          if (window.permissionExpired) throw { code: 'sign_in_expired', message: 'Google sign-in expired' };
+          if (window.permissionExpired && !args.args.cached) throw { code: 'sign_in_expired', message: 'Google sign-in expired' };
         }
         // A recurring instance and an invitation belong only to the writable Google calendar.
         const items = events.filter((event) => !(event.recurringEventId || event.organizer) || args.args.calendar_id === 'ada@example.com');
@@ -272,17 +274,38 @@ try {
   await revisit();
   await expect
     .poll(async () => (await section('account-1'))?.entries.map((e) => [e.id, e.label, e.description]))
-    .toEqual([['connect', 'Reconnect Google Calendar', 'Google’s permission expired or was revoked']]);
+    .toEqual([
+      ['connect', 'Reconnect Google Calendar', 'Google’s permission expired or was revoked'],
+      ['1:ada@example.com', 'Primary calendar', 'Read-only'], ['1:holidays', 'Holidays', 'Read-only'],
+    ]);
+  // The appointments of the last sync stay, said to be old, and Google is not asked for them again and again.
+  const missing = page.getByText('Google Calendar needs your permission');
+  await expect(missing).toBeVisible();
+  await expect(block('Weekly review')).toHaveCount(1);
+  const asked = () => page.evaluate(() => window.calendarCalls.filter(({ action, args }) => action === 'list_events' && args.calendar_id !== 'local' && !args.cached).length);
+  const before = await asked();
+  await page.evaluate(() => window.liveRead());
+  await expect(block('Weekly review')).toHaveCount(1);
+  assert.equal(await asked(), before, 'a permission known to be missing is not tried every minute');
+  // Given again elsewhere: the button that syncs finds it.
+  await page.evaluate(() => { window.needsConsent = window.permissionExpired = false; });
+  await page.getByRole('button', { name: 'Sync visible calendars' }).click();
+  await expect(missing).toHaveCount(0);
+  await expect.poll(accountActions).toHaveLength(2);
+  await page.evaluate(() => { window.needsConsent = window.permissionExpired = true; });
+  await revisit();
+  await expect.poll(accountActions).toHaveLength(3);
   await page.evaluate(() => { window.needsConsent = window.permissionExpired = false; });
   await press('account-1', 'connect');
   await expect.poll(accountActions).toHaveLength(2);
   await expect.poll(connectionNotices).toBe(2);
+  await expect(missing).toHaveCount(0);
   console.log('PASS an expired Google permission is renewed from the row of its account');
 
   // Google ends the permission while the calendar is open: a new read is enough for the row to say it.
   await page.evaluate(() => { window.needsConsent = window.permissionExpired = true; });
   await page.getByRole('button', { name: /^Next (day|week|month)$/ }).click();
-  await expect.poll(async () => (await section('account-1'))?.entries.map((e) => e.label)).toEqual(['Reconnect Google Calendar']);
+  await expect.poll(async () => (await section('account-1'))?.entries.map((e) => e.label)).toEqual(['Reconnect Google Calendar', 'Primary calendar', 'Holidays']);
   await page.getByRole('button', { name: /^Previous (day|week|month)$/ }).click();
   // The consent given while another page is open connects the calendar all the same.
   await page.evaluate(() => { window.holdConsent = true; });

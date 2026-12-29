@@ -1289,6 +1289,7 @@ mod tests {
         for (encoding, octets, size) in [
             (ContentEncoding::Base64, 14_348_936, 10_485_760),
             (ContentEncoding::Base64, 0, 0),
+            (ContentEncoding::Base64, 2, 0),
             (ContentEncoding::SevenBit, 1_000, 1_000),
             (ContentEncoding::QuotedPrintable, 1_000, 1_000),
         ] {

@@ -116,6 +116,7 @@ export class FakeGoogle {
     this.shownAddress = new Map(); // the address the profile shows, when it is not the one of the sign-in
     this.held = []; // answers that wait for release()
     this.denyMail = false; // the ports of IMAP and SMTP are closed
+    this.cutOpening = false; // a firewall: every new HTTPS connection is cut before the TLS handshake ends
     this.holdMail = null; // the next IMAP command like this waits for release(), with those after it on its connection
     this.connections = { imap: 0, smtp: 0 };
     this.calendars = new Calendars(this);
@@ -152,7 +153,7 @@ export class FakeGoogle {
   passwordOf(email) { return this.passwords.get(email?.toLowerCase()); }
 
   /** Keeps the sender's copy and puts the message in the inbox of every recipient who lives here. */
-  deliver(sender, raw, recipients) {
+  deliver(sender, raw, recipients, received = raw) {
     const mime = parseMime(raw);
     const box = this.mailbox(sender);
     if (box.certified) return certify(this, sender, raw, recipients);
@@ -161,11 +162,11 @@ export class FakeGoogle {
     const sent = same ?? box.add(raw, { date, labels: recipients.includes(sender) ? ['\\Sent', '\\Inbox'] : ['\\Sent'], flags: recipients.includes(sender) ? [] : ['\\Seen'] });
     const parent = box.messages.find((m) => m !== sent && mime.get('in-reply-to') && m.mime.get('message-id') === mime.get('in-reply-to'));
     parent?.flags.add('\\Answered');
-    for (const email of new Set(recipients)) if (email !== sender) this.mailbox(email)?.add(raw, { date });
+    for (const email of new Set(recipients)) if (email !== sender) this.mailbox(email)?.add(received, { date });
     return sent;
   }
 
-  /** Refuse the connection before a send can leave. A reset after connect is an uncertain delivery. */
+  /** Refuse the connection before a send can leave. A reset after the connection is open is an uncertain delivery. */
   goOffline() { return this.stop(); }
   async goOnline() {
     for (const [server, name] of this.servers) {
@@ -204,7 +205,7 @@ export class FakeGoogle {
       const mail = { imap: 'imap', smtp: 'smtp', submission: 'smtp' }[name];
       server.on('connection', (socket) => {
         if (mail) this.connections[mail]++;
-        if (mail && this.denyMail) return socket.destroy();
+        if ((mail && this.denyMail) || (name === 'https' && this.cutOpening)) return socket.destroy();
         this.sockets.add(socket);
         socket.on('close', () => this.sockets.delete(socket));
       });

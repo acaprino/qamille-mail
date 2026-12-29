@@ -11,7 +11,7 @@ import { call, desktop, errorText } from '../lib/api';
 import { parseAppEvent } from '../lib/events';
 import { listedTotal } from '../lib/mail-sync';
 import { rowDate, shortDate } from '../lib/regional';
-import { backendText, tr } from '../lib/i18n';
+import { backendText, failureText, tr } from '../lib/i18n';
 import { useReactive } from '../lib/store';
 
 type Status = {
@@ -168,7 +168,7 @@ export default function IndexingSettings({ professional }: IndexingSettingsProps
       );
     if (history.complete) return tr('Tutta la posta è in elenco', 'All mail is in the list');
     if (history.last_error)
-      return `${tr('Recupero in pausa, riprova da solo', 'Paused, it retries on its own')}: ${backendText(history.last_error)}`;
+      return `${tr('Recupero in pausa, riprova da solo', 'Paused, it retries on its own')}: ${failureText(history.last_error)}`;
     return tr('Recupero della posta precedente in corso', 'Bringing in older mail');
   }
   useEffect(() => {

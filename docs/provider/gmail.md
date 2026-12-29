@@ -169,6 +169,22 @@ Fonti lette il 27 dicembre 2026: [documento di discovery](https://gmail.googleap
 - Una risposta entra nella conversazione se ha `threadId`, `References` e `In-Reply-To` corretti e lo stesso oggetto.
 - Nel medesimo invio Gmail ha sostituito il `Message-ID` scritto da Qamille.
   Il simulatore copre sia la conservazione sia la sostituzione con `ownIds`.
+- Un messaggio scritto al proprio indirizzo è uno solo, con `SENT` e `INBOX`. Osservato il 29 dicembre 2026 nel
+  collaudo fra due caselle vere. Archiviarlo toglie `INBOX` e lascia `SENT`. In Qamille ha una sola riga, e Inviati
+  la elenca per l'etichetta (`Email::is_sent`). La copia scritta all'invio si riconosce allo stesso modo quando la
+  risposta di `messages.send` non si legge. Il simulatore fa lo stesso (`deliver` in `index.mjs`).
+- Gmail riscrive ciò che consegna. Osservato il 29 dicembre 2026 fra due caselle vere: un `.eml` spedito come
+  `application/octet-stream` arriva smontato, con i testi in `attachment.txt` e `attachment.html` e i suoi file sciolti.
+  Spedito come `message/rfc822` in `7bit` arriva intero, sei file su sei. La copia in Inviati resta com'era.
+  Un file di 0 byte non arriva, mentre la copia in Inviati lo conserva. Il simulatore fa lo stesso (`received` in
+  `gmail-api.mjs`). Qamille lo [chiede prima dell'invio](../posta-uso-quotidiano.md#2-controllare-gli-allegati).
+
+Un invio che non è mai partito si riconosce dalla fase, non dal codice dell'errore. Il messaggio si scrive solo a
+connessione aperta, dopo TCP, eventuale proxy e TLS. Un errore prima di quel punto prova che Google non ha visto nulla:
+l'invio torna in coda e riparte da solo. Dopo, lo stesso codice lascia l'esito incerto. Osservato il 29 dicembre 2026
+nel collaudo fra due caselle vere: con una regola in uscita di Windows Firewall la connessione fallisce con 10013
+(WSAEACCES), non con 10061 come quando è il server a rifiutarla. Il simulatore taglia ogni nuova connessione prima
+della fine di TLS con l'ordine `opening` di `serve.mjs`.
 
 ### Scheda della casella
 
@@ -193,7 +209,7 @@ Fonti: [errori della Gmail API](https://developers.google.com/workspace/gmail/ap
 | 403 `rateLimitExceeded` | Limite del progetto. | Pausa di tutte le caselle con lo stesso progetto OAuth. |
 | 403 `dailyLimitExceeded` | Limite giornaliero del progetto. | Pausa del progetto di almeno un'ora. |
 | 429 «Mail sending» | Limite di invio. | Si fermano gli invii. La lettura prosegue. |
-| 500, 502, 503, 504 o rete caduta | Guasto che può passare. | Le letture si ripetono poche volte con attese crescenti. |
+| 500, 502, 503, 504 o rete caduta | Guasto che può passare. | Le letture si ripetono poche volte con attese crescenti. Un invio riparte da solo soltanto se [la connessione non si è mai aperta](#invio-e-caricamento). |
 
 `insufficientPermissions` e `accessNotConfigured` sono i nomi storici: le pagine attuali non li elencano. Google non
 documenta la forma esatta del tempo di attesa. Qamille legge sia l'intestazione `Retry-After` sia l'orario scritto
@@ -209,6 +225,36 @@ in pausa la casella anche dopo un riavvio. Se riguarda una scrittura, l'esito re
 
 Il simulatore riproduce queste risposte, le unità per metodo e i limiti per casella e progetto. Le prove sono in
 [G01–G24](../playbook/gmail-api.md#prove-automatiche).
+
+### Rifiuti di Calendar e dei Contatti
+
+Fonti: prova del 29 dicembre 2026 fra due caselle Gmail vere, [errori di Calendar](https://developers.google.com/workspace/calendar/api/guides/errors)
+riletti lo stesso giorno.
+
+La frase di un errore di Google è sempre in inglese, qualunque sia la lingua dell'account, parla di campi e di token e può
+contenere un indirizzo. Qamille non la mostra e non la registra. Tiene stato e motivo e dice una frase propria, tradotta
+nell'interfaccia:
+
+| Risposta di Calendar | Che cosa legge la persona |
+| --- | --- |
+| 401 | L'accesso a Google è scaduto. |
+| 403 `insufficientPermissions` | Il calendario di questo account va ricollegato. |
+| 403 `rateLimitExceeded`, `userRateLimitExceeded` o 429 | Google limita le richieste: riprovare tra qualche minuto. |
+| 403 `quotaExceeded` | L'account ha raggiunto un limite di Calendar: riprovare tra qualche ora. |
+| 403 `forbiddenForNonOrganizer` | Solo l'organizzatore può modificare l'evento. |
+| 403, altri motivi | L'account non ha il permesso su quel calendario. |
+| 400 in una scrittura | Date, indirizzo di un invitato o altri dati non accettati. |
+| 404 e 410 | L'elemento non c'è più. In un elenco, 410 fa rileggere il calendario dall'inizio. |
+| 412 | L'evento è cambiato nel frattempo. |
+| 5xx | Google Calendar non risponde ora. |
+
+I Contatti fanno lo stesso in `map_error` (`google_people.rs`). Una risposta della Gmail API senza un significato
+proprio resta `http status: N` nel nucleo, che la legge per decidere, e diventa una frase nel catalogo dell'interfaccia
+(`backend-text.ts`). Il simulatore rifiuta a comando con le parole di Google (`fail` in `calendar.mjs` e `people.mjs`).
+
+Quando Google non è raggiungibile, posta, calendario e contatti lo scoprono insieme. L'interfaccia mostra un avviso alla
+volta su questo guasto: gli altri aspettano e compaiono quando si chiude quello visibile. Se invece è il servizio a
+ritirare il suo, perché il guasto è finito o le parole cambiano, quelli in attesa decadono (`notice-topic.ts`).
 
 ## Identità, cartelle e azioni
 
@@ -246,6 +292,17 @@ altri dispositivi e altri programmi. Il contatore non conosce il loro consumo.
 Nel simulatore sommare i byte letti per cache e indice della stessa casella. Provare due sessioni,
 un riavvio e un messaggio più grande del margine residuo. Verificare che a soglia raggiunta
 il lavoro in background si fermi e che le altre caselle proseguano. Non saturare una casella reale.
+
+Con le API un messaggio nuovo arriva da `messages.get` in formato `metadata`: tipo e intestazioni, nessun elenco dei
+file. Lo dà la lettura dell'originale, che fa l'indice. Osservato il 29 dicembre 2026 in un collaudo fra due caselle
+Gmail vere: gli allegati erano noti circa 38 secondi dopo il messaggio. Fino ad allora un filtro sui file non include
+né esclude il messaggio e la ricerca si dichiara parziale. `has:attachment` e `filename:` di Gmail conoscono già i file,
+quindi «Cerca sul server» completa la ricerca. Il simulatore risponde allo stesso modo; la prova è in
+[`content.rs`](../../app/tests/gmail_mailbox/content.rs).
+
+Nello stesso collaudo del 29 dicembre 2026 ogni invito di Google Calendar aveva due volte lo stesso calendario, con la
+stessa misura: una parte `text/calendar` senza nome e il file `invite.ics` di tipo `application/ics`. Qamille ne mostra
+[uno solo](../formato-email.md#il-calendario-ripetuto-di-un-invito).
 
 ## Mittente
 

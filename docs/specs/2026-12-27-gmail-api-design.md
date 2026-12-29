@@ -177,6 +177,9 @@ della barra laterale.
 La vista principale conserva la precedenza definita in `gmail_labels.rs`.
 Dopo aver separato le bozze, l'ordine è Cestino, Spam, Posta in arrivo,
 Inviati e infine Archivio. Tutte le appartenenze originali restano disponibili.
+La vista Inviati legge l'appartenenza: elenca ogni messaggio con l'etichetta
+`SENT` che non è nel Cestino o nello Spam. Un messaggio scritto a sé stessi ha
+una sola riga, in Posta in arrivo, e compare in entrambe le viste.
 Una fattura ricevuta con due etichette personali rimane in entrambe anche
 dopo l'archiviazione. Un comando su una conversazione usa
 i soli ID confermati dall'utente. Per un gruppo omogeneo `messages.batchModify`
@@ -323,6 +326,7 @@ a IMAP. La scelta è salvata nello stato della casella. Le caselle con password 
 | Bozza su Gmail | Si invia solo se la revisione è quella che la persona ha visto. Altrimenti restano le due versioni. |
 | Tentativo | L'ora e il trasporto sono scritti in `outbox.attempt` (schema 13) prima della richiesta. |
 | Rifiuto certo o pausa | Il messaggio torna in coda e parte più tardi da solo, una volta. Vale anche per le bozze programmate. |
+| Connessione mai aperta | È un rifiuto certo, con qualunque errore: decide la fase, prima della fine di TCP, proxy e TLS. |
 | Risposta persa | «Invio da verificare», per ogni casella e trasporto (scelta del proprietario, 27 dicembre 2026). Dove la posta passa dalle API, a ogni lettura riuscita Qamille cerca la copia fra gli Inviati. Basta il `Message-ID`, che deriva da mittente, destinatari, testo e file. Se Gmail lo avesse cambiato, serve un solo messaggio con mittente, destinatari, oggetto, testo e file uguali. |
 | Nessuna prova, o due | L'avviso resta finché la persona non lo chiude. Nessun reinvio. |
 

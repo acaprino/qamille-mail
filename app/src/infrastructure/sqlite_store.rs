@@ -87,7 +87,9 @@ const SCHEMA: &str = include_str!("sqlite_schema.sql");
 ///     read by the identity of each message (`domain::remote_sync`). A Qamille that does not know them
 ///     keeps them, but would go on using IMAP for a mailbox that has left it: such a mailbox needs version 12.
 /// 13 — `outbox.attempt`: when a delivery was handed to the provider, and by which way.
-const SCHEMA_VERSION: u32 = 13;
+/// 14 — the index of the messages listed in Sent, whatever their folder: the messages at a glance and the
+///     conversations are made again by `maintain_conversations`.
+const SCHEMA_VERSION: u32 = 14;
 /// The last shape a Qamille that does not know the conversations can write. Started later it refuses
 /// version 10, but one that is already running would go on writing mail without its conversations.
 const SHARED_VERSION: u32 = 9;
@@ -318,6 +320,9 @@ fn apply_schema(connection: &mut Connection, upgrade: Upgrade) -> AppResult<()> 
         tx.execute_batch(super::conversation_store::SCHEMA).map_err(db)?;
         tx.execute_batch(glance_store::SCHEMA).map_err(db)?;
         glance_store::start(&tx)?;
+        if version.is_some_and(|version| version < 14) {
+            super::conversation_store::begin_all(&tx)?;
+        }
     }
     put_meta(&tx, "schema_version", &target.to_string())?;
     tx.commit().map_err(db)

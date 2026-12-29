@@ -2,7 +2,9 @@
 //! - `user_action_preempts_queued_sync`: a queued user action runs before the
 //!   second of three barrier-slowed syncs.
 //! - `error_in_one_account_does_not_stop_another` (EX-004): a failing account
-//!   reports once per job and keeps working; the other account is unaffected.
+//!   reports once per job, in its sync status and without a notice, and keeps
+//!   working; the other account is unaffected.
+//! - `an_error_before_the_download_is_still_announced`: nothing else tells it.
 //! - Review Focus 3: `reconcile` without an account stops its worker and a
 //!   later `submit` fails with "Account" without writing anything.
 //! - `stop` drains: no queued or new job runs after it.
@@ -384,35 +386,43 @@ fn error_in_one_account_does_not_stop_another() {
     let registry = registry(&context);
     registry.reconcile(&[account(1), account(2)]).unwrap();
 
-    // EX-004: account 2 fails, account 1 completes; the failure is announced once.
+    let failed = || recorder.count(|e| matches!(e, AppEvent::SyncProgress { account_id: 2, phase: SyncPhase::Error, .. }));
+
+    // EX-004: account 2 fails, account 1 completes; the failure is told once.
     registry.submit(2, Priority::Sync, Job::Sync).unwrap();
     registry.submit(1, Priority::Sync, Job::Sync).unwrap();
     assert!(
-        wait_until(|| recorder.notices() == 1 && recorder.complete(1) == 1),
+        wait_until(|| failed() == 1 && recorder.complete(1) == 1),
         "account 1 did not sync cleanly while account 2 failed"
     );
     // Single emitter (decision 5): the failed account's progress is exactly
     // one Syncing + one Error, both from the sync writer.
-    assert_eq!(recorder.progress(2), 2, "{:?}", recorder.notice_texts());
-    assert_eq!(
-        recorder.count(|e| matches!(e, AppEvent::SyncProgress { account_id: 2, phase: SyncPhase::Error, .. })),
-        1
-    );
-    let notice = recorder
-        .notice_texts()
-        .into_iter()
-        .next()
-        .unwrap();
-    assert!(notice.contains("network down") && notice.contains('2'), "{notice}");
+    assert_eq!(recorder.progress(2), 2);
 
     // Both workers are still alive: a second round runs, and the failure of
     // account 2 is reported once per failed job, not repeated by itself.
     registry.submit(2, Priority::Sync, Job::Sync).unwrap();
     registry.submit(1, Priority::Sync, Job::Sync).unwrap();
     assert!(
-        wait_until(|| recorder.notices() == 2 && recorder.complete(1) == 2),
+        wait_until(|| failed() == 2 && recorder.complete(1) == 2),
         "a worker died after the account error"
     );
+    // The worker of account 2 is joined before the count: a notice would follow the progress.
+    assert!(registry.stop_worker(2));
+    assert_eq!(recorder.notices(), 0, "{:?}", recorder.notice_texts());
+}
+
+#[test]
+fn an_error_before_the_download_is_still_announced() {
+    let recorder = Arc::new(Recorder::default());
+    let context = context(Store::default(), Gateway::new(None, None), recorder.clone());
+    let registry = registry(&context);
+    // The account left the store after its worker started: no progress can tell the failure.
+    registry.reconcile(&[account(3)]).unwrap();
+    registry.submit(3, Priority::Sync, Job::Sync).unwrap();
+    assert!(wait_until(|| recorder.notices() == 1), "the failure stayed silent");
+    assert_eq!(recorder.progress(3), 0);
+    assert_eq!(recorder.notice_texts(), ["Account 3: sync failed: Account not found"]);
 }
 
 #[test]

@@ -189,6 +189,10 @@ export default [
     await app.button('Sincronizza posta').click();
     const again = app.button(`Ricollega ${ME}`);
     await again.waitFor({ timeout: 60000 });
+    // The alert of the page alone says it: the account's worker adds no notice of its own for the same failure.
+    await app.button(/^Chiudi la notifica: Sincronizzazione non completata: .*Ricollega questa casella/).waitFor();
+    // Asked for sooner than a status goes away by itself (10 s): a second one would pass unseen.
+    await until('one notice for the ended access', async () => (await app.button(/^Chiudi la notifica: Sincronizzazione non completata/).count()) === 1, { timeout: 5000 });
     arrives(app, 'Dopo il nuovo accesso');
     await again.click();
     // A previous full grant is still valid. The inbox tests also exercise IDLE as a signal for the History API.

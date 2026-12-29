@@ -58,6 +58,13 @@ spazi non contano. Con altre parole, come «ti mando il file», l'avviso non com
 scattare l'avviso. «Per la riunione di domani ti allego l'ordine del giorno» lo fa.
 Il controllo avviene sul tuo computer e non usa l'AI. Questa è la versione 4 dell'elenco.
 
+Qamille ti avvisa anche, in ogni casella, se un file allegato è vuoto, cioè di 0 byte.
+Gmail non lo consegna a chi riceve il messaggio, anche se nella tua copia in Inviati lo
+vedi. Torna alla bozza e controlla il file, oppure scegli **Invia comunque**. Per i messaggi
+programmati e per gli invii chiesti da un assistente Qamille non fa la domanda: il file
+vuoto può mancare senza alcun avviso. Se ricevi un file vuoto, il pannello dice «Il file è
+vuoto.» e puoi salvarlo com'è.
+
 ## 3. Inviare senza oggetto
 
 Se l'oggetto è vuoto o contiene solo spazi, **Aggiungi oggetto** riporta il cursore
@@ -65,8 +72,8 @@ nel campo. Qamille ti avvisa anche se è rimasto solo il prefisso automatico di
 una risposta o di un inoltro. **Invia comunque** lascia l'oggetto com'è.
 Un oggetto breve, come «OK», va bene.
 
-Se mancano sia l'oggetto sia il file, li vedi nello stesso avviso. Anche gli
-eventuali avvisi del gestore PEC compaiono lì. La conferma vale per quella
+Se mancano sia l'oggetto sia il file, li vedi nello stesso avviso. Anche i file
+vuoti e gli eventuali avvisi del gestore PEC compaiono lì. La conferma vale per quella
 versione della bozza. Il tempo per **Annulla** inizia solo quando il messaggio
 entra in coda. Un indirizzo errato o un file ancora in caricamento impediscono
 comunque l'invio.
@@ -101,8 +108,8 @@ chiede di rivedere l'ambito senza estenderlo alle altre. Una cartella rimasta vu
 bene e dà un elenco vuoto.
 
 Il numero accanto al nome conta i messaggi non letti già su questo computer, senza
-chiedere nulla alla rete. Con «3+» la ricerca non copre ancora tutta la posta o c'è un
-testo che Qamille non ha ancora letto.
+chiedere nulla alla rete. Con «3+» la ricerca non copre ancora tutta la posta o ci sono
+testi o allegati che Qamille non ha ancora letto.
 
 Con il tasto destro sulla ricerca puoi modificarla, rinominarla, spostarla o eliminarla.
 Eliminare una ricerca lascia intatte le email. Cancellare la cronologia delle

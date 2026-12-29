@@ -60,7 +60,7 @@ const engineError = (error: unknown) =>
 export default function AttachmentPreview({ emailId, attachment, path = noPath, notify, fill = false }: AttachmentPreviewProps) {
   // Everything here is read again after awaits: it lives in one always-current object.
   const s = useReactive(() => ({
-    status: 'loading' as 'loading' | 'visual' | 'text' | 'error',
+    status: 'loading' as 'loading' | 'visual' | 'text' | 'empty' | 'error',
     session: null as EmbeddedPreviewSession | null,
     /** Every page of the document, in order: its measures, and its image once the engine has drawn it. */
     pages: [] as ViewerPage[],
@@ -150,6 +150,10 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
       const code = error instanceof CommandError ? error.code : undefined;
       if (code === 'preview_unsupported') {
         await loadText(mine);
+        return;
+      }
+      if (code === 'empty_file') {
+        s.status = 'empty';
         return;
       }
       s.status = 'error';
@@ -407,6 +411,8 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
         <Text as="div" pre mono>
           {fixedBackendText(text)}
         </Text>
+      ) : status === 'empty' ? (
+        <Note title={tr('Il file è vuoto.', 'The file is empty.')} />
       ) : null}
     </Column>
   );

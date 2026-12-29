@@ -796,6 +796,13 @@ const TEMPLATES: [RegExp, Replacement][] = [
       )}`,
   ],
 
+  // The notice of a search ends with this, after what it says of the rest of the mail
+  [
+    /^(?:(.+\.) )?Attachments not read yet in ([\d,]+) messages?\.$/,
+    (before, count) =>
+      `${before ? `${translateLine(before)} ` : ''}Allegati ancora da leggere in ${plural(count, '1 messaggio', `${count.replace(/,/g, '.')} messaggi`)}.`,
+  ],
+
   // Local storage
   [
     /^Protected mail and drafts need ([\d.]+) GB before the safety reserve\. Choose a larger limit or Unlimited\. No data was removed\.$/,
@@ -1279,6 +1286,11 @@ const TEMPLATES_ENGLISH: [RegExp, Replacement][] = [
     (error) => `The meeting is open but is not being recorded: ${translateLineEnglish(error)}`,
   ],
   [/^Allegato: (.+)$/, 'Attachment: $1'],
+  [
+    /^(?:(.+\.) )?Allegati ancora da leggere in ([\d.]+) messagg(?:io|i)\.$/,
+    (before, count) =>
+      `${before ? `${translateLineEnglish(before)} ` : ''}Attachments not read yet in ${plural(count, '1 message', `${count.replace(/\./g, ',')} messages`)}.`,
+  ],
   [
     /^Aggiornamento dell'indice non riuscito: (.+)\. I blocchi audio già scritti restano recuperabili\.$/,
     (error) =>

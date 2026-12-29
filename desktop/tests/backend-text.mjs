@@ -243,6 +243,8 @@ const LOCALE_PAIRS = [
   ['Nel testo', 'In message text'],
   ['Corrisponde ai filtri', 'Matches the filters'],
   ['Allegato: Q4 $1.pdf', 'Attachment: Q4 $1.pdf'],
+  ['Allegati ancora da leggere in 1 messaggio.', 'Attachments not read yet in 1 message.'],
+  ['Risultati locali: parte della posta sul server potrebbe mancare. Cerca sul server per completare questa ricerca. Allegati ancora da leggere in 1.234 messaggi.', 'Local results: some mail on the server may be missing. Search the server to complete this search. Attachments not read yet in 1,234 messages.'],
 ];
 
 test('locale-chosen Rust pairs round-trip in both directions', () => {

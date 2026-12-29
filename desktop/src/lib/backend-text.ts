@@ -63,6 +63,12 @@ const EXACT = new Map<string, string>([
   ['Versione trascrizione not found', 'Versione trascrizione non trovata.'],
 
   // Accounts and sign-in
+  ['Mailbox changed; refresh before removing it', 'La casella è cambiata: aggiorna e riprova a rimuoverla.'],
+  ['Mailbox retirement did not commit', 'La rimozione della casella non è stata salvata. Riprova.'],
+  ['This account has no remote mailbox', 'Questo account non ha una casella su un server.'],
+  ["Synchronization is unavailable for this account's provider", 'La sincronizzazione non è disponibile per questo account.'],
+  ['Another Qamille process is using this workspace', 'Un altro programma di Qamille sta già usando questi dati.'],
+  ['Settings could not be saved', 'Impossibile salvare le impostazioni.'],
   ['Save your Google client ID in Settings first', 'Salva prima il tuo client ID Google nelle Impostazioni.'],
   ['Google sign-in is not configured in this version of Qamille. Contact the app developer.', 'L’accesso Google non è ancora configurato in questa versione di Qamille. Apri la guida per attivarlo.'],
   ['Google sign-in is already in progress. Complete it in your browser.', 'L’accesso Google è già in corso. Completalo nel browser.'],
@@ -116,6 +122,7 @@ const EXACT = new Map<string, string>([
   ['Gmail left out part of its answer', 'Gmail ha inviato solo una parte della risposta.'],
 
   // Rules (application/message_rules.rs, domain/message_rule.rs)
+  ['The rule no longer asks for this action', 'La regola non chiede più questa azione.'],
   ['This version cannot read all rules. Rules are paused. Update Qamille to use them.', 'Questa versione non riesce a leggere tutte le regole. Le regole sono in pausa. Aggiorna Qamille per usarle.'],
   ['The label of this rule is missing from this mailbox. Choose another label for the rule.', 'In questa casella manca l’etichetta della regola. Scegli un’altra etichetta per la regola.'],
   ['The mailbox of this rule is no longer connected. Choose another one.', 'La casella di questa regola non è più collegata. Scegline un’altra.'],
@@ -132,6 +139,42 @@ const EXACT = new Map<string, string>([
   ['Qamille closed before this action was confirmed', 'Qamille si è chiuso prima della conferma di questa azione.'],
 
   // Drafts and sending
+  ['Undo the pending draft action first', 'Annulla prima l’azione in corso su questa bozza.'],
+  ['Undo the pending draft action before deletion', 'Annulla l’azione in corso su questa bozza prima di eliminarla.'],
+  ['Draft changed before deletion', 'La bozza è cambiata: riaprila prima di eliminarla.'],
+  ['Attachment filename is invalid', 'Il nome dell’allegato non è valido.'],
+  ['Subject must not contain line breaks', 'L’oggetto non può andare a capo.'],
+  ['A managed attachment has changed', 'Un allegato salvato è cambiato. Allegalo di nuovo.'],
+  ['An outgoing attachment snapshot has changed', 'Un allegato è cambiato mentre l’invio era in preparazione. Allegalo di nuovo.'],
+  ['Attachment bytes unavailable for this provider', 'Da questo account non si può scaricare l’allegato.'],
+  ['This delivery is no longer due', 'Questo invio non è più previsto.'],
+  ['A delivery or draft action is pending', 'C’è già un invio o un’azione in corso su questa bozza.'],
+  ['A desktop action is pending for this draft', 'C’è già un’azione in corso su questa bozza.'],
+  ['The draft schedule changed', 'L’orario di invio di questa bozza è cambiato.'],
+  ['Choose a future time within 180 days', 'Scegli un momento futuro, entro 180 giorni.'],
+  ['The draft changed; read it again before sending', 'La bozza è cambiata: rileggila prima di inviarla.'],
+  ['This draft changed. Review the current revision before sending.', 'La bozza è cambiata: rileggila prima di inviarla.'],
+  ['Only a delivery that did not start may be retried.', 'Si può riprovare solo un invio che non è partito.'],
+  ['This draft already has an active or uncertain delivery.', 'Questa bozza ha già un invio in corso o dall’esito incerto.'],
+  ['Delivery has already started or finished', 'L’invio è già partito o concluso.'],
+  ['This MCP profile no longer allows sending from this account', 'Questo profilo MCP non può più inviare da questo account.'],
+  ['MCP profile no longer allows sending from this account', 'Questo profilo MCP non può più inviare da questo account.'],
+  ['MCP send permission was revoked', 'Il permesso di invio del profilo MCP è stato tolto.'],
+  // The drafts and labels of Gmail
+  ['This account has no cloud draft support; local drafts remain available', 'Questo account non tiene le bozze sul server: restano su questo computer.'],
+  ['Sending synchronized cloud drafts is unavailable for this provider', 'Da questo account non si inviano le bozze del server.'],
+  ['A draft action started during synchronization', 'È iniziata un’azione su una bozza durante la sincronizzazione. Riprova.'],
+  ['Draft changed during synchronization', 'Una bozza è cambiata durante la sincronizzazione. Riprova.'],
+  ['Draft changed before cloud save', 'La bozza è cambiata prima di essere salvata su Gmail. Riprova.'],
+  ['A previous cloud save has an uncertain result. Synchronize remote drafts before retrying.', 'Non si sa se il salvataggio precedente è arrivato a Gmail. Sincronizza le bozze prima di riprovare.'],
+  ['The Gmail draft changed remotely; synchronize before saving', 'La bozza è cambiata su Gmail: sincronizza prima di salvarla.'],
+  ['Invalid base64 draft returned by provider', 'Gmail ha restituito una bozza illeggibile.'],
+  ['Gmail draft contains invalid MIME', 'La bozza su Gmail è illeggibile.'],
+  ['Draft id missing from Gmail response', 'Gmail non ha dato l’identificativo della bozza.'],
+  ['Gmail save returned no draft id', 'Gmail non ha dato l’identificativo della bozza.'],
+  ['The cloud draft contains an invalid attachment name', 'La bozza su Gmail ha un allegato con un nome non valido.'],
+  ['A valid label name is required', 'Scrivi un nome valido per l’etichetta.'],
+  ['System labels cannot be renamed or deleted', 'Le etichette di sistema non si possono rinominare o eliminare.'],
   ['Add an account first', 'Aggiungi prima un account.'],
   ['Draft operation lock failed', "Impossibile bloccare l'operazione sulla bozza."],
   ['Undo the pending action before editing this draft', "Annulla l'azione in sospeso prima di modificare questa bozza."],
@@ -216,6 +259,17 @@ const EXACT = new Map<string, string>([
   ['Invalid message date', 'Data del messaggio non valida.'],
 
   // Contacts
+  ['Google does not allow this operation on the contacts of this account.', 'Google non permette questa operazione sui contatti di questo account.'],
+  ['Google Contacts no longer has this contact.', 'Google non ha più questo contatto.'],
+  ['Google Contacts asks to read this address book again from the start.', 'Google chiede di rileggere questa rubrica dall’inizio.'],
+  ['This contact changed on Google Contacts. Sync the address books and retry.', 'Questo contatto è cambiato su Google. Sincronizza le rubriche e riprova.'],
+  ['Google Contacts limits the requests. Try again in a few minutes.', 'Google limita le richieste ai contatti. Riprova tra qualche minuto.'],
+  ['Google Contacts is not answering now. Try again in a moment.', 'I contatti Google non rispondono ora. Riprova tra un momento.'],
+  ['Google Contacts rejected the operation', 'Google ha rifiutato l’operazione sui contatti.'],
+  ['Google returned a contact without a resource name', 'Google ha restituito un contatto incompleto.'],
+  ['Google returned a contact without its source', 'Google ha restituito un contatto incompleto.'],
+  ['Waiting for Google to confirm the contact creation', 'In attesa che Google confermi il nuovo contatto.'],
+  ['This contact has changed. Check the latest card before saving your edits.', 'Il contatto è cambiato. Controlla la scheda aggiornata prima di salvare le tue modifiche.'],
   ['Choose an address book', 'Scegli una rubrica.'],
   ['This address book cannot receive new contacts', 'Questa rubrica non può ricevere nuovi contatti.'],
   ['This address book cannot receive contacts', 'Questa rubrica non può ricevere contatti.'],
@@ -247,6 +301,19 @@ const EXACT = new Map<string, string>([
   ['The contact kept changing on the server; try again', 'Il contatto continua a cambiare sul server; riprova.'],
 
   // Mail service and search
+  ['This account worker is stopping; the job was not queued', 'Questo account si sta fermando: l’operazione non è partita.'],
+  ["This account's mail queue is busy; background work is deferred so user actions keep their headroom", 'Questo account ha già molto lavoro in corso: Qamille riprova più tardi.'],
+  ['This account worker is no longer running', 'Le operazioni di questo account si sono fermate. Riavvia Qamille.'],
+  ['Another process held the mail database while this change was committing; nothing was saved', 'Un altro programma stava usando l’archivio della posta: la modifica non è stata salvata. Riprova.'],
+  ['The list changed meanwhile. Read it again from the beginning.', 'Nel frattempo l’elenco è cambiato: riaprilo dall’inizio.'],
+  ['Start a new server search for this query and account', 'Avvia una nuova ricerca sul server per questo account.'],
+  ['Start a new server search for the available accounts', 'Avvia una nuova ricerca sul server per gli account disponibili.'],
+  ['This provider does not support the requested remote mail action', 'Il server di questo account non permette questa azione.'],
+  ['This provider does not bring older mail into the list', 'Questo account non può portare altri messaggi vecchi nell’elenco.'],
+  ['Certified mail synchronizes with its stored messages only', 'Una casella PEC si sincronizza solo con i messaggi scaricati.'],
+  ['Mail database has an unreadable schema version', 'L’archivio della posta non dice con quale versione di Qamille è stato scritto.'],
+  ['The active SQLite mail store is missing', 'L’archivio della posta non si trova.'],
+  ['Select one conversation', 'Scegli una sola conversazione.'],
   ['Available online · Open to download', 'Disponibile online · Apri per scaricare'],
   ['In message text', 'Nel testo'],
   ['Matches the filters', 'Corrisponde ai filtri'],
@@ -352,6 +419,50 @@ const EXACT = new Map<string, string>([
   ['The operation stopped unexpectedly. Retry the operation.', "L'operazione si è interrotta inaspettatamente. Riprova."],
 
   // Calendar
+  ['Google Calendar needs your permission. Connect the calendar of this account again.', 'Google Calendar vuole il tuo permesso. Ricollega il calendario di questo account.'],
+  ['Google Calendar limits the requests. Try again in a few minutes.', 'Google Calendar limita le richieste. Riprova tra qualche minuto.'],
+  ['Only the organizer can change this event.', 'Solo l’organizzatore può modificare questo evento.'],
+  ['This account does not have permission to do this on this Google calendar.', 'Questo account non ha il permesso di farlo su questo calendario Google.'],
+  ['This account reached a limit of Google Calendar. Try again in a few hours.', 'Questo account ha raggiunto un limite di Google Calendar. Riprova tra qualche ora.'],
+  ['Google Calendar no longer has this item.', 'Google Calendar non ha più questo elemento.'],
+  ['This event is already on Google Calendar.', 'Questo evento è già in Google Calendar.'],
+  ['Google Calendar asks to read this calendar again from the start.', 'Google Calendar chiede di rileggere questo calendario dall’inizio.'],
+  ['This event changed on Google Calendar. Open it again and retry.', 'L’evento è cambiato in Google Calendar. Riaprilo e riprova.'],
+  ['Google Calendar is not answering now. Try again in a moment.', 'Google Calendar non risponde ora. Riprova tra un momento.'],
+  ['Google Calendar did not accept these details. Check the times, the repetition and the guests.', 'Google Calendar non ha accettato questi dati. Controlla gli orari, la ripetizione e gli invitati.'],
+  ['Calendar metadata is damaged; original file preserved', 'I dati dei calendari sono danneggiati; il file originale è stato conservato.'],
+  ['Connect this account with Google OAuth, then authorize_calendar', 'Collega questo account con Google, poi consenti l’accesso al calendario.'],
+  ['Run authorize_calendar to grant calendar access for this account', 'Consenti l’accesso al calendario per questo account.'],
+  ['Calendar authorization changed before the provider request', 'L’accesso al calendario è cambiato nel frattempo. Riprova.'],
+  ['Calendar authorization changed during browser consent; credentials were not saved', 'L’account è cambiato durante il consenso nel browser: l’accesso al calendario non è stato salvato.'],
+  ['Account is outside this profile or no longer exists', 'Questo account non esiste più.'],
+  ['Too many calendars; narrow account selection', 'Troppi calendari: scegli meno account.'],
+  ['Calendar list changed; start again', 'L’elenco dei calendari è cambiato. Riprova.'],
+  ['Calendar changed; start this query again', 'Il calendario è cambiato. Riprova.'],
+  ['Range end must be after its start', 'La fine del periodo deve essere dopo l’inizio.'],
+  ['Choose an increasing range of at most 366 days', 'Scegli un periodo di al massimo 366 giorni.'],
+  ['Export exceeds 10,000 events; choose a smaller range', 'L’esportazione supera 10.000 eventi: scegli un periodo più breve.'],
+  ["Calendar sync exceeded its safety limit; narrow this account's calendar", 'Un calendario di questo account ha troppi eventi per essere sincronizzato.'],
+  ['Choose an IANA time zone', 'Scegli un fuso orario valido.'],
+  ['Event time zone is invalid', 'Il fuso orario dell’evento non è valido.'],
+  ['Invalid calendar date', 'La data non è valida.'],
+  ['Calendar event has no valid date', 'L’evento non ha una data valida.'],
+  ['All-day events need an exclusive end date', 'Un evento di tutto il giorno deve finire dopo il giorno in cui inizia.'],
+  ['Attendees must be email addresses', 'Gli invitati devono essere indirizzi email.'],
+  ['recurrence must contain RFC5545 recurrence properties', 'La ripetizione dell’evento non è valida.'],
+  ['Use a Google calendar for recurring events', 'Per un evento che si ripete usa un calendario Google.'],
+  ['Local events do not send invitation responses', 'A un evento di un calendario su questo computer non si risponde.'],
+  ['Local calendars have no recurring series', 'Un calendario su questo computer non ha serie di eventi.'],
+  ['Read a specific recurring instance before changing that instance', 'Apri il singolo evento della serie, poi modificalo.'],
+  ['Read the series master and use its revision for a series change', 'La serie è cambiata. Riapri l’evento e riprova.'],
+  ['Select a specific recurring instance to split at that occurrence', 'Apri l’evento della serie da cui iniziare la modifica.'],
+  ['Series has no recurrence rules', 'Questa serie non ha una regola di ripetizione.'],
+  ['Series has no supported recurrence rule', 'Qamille non sa modificare la ripetizione di questa serie.'],
+  ['Series too large to split safely', 'Questa serie ha troppi eventi per essere divisa.'],
+  ['Series changed before it could be split; no later event was created', 'La serie è cambiata prima di essere divisa: non è stato creato nessun evento. Riapri l’evento e riprova.'],
+  ['No remaining occurrences to create', 'La serie non ha altri eventi da questo punto in poi.'],
+  ['Edit the provider event from Calendar', 'Modifica questo evento dal calendario.'],
+  ['Delete the provider event from Calendar', 'Elimina questo evento dal calendario.'],
   ['Use an RFC3339 date-time with offset, or YYYY-MM-DD for a date', 'Usa una data e ora RFC3339 con offset, oppure AAAA-MM-GG per una data.'],
   ['All-day event boundaries must use YYYY-MM-DD; end is exclusive', 'I limiti di un evento di un giorno intero devono usare AAAA-MM-GG; la fine è esclusa.'],
   ['Timed events require RFC3339 with an explicit offset', 'Gli eventi con orario richiedono RFC3339 con un offset esplicito.'],
@@ -378,6 +489,7 @@ const EXACT = new Map<string, string>([
   ['This event has no invitation for this account', 'Questo evento non ha un invito per questo account.'],
 
   // Assistant
+  ['The managed executable was modified; no client files were changed', 'Il programma che Qamille aveva installato per gli assistenti è stato modificato: non è stato cambiato nulla.'],
   ['Enter a question', 'Inserisci una domanda.'],
   ['Install the search model before indexing mail', 'Installa il modello di ricerca prima di indicizzare la posta.'],
   ['No answer.', 'Nessuna risposta.'],
@@ -423,6 +535,12 @@ const EXACT = new Map<string, string>([
   ['Some fonts embedded in the presentation could not be used (unreadable, or over the preview limit); that text draws in a substitute.', 'Alcuni caratteri contenuti nella presentazione non si possono usare: quel testo è disegnato con un altro.'],
   ['The preview took too long and was stopped.', 'L’anteprima ha impiegato troppo ed è stata fermata.'],
 
+  // What Rust writes in the language of Windows (src-tauri), when the interface speaks another one
+  ['This copy of Qamille cannot start at sign-in.', "Questa copia di Qamille non può avviarsi all'accesso."],
+  ['Could not save the window closing preference. Check write access to background.json and try again.', 'Impossibile salvare la preferenza di chiusura. Controlla i permessi di scrittura di background.json e riprova.'],
+  ["This copy of Qamille cannot open Windows' mailto links.", 'Questa copia di Qamille non può aprire i link mailto di Windows.'],
+  ['The sample workspace shows no notifications.', 'Il workspace di esempio non mostra notifiche.'],
+  ['No update is ready to install.', 'Nessun aggiornamento è pronto da installare.'],
   // Mail notifications
   ['This mail server does not support IDLE; periodic sync remains active', 'Questo server di posta non supporta IDLE; la sincronizzazione periodica resta attiva.'],
   ['The mail notification response is too large', 'La risposta delle notifiche di posta è troppo grande.'],
@@ -434,6 +552,21 @@ const EXACT = new Map<string, string>([
   ['The mail notification session expired', 'Sessione delle notifiche di posta scaduta.'],
 
   // IMAP and original messages
+  ['IMAP session closed', 'Il server di posta ha chiuso la connessione.'],
+  ['Provider returned ambiguous message identities', 'Il server di posta non distingue questo messaggio da un altro.'],
+  ['Provider returned ambiguous message locations', 'Il server di posta non dice con certezza dove si trova il messaggio.'],
+  ['Sync this message to verify its provider identity before moving it', 'Sincronizza la posta prima di spostare questo messaggio.'],
+  ['Provider message unavailable', 'Il messaggio non è disponibile sul server.'],
+  ['Provider content does not match this message; sync before moving it', 'Il messaggio sul server è diverso da questo: sincronizza la posta prima di spostarlo.'],
+  ['Gmail did not verify the message identity before moving', 'Gmail non ha confermato quale messaggio spostare. Sincronizza la posta e riprova.'],
+  ['The provider message changed before moving', 'Il messaggio è cambiato sul server. Sincronizza la posta e riprova.'],
+  ['The provider did not expose its spam folder over IMAP', 'Il server di posta non mostra la sua cartella Spam.'],
+  ['Gmail did not return the text encoding', 'Gmail non ha restituito il testo del messaggio. Riprova.'],
+  ['Gmail did not return the message text', 'Gmail non ha restituito il testo del messaggio. Riprova.'],
+  ['Gmail message text could not be read', 'Impossibile leggere il testo che Gmail ha restituito.'],
+  ['Gmail did not return the message structure', 'Gmail non ha restituito la struttura del messaggio. Riprova.'],
+  ['Gmail did not return the message pictures', 'Gmail non ha restituito le immagini del messaggio. Riprova.'],
+  ['A picture of the message could not be read', 'Impossibile leggere un’immagine del messaggio.'],
   ['Invalid IMAP command', 'Comando IMAP non valido.'],
   ['Invalid IMAP response', 'Risposta IMAP non valida.'],
   ['Invalid IMAP literal length', 'La lunghezza dei dati IMAP non è valida.'],
@@ -464,6 +597,7 @@ const EXACT = new Map<string, string>([
   ['Only Spam and Trash are fetched on request', 'Su richiesta si recuperano solo Spam e Cestino.'],
   ['Invalid date for marking old mail read', 'Data non valida per segnare come letta la posta vecchia.'],
   // Link to a Qamille server (access wave 2)
+  ['This server uses an incompatible API', 'Questo server ha una versione che non funziona con questa di Qamille.'],
   ['This computer is not connected to a Qamille server', 'Questo computer non è collegato a un server Qamille.'],
   ['This edition connects only to its own Qamille server', 'Questa edizione si collega solo al proprio server Qamille.'],
   ['Agree to send content to this server before signing in', 'Prima di accedere conferma di voler inviare i contenuti a questo server.'],
@@ -490,6 +624,13 @@ const EXACT = new Map<string, string>([
   ['The server does not know this device or account', 'Il server non conosce questo dispositivo o account.'],
   ['The Qamille server answered with an error', 'Il server Qamille ha risposto con un errore.'],
   // Mailbox synchronization (wave 7).
+  ['The synchronization state could not be read', 'Impossibile leggere lo stato della sincronizzazione delle caselle.'],
+  ['The synchronization state could not be saved', 'Impossibile salvare lo stato della sincronizzazione delle caselle.'],
+  ['The synchronization state could not be computed', 'Impossibile preparare la sincronizzazione delle caselle.'],
+  ['Cannot verify mailbox exclusions. Restore mailbox-sync.json before syncing.', 'Impossibile sapere quali caselle sono escluse. Ripristina mailbox-sync.json prima di sincronizzare.'],
+  ['Mailbox synchronization settings changed', 'Le impostazioni di sincronizzazione sono cambiate nel frattempo. Riprova.'],
+  ['This mailbox was saved by a newer version of Qamille', 'Questa casella è stata salvata da una versione più recente di Qamille: aggiorna Qamille.'],
+  ['The mailbox identity changed during synchronization; it will be retried', 'La casella è cambiata durante la sincronizzazione: Qamille riprova.'],
   ['Mailbox synchronization needs an active Qamille subscription', "La sincronizzazione delle caselle riprende con l'abbonamento attivo."],
   ['The server has reached its maximum of synchronized mailboxes', 'Il server ha raggiunto il numero massimo di caselle sincronizzate.'],
   ['The mailbox is too large for the server', 'La casella è troppo grande per il server.'],
@@ -591,6 +732,13 @@ const EXACT = new Map<string, string>([
   ['Gmail did not provide the message body', 'Gmail non ha fornito il corpo del messaggio.'],
 
   // Mail indexing
+  ['Indexing stopped on this message', 'L’indicizzazione si è interrotta su questo messaggio.'],
+  ['Mailbox changed during census; the total will be recalculated', 'La casella è cambiata durante il conteggio: il totale sarà ricalcolato.'],
+  ['Account storage limit reached while writing the word index', 'L’account ha raggiunto il suo limite di spazio durante la scrittura dell’indice delle parole.'],
+  ['Account needs at least 128 KiB for its word index and transaction reserve', 'L’account non ha spazio per il suo indice delle parole: aumenta il limite.'],
+  ['Account needs more transaction space to update its word index', 'L’account non ha spazio per aggiornare il suo indice delle parole: aumenta il limite.'],
+  ['The count of the requests is unavailable', 'Il conteggio delle richieste a Gmail non è disponibile.'],
+  ['The count of the bytes is unavailable', 'Il conteggio dei dati scaricati da Gmail non è disponibile.'],
   ['Full mailbox indexing queued. Progress is saved automatically; new mail is indexed in the background.', "Indicizzazione completa della casella in coda. L'avanzamento viene salvato automaticamente; la nuova posta viene indicizzata in background."],
   ['Indexing paused', 'Indicizzazione in pausa.'],
   ['Account changed or paused', 'Account modificato o in pausa.'],
@@ -654,6 +802,7 @@ const EXACT = new Map<string, string>([
   ['Unknown embedding operation', 'Operazione di indicizzazione semantica sconosciuta.'],
 
   // Compute server (qamille-server, local or remote)
+  ['The server changed how it embeds during the work', 'Il server ha cambiato modello di ricerca durante il lavoro. Riprova.'],
   ['The compute server is not responding; the request will be retried.', 'Il server di calcolo non risponde; la richiesta verrà ripetuta.'],
   ['The compute server is busy; the request will be retried shortly.', 'Il server di calcolo è occupato; la richiesta verrà ripetuta tra poco.'],
   ['The compute server refused the credentials of this request.', 'Il server di calcolo ha rifiutato le credenziali di questa richiesta.'],
@@ -721,6 +870,14 @@ const EXACT = new Map<string, string>([
   ['The audio window exceeds the transcription limit.', 'Il blocco audio supera il limite della trascrizione.'],
 
   // Meeting audio capture and recovery
+  ['Select a microphone or computer audio', 'Scegli il microfono o l’audio del computer.'],
+  ['Startup recovery is still running', 'Il recupero delle registrazioni è ancora in corso. Riprova tra un momento.'],
+  ['Audio playback is unavailable', 'La riproduzione dell’audio non è disponibile.'],
+  ['Cannot open a playback session', 'Impossibile avviare la riproduzione.'],
+  ['Cannot open the audio player', 'Impossibile aprire il lettore audio.'],
+  ['Meeting reminders are unavailable', 'I promemoria delle riunioni non sono disponibili.'],
+  ['The meeting link is not valid', 'Il link della riunione non è valido.'],
+  ['MCP AI permission was revoked; remaining processing was stopped', 'Il permesso AI del profilo MCP è stato tolto: l’elaborazione si è fermata.'],
   ['Audio state is unavailable', "Stato dell'audio non disponibile."],
   ['Audio worker stopped', 'Il processo audio si è fermato.'],
   ['Audio worker stopped unexpectedly. Confirmed audio blocks can be recovered; the final unsaved fraction may be missing.', "Il processo audio si è fermato inaspettatamente. I blocchi audio confermati si possono recuperare; l'ultima parte non salvata potrebbe mancare."],
@@ -774,6 +931,31 @@ const decimal = (value: string) => value.replace('.', ',');
 const clause = (message: string) => translateLine(message).replace(/\.$/, '');
 const indexed = (count: string) =>
   plural(count, '1 messaggio indicizzato', `${count} messaggi indicizzati`);
+
+// What a mail queue was doing (`job_label` in account_worker.rs).
+const JOBS: Record<string, string> = {
+  action: 'Azione sulla posta non riuscita',
+  history: 'Recupero dei messaggi più vecchi non riuscito',
+  import_aliases: 'Lettura degli alias non riuscita',
+  save_senders: 'Salvataggio dei mittenti non riuscito',
+  read: 'Lettura del messaggio non riuscita',
+  index: 'Indicizzazione non riuscita',
+  send: 'Invio non riuscito',
+  discard: 'Eliminazione della bozza non riuscita',
+  schedule: 'Programmazione dell’invio non riuscita',
+};
+// What failed at Gmail before its error (gmail_drafts.rs).
+const AT_GMAIL: Record<string, string> = {
+  'Gmail draft read failed': 'Lettura della bozza da Gmail non riuscita',
+  'Gmail draft create failed; synchronize before retrying': 'Creazione della bozza su Gmail non riuscita; sincronizza prima di riprovare',
+  'Gmail draft update failed': 'Aggiornamento della bozza su Gmail non riuscito',
+  'Gmail draft delete failed': 'Eliminazione della bozza da Gmail non riuscita',
+  'Gmail label create failed': 'Creazione dell’etichetta su Gmail non riuscita',
+  'Gmail label rename failed': 'Modifica dell’etichetta su Gmail non riuscita',
+  'Gmail label delete failed': 'Eliminazione dell’etichetta da Gmail non riuscita',
+  'Cloud draft preparation failed; synchronize before retrying': 'Preparazione della bozza su Gmail non riuscita; sincronizza prima di riprovare',
+  'Cloud delivery result is uncertain': 'L’esito dell’invio è incerto',
+};
 
 // Ordered: specific templates first. Captures that hold another backend message go
 // through translateLine, so a wrapper never leaves its inner text in English.
@@ -934,6 +1116,26 @@ const TEMPLATES: [RegExp, Replacement][] = [
   ],
   // The notice of a pass that started by itself (account_worker.rs), in the words of the alert (App.tsx): the address is in the error.
   [/^Account \d+: sync failed: (.+)$/, (error) => `Sincronizzazione non completata: ${translateLine(error)}`],
+  // The other work of an account's queue, and of the drafts'.
+  [
+    /^(?:Account \d+|Drafts): (action|history|import_aliases|save_senders|read|index|send|discard|schedule) failed: (.+)$/,
+    (job, error) => `${JOBS[job]}: ${translateLine(error)}`,
+  ],
+  [/^(?:Account \d+|Drafts): \w+ crashed and was skipped; the worker continues$/, 'Un’operazione sulla posta si è interrotta per un errore imprevisto ed è stata saltata. Qamille continua.'],
+  [
+    /^(?:Account \d+|Drafts): stopped with (\d+) queued job\(s\) dropped$/,
+    (count) => plural(count, 'Un’operazione sulla posta era ancora in coda e non è stata eseguita.', `${count} operazioni sulla posta erano ancora in coda e non sono state eseguite.`),
+  ],
+  [/^The queued \w+ stopped unexpectedly; its result is unknown\. Check the provider before trying again\.$/, 'L’operazione si è interrotta e il suo esito non è noto. Controlla la casella sul web prima di riprovare.'],
+  [
+    /^The provider applied the action, but the local copy could not be updated: (.+)\. Sync to reconcile\.$/,
+    (error) => `Il server ha eseguito l’azione, ma la copia su questo computer non è stata aggiornata: ${clause(error)}. Sincronizza per allinearla.`,
+  ],
+  [/^The confirmation queue could not be updated: (.+)$/, (error) => `Impossibile aggiornare la coda delle azioni da confermare: ${translateLine(error)}`],
+  [
+    /^(Gmail (?:draft|label) \w+ failed(?:; synchronize before retrying)?|Cloud draft preparation failed; synchronize before retrying|Cloud delivery result is uncertain): (.+)$/,
+    (what, error) => `${AT_GMAIL[what] ?? what}: ${translateLine(error)}`,
+  ],
   // Sync and server search report each failure as "<account email>: <message>".
   [/^([^\s:@]+@[^\s:@]+): (.+)$/, (email, error) => `${email}: ${translateLine(error)}`],
 
@@ -959,6 +1161,9 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [/^Gmail limits the requests for this mailbox\. Qamille can ask again in (\d+) min\.$/, 'Gmail limita le richieste di questa casella. Qamille potrà riprovare tra $1 min.'],
   [/^Gmail limits what this mailbox can send\. Qamille can ask again in (\d+) min\.$/, "Gmail limita l'invio di questa casella. Qamille potrà riprovare tra $1 min."],
   [/^Gmail limits the requests for every mailbox of this Google project\. Qamille can ask again in (\d+) min\.$/, 'Gmail limita le richieste di tutte le caselle di questo progetto Google. Qamille potrà riprovare tra $1 min.'],
+  // How the Gmail API answered (refusal.rs), when no sentence of its own says it.
+  [/^http status: (5\d\d)(?: \((.+)\))?$/, (status, reason) => `Gmail non risponde ora (errore ${reason ? `${status}, ${reason}` : status}).`],
+  [/^http status: (\d+)(?: \((.+)\))?$/, (status, reason) => `Gmail ha rifiutato la richiesta (errore ${reason ? `${status}, ${reason}` : status}).`],
   [/^IMAP connect: (.+)$/, 'Connessione IMAP: $1'],
   [/^IMAP TLS: (.+)$/, 'TLS IMAP: $1'],
   [/^IMAP login: (.+)$/, 'Accesso IMAP: $1'],
@@ -985,12 +1190,34 @@ const TEMPLATES: [RegExp, Replacement][] = [
     /^Mail data cannot be read\. The original file is unchanged: (.+)$/,
     'Impossibile leggere i dati della posta. Il file originale non è stato modificato: $1',
   ],
+  [/^Mail data cannot be read\. The database file is unchanged: (.+)$/, 'Impossibile leggere i dati della posta. L’archivio non è stato modificato: $1'],
+  [/^Mail database: (.+)$/, 'Archivio della posta: $1'],
+  [
+    /^This mail database was written by a newer Qamille \(schema (\d+)\); update the app to open it\. Nothing was changed\.$/,
+    'Questo archivio della posta è stato scritto da una versione più recente di Qamille (schema $1): aggiorna Qamille per aprirlo. Non è stato modificato nulla.',
+  ],
+  [
+    /^This folder cannot hold the mail database: write-ahead logging is unavailable \(journal mode (.+)\)$/,
+    'Questa cartella non può contenere l’archivio della posta, perché il suo disco non lo permette (modalità $1).',
+  ],
+  [/^Mail settings cannot be read: (.+)$/, 'Impossibile leggere le impostazioni della posta: $1'],
+  [/^Activity history: (.+)$/, 'Cronologia delle attività: $1'],
+  [/^Conversation summaries: (.+)$/, 'Riassunti delle conversazioni: $1'],
+  [/^Word index: (.+)$/, 'Indice delle parole: $1'],
+  [/^Vector index: (.+)$/, 'Indice della ricerca per significato: $1'],
+  [/^No installed adapter for provider '(.+)'$/, 'Questa versione di Qamille non gestisce le caselle «$1».'],
   [/^Invalid sender: (.+)$/, 'Mittente non valido: $1'],
   [
     /^Gmail has not verified (\S+): recipients would see your main address\. Add it in Gmail on the web \(Settings, Accounts and Import, Send mail as\), confirm it from the message Gmail sends there, then save again\.$/,
     'Gmail non ha verificato $1: chi riceve vedrebbe il tuo indirizzo principale. Aggiungilo in Gmail sul web (Impostazioni, Account e importazione, Invia messaggio come), confermalo dal messaggio che Gmail manda a quell’indirizzo, poi salva di nuovo.',
   ],
   [/^Invalid recipient: (.+)$/, 'Destinatario non valido: $1'],
+
+  // An address that only the writing of the message refused (lettre).
+  [
+    /^(?:To|Cc|Bcc) (\S+): (?:Missing domain or user|Unbalanced angle bracket|Invalid email user|Invalid email domain|Invalid input|The address is not closed)$/,
+    'Controlla l’indirizzo del destinatario: $1',
+  ],
 
   // Sign-in
   [/^Google said: (.+)$/, 'Google ha risposto: $1'],
@@ -1051,6 +1278,18 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [/^Cannot install the Whisper engine: (.+)$/, 'Impossibile installare il motore Whisper: $1'],
   [/^cannot (write|lock|open) the (discovery|lock) file: (.+)$/, (verb, file, detail) =>
     `impossibile ${({ write: 'scrivere', lock: 'bloccare', open: 'aprire' } as Record<string, string>)[verb]} il file ${file === 'lock' ? 'di blocco' : 'di scoperta'}: ${detail}`],
+  [/^cannot remove (.+): (.+)$/, 'impossibile rimuovere $1: $2'],
+  // Installing Qamille in an assistant (assistant_install.rs)
+  [/^The client configuration is in use; close the assistant and preview again\. (.+)$/, 'La configurazione dell’assistente è in uso: chiudi l’assistente e ripeti. $1'],
+  [
+    /^The client configuration changed during installation; its new version was preserved\. Preview again\. (.+)$/,
+    'La configurazione dell’assistente è cambiata durante l’installazione: è rimasta quella nuova. Ripeti. $1',
+  ],
+  [
+    /^Installation could not finish\. Existing files were restored where unchanged; backups: (.+)$/,
+    'L’installazione non è finita. I file che c’erano sono tornati come prima, se nessuno li ha cambiati; copie: $1',
+  ],
+  [/^Windows did not accept the change: (.+)$/, 'Windows non ha accettato la modifica: $1'],
   [/^cannot create the data folder: (.+)$/, 'impossibile creare la cartella dei dati: $1'],
   [/^([^;]+): exceeds the 25 MiB per-attachment memory budget$/, '$1: supera il limite di memoria di 25 MiB per allegato'],
   [/^([^;]+): no extractable text; content coverage is partial$/, '$1: nessun testo estraibile; copertura dei contenuti parziale'],
@@ -1059,6 +1298,9 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [/^Event changed; read it again\. Current revision: .+$/, 'L’evento è cambiato altrove. Riaprilo e riprova.'],
   [/^(.+) Calendar operation \S+, phase (\w+)\. Inspect get_calendar_operation .+$/, (error, phase) =>
     `${translateLine(error)}${phase === 'prepared' ? '' : ' La modifica della serie è a metà: riprova senza cambiare nulla per completarla.'}`],
+  [/^Google Contacts request did not complete: (.+)$/, 'La richiesta ai contatti Google non è stata completata: $1'],
+  [/^Resolve the conflict on (.+) before undoing this merge$/, 'Risolvi il conflitto su $1 prima di annullare questa unione.'],
+  [/^Resolve the conflict on (.+) before editing this contact$/, 'Risolvi il conflitto su $1 prima di modificare questo contatto.'],
   [/^Calendar request did not complete: (.+)$/, 'La richiesta al calendario non è stata completata: $1'],
 
   // Meeting audio capture and recovery
@@ -1108,6 +1350,12 @@ const EXACT_ENGLISH = new Map<string, string>([
   ['Corrisponde ai filtri', 'Matches the filters'],
   ['Fuso non riconosciuto: uso UTC / Unknown time zone: using UTC', 'Unknown time zone: using UTC'],
 
+  // What Rust writes in the language of Windows (src-tauri), when the interface speaks another one
+  ["Questa copia di Qamille non può avviarsi all'accesso.", 'This copy of Qamille cannot start at sign-in.'],
+  ['Impossibile salvare la preferenza di chiusura. Controlla i permessi di scrittura di background.json e riprova.', 'Could not save the window closing preference. Check write access to background.json and try again.'],
+  ['Questa copia di Qamille non può aprire i link mailto di Windows.', "This copy of Qamille cannot open Windows' mailto links."],
+  ['Il workspace di esempio non mostra notifiche.', 'The sample workspace shows no notifications.'],
+  ['Nessun aggiornamento è pronto da installare.', 'No update is ready to install.'],
   // Records looked up by id (AppError::missing with an Italian kind)
   ['Attività not found', 'Action item not found'],
   ['Evento not found', 'Event not found'],
@@ -1156,6 +1404,11 @@ const EXACT_ENGLISH = new Map<string, string>([
   ['Formato non supportato.', 'Unsupported format.'],
 
   // Meeting storage and recovery
+  ['La riunione è cambiata dopo l’anteprima.', 'The meeting changed after the preview.'],
+  ['La registrazione è troppo lunga per il formato del player.', 'The recording is too long for the player.'],
+  ["Risultato AI non ancora confermato nell'indice", 'The AI result is not confirmed in the index yet'],
+  ['Revisione del risultato AI incoerente', 'The AI result belongs to another revision'],
+  ['Tipo del risultato AI incoerente', 'The AI result is of another type'],
   ["Audio recuperato fino all'ultimo blocco disponibile. Registrazione incompleta: alcune parti possono mancare.", 'Audio recovered up to the last available chunk. Recording incomplete: some parts may be missing.'],
   ["L'indice del meeting è danneggiato o mancante. I file originali sono conservati; la registrazione è ricostruita dai blocchi disponibili. Verifica titolo, appunti e versioni.", 'The meeting index is damaged or missing. The original files are kept; the recording is rebuilt from the available audio chunks. Check the title, notes and versions.'],
   ['Nessun blocco audio confermato trovato; i file originali restano conservati.', 'No confirmed audio chunks found; the original files are still kept.'],
@@ -1308,6 +1561,7 @@ const TEMPLATES_ENGLISH: [RegExp, Replacement][] = [
       `Audio check not completed: ${clauseEnglish(error)}. The files are kept; try Recover audio again.`,
   ],
   [/^Verifica audio non riuscita: (.+)$/, (error) => `Audio check failed: ${translateLineEnglish(error)}`],
+  [/^Windows non ha accettato la modifica: (.+)$/, 'Windows did not accept the change: $1'],
   [
     /^Metadati recuperati dalla copia (.+?)\. L'ultima modifica potrebbe essere incompleta; l'audio viene verificato separatamente\.$/,
     'Metadata recovered from copy $1. The last change may be incomplete; the audio is checked separately.',

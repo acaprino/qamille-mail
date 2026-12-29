@@ -226,6 +226,35 @@ in pausa la casella anche dopo un riavvio. Se riguarda una scrittura, l'esito re
 Il simulatore riproduce queste risposte, le unità per metodo e i limiti per casella e progetto. Le prove sono in
 [G01–G24](../playbook/gmail-api.md#prove-automatiche).
 
+### Rifiuti di Calendar e dei Contatti
+
+Fonti: prova del 29 dicembre 2026 fra due caselle Gmail vere, [errori di Calendar](https://developers.google.com/workspace/calendar/api/guides/errors)
+riletti lo stesso giorno.
+
+La frase di un errore di Google è sempre in inglese, qualunque sia la lingua dell'account, parla di campi e di token e può
+contenere un indirizzo. Qamille non la mostra e non la registra. Tiene stato e motivo e dice una frase propria, tradotta
+nell'interfaccia:
+
+| Risposta di Calendar | Che cosa legge la persona |
+| --- | --- |
+| 401 | L'accesso a Google è scaduto. |
+| 403 `insufficientPermissions` | Il calendario di questo account va ricollegato. |
+| 403 `rateLimitExceeded`, `userRateLimitExceeded` o 429 | Google limita le richieste: riprovare tra qualche minuto. |
+| 403 `quotaExceeded` | L'account ha raggiunto un limite di Calendar: riprovare tra qualche ora. |
+| 403 `forbiddenForNonOrganizer` | Solo l'organizzatore può modificare l'evento. |
+| 403, altri motivi | L'account non ha il permesso su quel calendario. |
+| 400 in una scrittura | Date, indirizzo di un invitato o altri dati non accettati. |
+| 404 e 410 | L'elemento non c'è più. In un elenco, 410 fa rileggere il calendario dall'inizio. |
+| 412 | L'evento è cambiato nel frattempo. |
+| 5xx | Google Calendar non risponde ora. |
+
+I Contatti fanno lo stesso in `map_error` (`google_people.rs`). Una risposta della Gmail API senza un significato
+proprio resta `http status: N` nel nucleo, che la legge per decidere, e diventa una frase nel catalogo dell'interfaccia
+(`backend-text.ts`). Il simulatore rifiuta a comando con le parole di Google (`fail` in `calendar.mjs` e `people.mjs`).
+
+Quando Google non è raggiungibile, posta, calendario e contatti lo scoprono insieme. L'interfaccia mostra un avviso alla
+volta su questo guasto: gli altri aspettano e compaiono quando si chiude quello visibile (`notice-topic.ts`).
+
 ## Identità, cartelle e azioni
 
 Le [estensioni IMAP di Gmail](https://developers.google.com/workspace/gmail/imap/imap-extensions)

@@ -221,10 +221,10 @@ pub fn list_request(other: bool, page: Option<&str>, sync_token: Option<&str>) -
     (path.to_string(), params)
 }
 
-/// Maps an HTTP failure to the error codes the service understands.
+/// Maps an HTTP failure to the error codes the service understands, each with our own sentence: Google's is in English,
+/// speaks of the request and may name an address.
 pub fn map_error(status: u16, body: &Value) -> AppError {
-    let message = body["error"]["message"].as_str().unwrap_or("Google Contacts rejected the operation").to_string();
-    let lowered = message.to_lowercase();
+    let lowered = body["error"]["message"].as_str().unwrap_or("").to_lowercase();
     let code = match status {
         401 => "consent_required",
         403 if lowered.contains("scope") || lowered.contains("insufficient") => "consent_required",
@@ -239,7 +239,16 @@ pub fn map_error(status: u16, body: &Value) -> AppError {
         502 | 503 | 504 => "provider_unavailable",
         _ => "contacts_provider_error",
     };
-    AppError::new(code, message)
+    AppError::new(code, match code {
+        "consent_required" => "Allow access to Google Contacts for this account first",
+        "contacts_permission_denied" => "Google does not allow this operation on the contacts of this account.",
+        "not_found" => "Google Contacts no longer has this contact.",
+        "sync_token_expired" => "Google Contacts asks to read this address book again from the start.",
+        "etag_conflict" => "This contact changed on Google Contacts. Sync the address books and retry.",
+        "rate_limited" => "Google Contacts limits the requests. Try again in a few minutes.",
+        "provider_unavailable" => "Google Contacts is not answering now. Try again in a moment.",
+        _ => "Google Contacts rejected the operation",
+    })
 }
 
 fn resource(remote_id: &str) -> AppResult<&str> {
@@ -520,6 +529,11 @@ mod tests {
         assert_eq!(map_error(429, &body("slow down")).code, "rate_limited");
         assert_eq!(map_error(500, &body("boom")).code, "contacts_provider_error");
         assert_eq!(map_error(503, &body("busy")).code, "provider_unavailable");
+        // The words are ours, whatever Google wrote.
+        for status in [400, 401, 403, 404, 409, 410, 412, 429, 500, 503] {
+            let error = map_error(status, &body("The caller does not have permission"));
+            assert!(!error.message.contains("caller"), "{status}: {}", error.message);
+        }
     }
 
     #[test]

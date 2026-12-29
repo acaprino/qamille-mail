@@ -1,6 +1,7 @@
 // The trouble behind a notice. When Google cannot be reached the mail, the reminders, the calendar and the contacts each
 // say so in their own words: of one topic a single notice is on screen, and the others wait for it to close.
-// Each service remembers what it has already said, so a notice that is held must be shown later, never dropped.
+// Each service remembers what it has already said, so a notice that is held is shown when the person closes the one on
+// screen. It is dropped only when the service that spoke takes its own notice back: that trouble is over, or told again.
 
 export type NoticeTopic = 'google-offline';
 
@@ -31,4 +32,13 @@ export function settleNotices<T extends { topic?: NoticeTopic }>(shown: T[], hel
     return false;
   });
   return { shown: screen, held: waiting };
+}
+
+/** What stays when a service takes its notice back: with the one on screen go those that were waiting for it to close. */
+export function retireNotice<T extends { id: string; topic?: NoticeTopic }>(shown: T[], held: T[], id: string): { shown: T[]; held: T[] } {
+  const topic = shown.find((notice) => notice.id === id)?.topic;
+  return {
+    shown: shown.filter((notice) => notice.id !== id),
+    held: held.filter((notice) => notice.id !== id && (!topic || notice.topic !== topic)),
+  };
 }

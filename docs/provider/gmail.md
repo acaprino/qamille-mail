@@ -253,7 +253,8 @@ proprio resta `http status: N` nel nucleo, che la legge per decidere, e diventa 
 (`backend-text.ts`). Il simulatore rifiuta a comando con le parole di Google (`fail` in `calendar.mjs` e `people.mjs`).
 
 Quando Google non è raggiungibile, posta, calendario e contatti lo scoprono insieme. L'interfaccia mostra un avviso alla
-volta su questo guasto: gli altri aspettano e compaiono quando si chiude quello visibile (`notice-topic.ts`).
+volta su questo guasto: gli altri aspettano e compaiono quando si chiude quello visibile. Se invece è il servizio a
+ritirare il suo, perché il guasto è finito o le parole cambiano, quelli in attesa decadono (`notice-topic.ts`).
 
 ## Identità, cartelle e azioni
 

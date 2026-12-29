@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { noticeTopic, settleNotices } from '../src/lib/notice-topic.ts';
+import { noticeTopic, retireNotice, settleNotices } from '../src/lib/notice-topic.ts';
 
 const rust = (file) => fs.readFileSync(path.join(import.meta.dirname, '../../app/src', file), 'utf8');
 const UNKNOWN_NAME = 'io: failed to lookup address information (os error 11001)';
@@ -71,4 +71,23 @@ test('one notice of a topic is on screen, and the next one comes when it closes'
   now = close(now, 'calendar');
   assert.deepEqual(ids(now), [['saved again', 'contacts'], []]);
   assert.deepEqual(ids(close(now, 'contacts')), [['saved again'], []]);
+});
+
+test('a service that takes its notice back ends the trouble for the ones that waited behind it', () => {
+  const notice = (id, topic) => ({ id, topic });
+  const ids = ({ shown, held }) => [shown.map((one) => one.id), held.map((one) => one.id)];
+  const retire = (now, id) => { const left = retireNotice(now.shown, now.held, id); return settleNotices(left.shown, left.held); };
+  const now = {
+    shown: [notice('mail', 'google-offline'), notice('saved')],
+    held: [notice('calendar', 'google-offline'), notice('contacts', 'google-offline')],
+  };
+  // The network is back: nobody hears from the calendar that Google cannot be reached.
+  const back = retire(now, 'mail');
+  assert.deepEqual(ids(back), [['saved'], []]);
+  // Only its words changed: the new ones are on screen at once.
+  assert.deepEqual(ids(settleNotices(back.shown, [...back.held, notice('mail again', 'google-offline')])), [['saved', 'mail again'], []]);
+  // One of the waiting ones, a notice of no topic, one already closed: nothing else moves.
+  assert.deepEqual(ids(retire(now, 'calendar')), [['mail', 'saved'], ['contacts']]);
+  assert.deepEqual(ids(retire(now, 'saved')), [['mail'], ['calendar', 'contacts']]);
+  assert.deepEqual(ids(retire(now, 'closed')), [['mail', 'saved'], ['calendar', 'contacts']]);
 });

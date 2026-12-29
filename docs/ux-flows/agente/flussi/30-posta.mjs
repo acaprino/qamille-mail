@@ -197,6 +197,7 @@ flowchart TD
       '«Copia l’oggetto» e «Copia <indirizzo>» scrivono negli appunti e lo confermano accanto al pulsante.',
       'Le immagini remote aspettano «Carica immagini», che vale per quel messaggio finché resta aperto. Con «Blocca immagini remote» spento si caricano all’apertura. Quelle contenute nel messaggio compaiono al loro posto un momento dopo il testo.',
       'Un messaggio la cui impaginazione bloccherebbe la finestra si legge come testo, sotto la nota «Solo il testo».',
+      'Senza rete un messaggio mai aperto non si può leggere: al suo posto il pannello dice «Connettiti per leggere il messaggio», con «Riprova». La sua riga resta selezionata e non letta, e le frecce ripartono da lì. Un altro errore di lettura si legge nello stesso posto.',
       'A finestra stretta l’elenco e il pannello non stanno affiancati: il messaggio prende tutta la pagina e «Torna ai messaggi» riporta all’elenco.',
     ],
     sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/MessageHtml.tsx', 'desktop/src/App.tsx'],

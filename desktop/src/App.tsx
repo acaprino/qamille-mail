@@ -77,6 +77,7 @@ import { savedFileActions, savedFileNotice } from './lib/saved-file';
 import { PROTECTED, Reading } from './lib/reading';
 import { canArchive, rowCanArchive, rowMenuAction, rowMenuEntries, showRowMenu } from './lib/row-menu';
 import { patchExtraRead, repliesOf, threadState } from './lib/groups';
+import type { ReadFailure } from './lib/read-failure';
 import { useStore } from './lib/store';
 import { distinctAccountColors } from './lib/account-color';
 import { PRELOAD_WAIT, neighbours, nextGeneration, type PreloadRow, type PreloadView } from './lib/preload';
@@ -137,6 +138,8 @@ interface AppState {
   page: MailPage;
   selected: Email | null;
   openingId: number | null;
+  /** The message asked for that could not be read: read it through `readFailure`, which knows whether the list still holds it. */
+  readFailed: ReadFailure | null;
   threadEmails: Email[];
   // The name known for each address, for the reader. Replaced whole, never edited in place.
   people: PersonIndex;
@@ -260,6 +263,7 @@ function MainWindow() {
     page: emptyPage(),
     selected: null,
     openingId: null,
+    readFailed: null,
     threadEmails: [],
     people: new Map(),
     threads: readPreference('mail-display') === 'threads',
@@ -412,6 +416,7 @@ function MainWindow() {
   // A newer read supersedes the ones still waiting: returns the number of the new one.
   function supersedeReads() {
     v.resumingId = null;
+    s.readFailed = null;
     for (const id of v.earlyMarks.keys()) {
       v.markOwner.delete(id);
       markReadLocally(id, false);
@@ -431,10 +436,21 @@ function MainWindow() {
       )?.id ?? current.id
     );
   }
+  /** The message that could not be read, with its row: once the list no longer holds it, nothing is left to say of it. */
+  function readFailure() {
+    const failed = s.readFailed;
+    const row = failed && s.page.items.find((item) =>
+      item.message_ids.includes(failed.id) || repliesOf(item).some((reply) => reply.id === failed.id));
+    return failed && row ? { failed, row } : null;
+  }
+  /** The message the reader stands for: the one on screen, or the one that could not be read. */
+  const shownMessageId = () => s.selected?.id ?? s.readFailed?.id;
   // A message the list shows by itself (a row, or a reply under an open conversation) is the one
   // selected there; any other stands in its row.
   function selectedListId() {
     const openingId = s.openingId;
+    const failure = openingId === null ? readFailure() : null;
+    if (failure) return s.visibleOrder.includes(failure.failed.id) ? failure.failed.id : failure.row.id;
     return openingId !== null
       ? s.visibleOrder.includes(openingId)
         ? openingId
@@ -988,7 +1004,7 @@ function MainWindow() {
       s.page.items.find((item) => item.replies?.some((reply) => reply.id === id)) ||
       ((listed) => s.page.items.find((item) => item.id === listed))(selectedListId());
     const section = row ? (s.sectionLocks[row.id] ?? row.section) : undefined;
-    // The reader keeps the message it shows until this one arrives (INV-006).
+    // The reader keeps the message it shows until this one arrives (INV-006), or cannot be read.
     s.openingId = id;
     if (section && row && s.sectionLocks[row.id] !== section)
       s.sectionLocks = { ...s.sectionLocks, [row.id]: section };
@@ -1045,7 +1061,22 @@ function MainWindow() {
         else await refresh();
       }
     } catch (e) {
-      if (request === v.readRequest) notify(errorText(e), true);
+      if (request === v.readRequest) {
+        s.readFailed = { id, message: e instanceof Error ? e.message : String(e), code: e instanceof CommandError ? e.code : undefined };
+        if (id === s.selected?.id || !readFailure()) {
+          // The message is on screen, or no row stands for it: there is nothing to put in the reader.
+          s.readFailed = null;
+          notify(errorText(e), true);
+        } else {
+          s.selected = null;
+          s.threadEmails = [];
+          // The reload drops the row of a message that is gone, and the reader's words with it.
+          if (s.readFailed.code === 'not_found')
+            void refresh().then(() => {
+              if (s.readFailed?.id === id && !readFailure()) notify(errorText(e), true);
+            });
+        }
+      }
       // The backend did not take the mark: show what it holds.
       if (sent) void refresh();
     } finally {
@@ -1113,7 +1144,7 @@ function MainWindow() {
       if (isMailView() && !v.mailReturn) {
         v.mailReturn = {
           folder: s.view, accountId: s.accountId, search: s.displayedQuery, sort: s.searchSort,
-          id: s.selected?.id ?? v.resumingId ?? undefined, loaded: s.page.items.length, reveal: showReader,
+          id: shownMessageId() ?? v.resumingId ?? undefined, loaded: s.page.items.length, reveal: showReader,
         };
       }
     } else if (target !== 'Mail') v.mailReturn = null;
@@ -1229,6 +1260,7 @@ function MainWindow() {
       supersedeReads();
       s.openingId = null;
     }
+    s.readFailed = null;
     setShowReader(false);
     clearTimeout(v.searchTimer);
     ++v.listRequest;
@@ -1441,13 +1473,14 @@ function MainWindow() {
       departingMessages().has(s.selected.id)
     )
       return;
-    const leaving = !!s.selected && ids.includes(s.selected.id) && leavesList(a, currentFilter());
+    const shown = shownMessageId();
+    const leaving = shown !== undefined && ids.includes(shown) && leavesList(a, currentFilter());
     // The list order and the position in it when the action was pressed.
     const orderBefore = [...s.visibleOrder];
     // The entry of the list the reader's message stands for: its own line when the list shows it by
     // itself (a reply under an open conversation), else the row that holds it. Triage goes on from
     // there, not from the row of the whole conversation.
-    const leftEntry = s.selected && orderBefore.includes(s.selected.id) ? s.selected.id : rowOfSelected();
+    const leftEntry = s.selected && orderBefore.includes(s.selected.id) ? s.selected.id : rowOfSelected() ?? selectedListId();
     const positionBefore = leftEntry === null ? -1 : orderBefore.indexOf(leftEntry);
     setBusy(ids, true);
     try {
@@ -1479,7 +1512,8 @@ function MainWindow() {
     }
     const reloaded = refresh();
     // The selection may have moved while the backend was answering.
-    if (!s.selected || !ids.includes(s.selected.id)) return;
+    const stillShown = shownMessageId();
+    if (stillShown === undefined || !ids.includes(stillShown)) return;
     try {
       if (leaving) {
         // Triage continues on the next message, so the reader never goes blank mid-flow. The next
@@ -1515,7 +1549,7 @@ function MainWindow() {
           s.threadEmails = [];
         }
         await restoreListFocus();
-      } else {
+      } else if (s.selected) {
         const selectedId = s.selected.id;
         const request = v.readRequest;
         // Actions on one message are no longer serialised, so their re-reads overlap: only the
@@ -1568,7 +1602,7 @@ function MainWindow() {
     const messages = messagesOf(choice === 'archive' ? rows.filter((row) => rowCanArchive(row, s.view, !!s.search.trim())) : rows);
     if (!command || !messages.length) return;
     // `action` moves the focus itself when the message on show is among them.
-    if (moveFocus && leavesList(command.action, currentFilter()) && !(s.selected && messages.includes(s.selected.id))) {
+    if (moveFocus && leavesList(command.action, currentFilter()) && !messages.some((message) => message === shownMessageId())) {
       const listed = s.visibleOrder.filter((entry) => s.page.items.some((item) => item.id === entry));
       const from = listed.indexOf(id);
       const next = [...listed.slice(from + 1), ...listed.slice(0, Math.max(from, 0)).reverse()].find(
@@ -1714,7 +1748,17 @@ function MainWindow() {
   function stepReader(delta: number) {
     const position = readerPosition();
     const next = position - 1 + delta;
-    if (position > 0 && next >= 0 && next < s.visibleOrder.length) void open(s.visibleOrder[next]);
+    if (position > 0 && next >= 0 && next < s.visibleOrder.length) void openFromReader(s.visibleOrder[next]);
+  }
+  /** Opens a message from a button of the reader. The buttons of a message that could not be read go with it: the focus
+   *  one of them had goes to the row, or to the reader. */
+  async function openFromReader(id: number) {
+    const failed = !!readFailure();
+    await open(id);
+    if (!failed) return;
+    await tick();
+    if (document.activeElement !== document.body) return;
+    (selectedRowButton() ?? document.querySelector<HTMLElement>('[data-slot="content-split-main"]'))?.focus();
   }
   function openComposer(draft: Draft, opener: Element | null = document.activeElement) {
     if (opener instanceof HTMLElement && opener !== document.body && !opener.closest('.composer-panel'))
@@ -2152,6 +2196,7 @@ function MainWindow() {
   const view = s.view;
   const unreadNotice = s.historyUnread[0];
   const listedId = selectedListId();
+  const failure = readFailure();
   const syncingNow = syncing();
   const paletteLabel = tr('Palette comandi', 'Command palette');
   useCommand({ id: 'mail.search', label: tr('Cerca nella posta', 'Search mail'), run: () => leavePalette(searchMail) });
@@ -2413,7 +2458,7 @@ function MainWindow() {
                   asideLabel={tr('Posta', 'Mail')}
                   width="lg"
                   step={twoPanes ? undefined : Infinity}
-                  show={showReader && (s.selected || s.openingId !== null) ? 'main' : 'aside'}
+                  show={showReader && (s.selected || s.openingId !== null || failure) ? 'main' : 'aside'}
                   onPanesChange={setMailPanes}
                   aside={<MailList
                     selectionScope={`${view}:${s.accountId}:${s.search}:${s.threads}`}
@@ -2487,6 +2532,8 @@ function MainWindow() {
                     showOriginal={showOriginal}
                     createRule={createRule}
                     email={s.selected}
+                    failure={failure}
+                    retry={(id) => void openFromReader(id)}
                     conversation={s.threads ? s.threadEmails : []}
                     people={s.people}
                     inView={selectedInView()}

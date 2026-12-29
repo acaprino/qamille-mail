@@ -82,7 +82,7 @@ l'anteprima prima di estenderla ai messaggi precedenti.
 | Permesso mancante, Gmail API disattivata o divieto del dominio | Segui il rimedio nella [tabella degli accessi](oauth-google.md#scegliere-i-permessi-della-posta). Riprovare senza cambiare nulla dà lo stesso esito. |
 | Spazio locale insufficiente | Controlla lo spazio libero e la quota della casella. Liberare spazio locale lascia gli originali in Gmail. |
 | Accesso da rinnovare | Usa **Riconnetti** per la casella indicata. Se il dominio blocca il servizio, consulta l'amministratore. |
-| Senza connessione | Consulta i dati disponibili sul dispositivo. Al ritorno della rete Qamille recupera le modifiche. |
+| Senza connessione | Consulta i dati disponibili sul dispositivo. Un messaggio che non hai mai aperto mostra «Connettiti per leggere il messaggio»: quando la rete torna premi **Riprova**. Al ritorno della rete Qamille recupera le modifiche. |
 
 Il limite di **2 GB in 24 ore** riguarda i download IMAP automatici di Gmail.
 Le API hanno [quote e limiti di banda propri](provider/gmail.md#quote-e-banda-delle-api).

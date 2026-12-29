@@ -1146,7 +1146,7 @@ const steps = [
     await closeNotices(app);
   }],
   ['Senza rete la posta resta leggibile, si può rinunciare a un’azione e al ritorno tutto riparte', async (app) => {
-    await fresh(app, ['Letto senza rete', 'Da rinunciare']);
+    await fresh(app, ['Letto senza rete', 'Da rinunciare', 'Mai aperto']);
     // Only what was opened can be read again without the network: the list downloads nothing on its own.
     for (const subject of ['Da rinunciare', 'Letto senza rete']) {
       await app.open(subject);
@@ -1174,7 +1174,22 @@ const steps = [
       assert.ok(app.box.one('Caffè perché no').labels.has(inbox));
       assert.ok(!seen(app.box.one('Letto senza rete')));
       assert.equal(await app.failures.getByText(/Impossibile confermare/).count(), 0);
+      // A message that was never opened is not on this computer: the reader says so, and the arrows go on from its row.
+      const chosen = async () => await app.page.locator('.mail-row.selected').filter({ hasText: 'Mai aperto' }).count() === 1;
+      const asksToConnect = async () => {
+        await app.reader.getByRole('heading', { name: 'Mai aperto' }).waitFor();
+        await app.reader.getByText('Connettiti per leggere il messaggio').waitFor({ timeout: 60000 });
+        assert.ok(await chosen());
+      };
+      await app.open('Mai aperto');
+      await asksToConnect();
+      await app.page.keyboard.press('ArrowDown');
+      await until('the arrow leaves the message that did not open', async () => !(await chosen()));
+      await app.page.keyboard.press('ArrowUp');
+      await asksToConnect();
     } finally { await app.google.goOnline(); }
+    await app.button('Riprova', app.reader).click();
+    await app.reader.getByText('Testo di «Mai aperto».').waitFor({ timeout: 60000 });
     await on(app, 'Caffè perché no', 'is archived once the network is back', archived, { timeout: 90000 });
     await on(app, 'Letto senza rete', 'is read once the network is back', seen, { timeout: 90000 });
     assert.ok(app.box.one('Da rinunciare').labels.has(inbox));

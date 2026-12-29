@@ -56,7 +56,7 @@ delle immagini e la decodifica per il lettore lasciano il sorgente intatto.
 ## Scrivere un messaggio
 
 Prima di accodare un invio dal desktop, Qamille controlla la revisione salvata
-della bozza. Gli [avvisi per allegato e oggetto](posta-uso-quotidiano.md#2-controllare-gli-allegati)
+della bozza. Gli [avvisi per allegato, file vuoto e oggetto](posta-uso-quotidiano.md#2-controllare-gli-allegati)
 compaiono insieme a quelli PEC. La conferma conserva il testo dell'autore.
 
 [Il modulo di scrittura](../app/src/domain/message/write.rs) riceve i destinatari, il contenuto e

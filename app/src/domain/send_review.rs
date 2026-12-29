@@ -102,7 +102,7 @@ pub fn same_subject(source: &str, reply: &str) -> bool {
     bare(source) == bare(reply)
 }
 
-/// The warnings of every account, always in the same order.
+/// The warnings of every account that the draft alone tells, always in the same order.
 pub fn warnings(draft: &Draft) -> Vec<SendWarning> {
     let mut warnings = Vec::new();
     if !has_file(draft) && promises_file(&authored(draft)) {

@@ -55,6 +55,14 @@ pub(super) fn everything_that_sends(app: &App, bench: &Bench) {
     app.carry_out();
 }
 
+/// The files of the one message of `subject` in that mailbox, as Gmail has it.
+fn files(email: &str, subject: &str) -> Vec<(String, Vec<u8>)> {
+    let raw = google().order(json!({"do": "original", "email": email, "subject": subject}));
+    // One character for each byte.
+    let raw: Vec<u8> = raw["raw"].as_str().unwrap().chars().map(|byte| byte as u8).collect();
+    qamille::domain::attached_message::files(&raw).unwrap()
+}
+
 /// Gmail takes apart an `.eml` that travels as a plain file: the messages a person attaches must arrive as they left.
 #[test]
 fn an_attached_message_reaches_the_other_person_whole() {
@@ -62,14 +70,14 @@ fn an_attached_message_reaches_the_other_person_whole() {
     let account = over_api(bench.person("alba", &["modify"]));
     google().order(json!({"do": "person", "email": "bruno@example.invalid"}));
     let app = ready(&bench, &account);
-    let files = [
+    let attached = [
         ("rapporto.eml", format!("Subject: Rapporto\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n", "Q".repeat(76))),
         ("Verità e accenti nel nome di un messaggio più lungo di una riga.eml", "Subject: Accenti\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPerché è così\r\n".to_string()),
         ("nota.txt", "Una nota".to_string()),
     ];
     let draft = write(&app, &account, None, |draft| {
         to_bruno("Tre file")(draft);
-        draft.attachments = files.iter().map(|(name, words)| {
+        draft.attachments = attached.iter().map(|(name, words)| {
             let path = bench.root.join(name);
             std::fs::write(&path, words).unwrap();
             path.to_string_lossy().into_owned()
@@ -77,11 +85,36 @@ fn an_attached_message_reaches_the_other_person_whole() {
     });
     send(&app, &bench, &draft);
     assert_eq!(notices(&app), Vec::<String>::new());
-    let raw = google().order(json!({"do": "original", "email": "bruno@example.invalid", "subject": "Tre file"}));
-    // One character for each byte.
-    let raw: Vec<u8> = raw["raw"].as_str().unwrap().chars().map(|byte| byte as u8).collect();
-    let arrived = qamille::domain::attached_message::files(&raw).unwrap();
-    assert_eq!(arrived, files.map(|(name, words)| (name.to_string(), words.into_bytes())));
+    assert_eq!(files("bruno@example.invalid", "Tre file"), attached.map(|(name, words)| (name.to_string(), words.into_bytes())));
+}
+
+/// Gmail leaves an empty file out of what it delivers, and the copy among the Sent does not tell.
+#[test]
+fn an_empty_file_is_asked_about_because_the_other_person_does_not_get_it() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    google().order(json!({"do": "person", "email": "bruno@example.invalid"}));
+    let app = ready(&bench, &account);
+    let attached = [("vuoto.txt", ""), ("nota.txt", "Una nota")];
+    let draft = write(&app, &account, None, |draft| {
+        to_bruno("Un file vuoto")(draft);
+        draft.attachments = attached.map(|(name, words)| {
+            let path = bench.root.join(name);
+            std::fs::write(&path, words).unwrap();
+            path.to_string_lossy().into_owned()
+        }).to_vec();
+    });
+    let asked = drafts(&app).send_warnings(draft.id, draft.updated).unwrap();
+    assert_eq!(asked, [SendWarning::EmptyFile { name: "vuoto.txt".into() }]);
+    assert_eq!(app.undo.queue_send(draft.id, draft.updated, &[]).unwrap_err().code, "send_confirmation_required");
+
+    app.undo.queue_send(draft.id, draft.updated, &asked).unwrap();
+    bench.pass(31_000);
+    app.carry_out();
+    assert_eq!(notices(&app), Vec::<String>::new());
+    let expected = attached.map(|(name, words)| (name.to_string(), words.as_bytes().to_vec()));
+    assert_eq!(files(&account.email, "Un file vuoto"), expected);
+    assert_eq!(files("bruno@example.invalid", "Un file vuoto"), expected[1..]);
 }
 
 // G19

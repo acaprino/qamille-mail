@@ -160,6 +160,7 @@ pub struct SendLimits {
 pub enum SendWarning {
     MissingAttachment,
     MissingSubject,
+    EmptyFile { name: String },
     Recipients { actual: usize, limit: usize },
     Field { actual: usize, limit: usize },
     Size { bytes: u64, recipients: usize, limit: u64 },

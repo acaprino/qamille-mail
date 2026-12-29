@@ -172,7 +172,8 @@ Fonti lette il 27 dicembre 2026: [documento di discovery](https://gmail.googleap
 - Gmail riscrive ciò che consegna. Osservato il 29 dicembre 2026 fra due caselle vere: un `.eml` spedito come
   `application/octet-stream` arriva smontato, con i testi in `attachment.txt` e `attachment.html` e i suoi file sciolti.
   Spedito come `message/rfc822` in `7bit` arriva intero, sei file su sei. La copia in Inviati resta com'era.
-  Un file di 0 byte non arriva. Il simulatore fa lo stesso (`received` in `gmail-api.mjs`).
+  Un file di 0 byte non arriva, mentre la copia in Inviati lo conserva. Il simulatore fa lo stesso (`received` in
+  `gmail-api.mjs`). Qamille lo [chiede prima dell'invio](../posta-uso-quotidiano.md#2-controllare-gli-allegati).
 
 Un invio che non è mai partito si riconosce dalla fase, non dal codice dell'errore. Il messaggio si scrive solo a
 connessione aperta, dopo TCP, eventuale proxy e TLS. Un errore prima di quel punto prova che Google non ha visto nulla:

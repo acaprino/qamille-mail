@@ -556,6 +556,8 @@ validation, which is an error and not a question, then the advice.
   subject. Its list of expressions has a version. A denial just before an expression
   silences it, and for some so do the words about a file of somebody else.
   Quotations, signatures, addresses and markup do not count.
+- `send_warnings` itself names every attached file of 0 bytes, for every mailbox
+  too. Gmail leaves it out when it delivers, while the copy in Sent keeps it.
 - The PEC adapter measures the encoded message with the same writer as delivery.
 
 The composer's Send calls `UndoService::queue_send` with the revision and the

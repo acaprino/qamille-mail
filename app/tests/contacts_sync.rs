@@ -152,12 +152,15 @@ fn stale_etag_with_one_sided_change_merges_cleanly() {
         let card = &mut server.get_mut(&1).unwrap()[0];
         card.fields.org = "Acme".into();
         card.etag = "e5".into();
+        card.unmanaged = serde_json::json!({"_raw": {"organizations": [{"name": "Acme", "department": "Ufficio studi"}]}});
     }
     let id = all(&fx)[0].id.clone();
     let mut edited = all(&fx)[0].fields.clone();
     edited.title = "Analista".into();
     fx.service.update(&id, edited).unwrap();
     fx.service.flush_queue().unwrap();
+    let written = gateway.last_update_unmanaged.lock().unwrap().clone().unwrap();
+    assert_eq!(written["_raw"]["organizations"][0]["department"], "Ufficio studi", "the second try starts from what Google has now");
     let server = gateway.server.lock().unwrap();
     let card = &server[&1][0];
     assert_eq!((card.fields.org.as_str(), card.fields.title.as_str()), ("Acme", "Analista"));

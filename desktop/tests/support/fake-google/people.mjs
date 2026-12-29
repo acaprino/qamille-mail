@@ -20,13 +20,16 @@ export class People {
     const id = person.resourceName ?? `people/c${crypto.randomInt(1e12)}`;
     const etag = `e${++this.version}`;
     const tail = id.split('/')[1];
+    // The source is the contact too, with the number of its name in hexadecimal: Google's answers are like this.
+    const source = { type: 'CONTACT', id: BigInt(tail.slice(1)).toString(16) };
     const saved = {
       ...person, resourceName: id, etag: `%${etag}`, version: this.version,
-      metadata: { sources: [{ type: 'CONTACT', id: tail, etag, updateTime: new Date().toISOString() }], objectType: 'PERSON' },
+      metadata: { sources: [{ ...source, etag, updateTime: new Date().toISOString() }], objectType: 'PERSON' },
     };
+    for (const group of GROUPS) if (saved[group]) saved[group] = saved[group].map((item, i) => ({ ...item, metadata: { ...(i ? {} : { primary: true }), source } }));
     if (saved.names?.[0]) {
       const [name] = saved.names;
-      saved.names = [{ ...name, metadata: { primary: true }, displayName: [name.givenName, name.middleName, name.familyName].filter(Boolean).join(' ') }];
+      saved.names = [{ ...name, displayName: [name.givenName, name.middleName, name.familyName].filter(Boolean).join(' ') }];
     }
     for (const group of GROUPS) if (saved[group] && !saved[group].length) delete saved[group];
     this.of(email).set(id, saved);
@@ -65,6 +68,7 @@ export class People {
     }
     if (action === 'updateContact' && method === 'PATCH') {
       const source = body.metadata?.sources?.find((s) => s.type === 'CONTACT') ?? fail(400, 'INVALID_ARGUMENT', 'Request must have a contact source.');
+      if (!body.etag && !(source.etag && source.id === person.metadata.sources[0].id)) fail(400, 'INVALID_ARGUMENT', 'Request must set person.etag or person.metadata.sources.etag for the source that is being updated.');
       if (source.etag !== person.metadata.sources[0].etag) fail(400, 'FAILED_PRECONDITION', 'Request person.etag is different than the current person.etag. Clear local cache and get the latest person.');
       this.check(body);
       const fields = (query.get('updatePersonFields') ?? '').split(',').filter(Boolean);

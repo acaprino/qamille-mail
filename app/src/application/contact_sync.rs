@@ -530,9 +530,9 @@ impl ContactService {
                 Ok(Step::Done)
             }
             (WriteOp::Update, Some(remote_id)) => {
-                let (mut fields, mut etag, mut base) = (card.fields.clone(), card.etag.clone().unwrap_or_default(), card.base.clone());
+                let (mut fields, mut etag, mut base, mut unmanaged) = (card.fields.clone(), card.etag.clone().unwrap_or_default(), card.base.clone(), card.unmanaged.clone());
                 for attempt in 0..3 {
-                    match self.gateway.update(account, &remote_id, &etag, &fields, &card.unmanaged) {
+                    match self.gateway.update(account, &remote_id, &etag, &fields, &unmanaged) {
                         Ok(remote) => {
                             self.update_state(|s| {
                                 acknowledge_update(s, card, &fields, &remote);
@@ -548,6 +548,7 @@ impl ContactService {
                                     fields = merged;
                                     etag = remote.etag.clone();
                                     base = Some(remote.fields.clone());
+                                    unmanaged = remote.unmanaged.clone();
                                 }
                                 Merge3::Conflict(_) => {
                                     let conflicted = self.update_state(|s| {

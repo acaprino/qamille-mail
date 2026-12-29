@@ -1673,11 +1673,14 @@ function MainWindow() {
       notify(errorText(error), true);
     }
   }
-  /** The notice of an unfinished action went with the focus its button had: the focus goes back to the list, or to the page. */
+  /** The notice of an unfinished action went with the focus its button had: the focus goes back to the list, where the
+   *  arrows move, or to the page. */
   async function afterDismissal() {
     await tick();
     if (document.activeElement !== document.body) return;
-    (selectedRowButton() ?? document.querySelector<HTMLElement>('[data-slot=app-shell-content]'))?.focus();
+    (selectedRowButton() ||
+      document.querySelector<HTMLElement>('.mail-list h1:not([hidden] *, [inert] *)') ||
+      document.querySelector<HTMLElement>('[data-slot=app-shell-content]'))?.focus();
   }
   async function compose(replyTo: number | null = null, forward = false, everyone = false) {
     const accountId = replyTo === null ? s.accountId : null;

@@ -441,7 +441,7 @@ export default function Reader({
       aria-busy={busy || opening}
     >
       {!email && (back || (failure && pager)) && (
-        <Cluster wrap={false}>
+        <div className="reader-toolbar">
           <Toolbar aria-label={tr('Navigazione dei messaggi', 'Message navigation')}>
             {back && (
               <ToolbarButton label={tr('Torna ai messaggi', 'Back to messages')} icon={<Icon name="back" />} keepWord onClick={back}>
@@ -455,7 +455,7 @@ export default function Reader({
               </>
             )}
           </Toolbar>
-        </Cluster>
+        </div>
       )}
       {opening && !email ? (
         // Nothing to keep on screen yet: the first message of a view.

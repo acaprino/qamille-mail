@@ -178,6 +178,8 @@ const steps = [
   }],
   ['«Completa» toglie da Posta in arrivo; se il messaggio ci torna su Gmail, ricompare', async (app) => {
     await does('Da completare', 'Completa', archived)(app);
+    // Until Qamille has seen the end of its own action, a message back in the inbox is one still to archive.
+    await until('nothing is still to confirm', async () => !(await actions(app)).some((a) => a.subject === 'Da completare'));
     const message = app.box.one('Da completare');
     message.labels.add(inbox);
     app.box.changed();
@@ -1146,7 +1148,11 @@ const steps = [
     await closeNotices(app);
   }],
   ['Senza rete la posta resta leggibile, si può rinunciare a un’azione e al ritorno tutto riparte', async (app) => {
-    await fresh(app, ['Letto senza rete', 'Da rinunciare', 'Mai aperto']);
+    // The index keeps in memory the last two messages it read: that they are these two, and not the one never opened.
+    const indexed = (subject) => until(`the index has read «${subject}»`, () => app.google.requests.some((r) => r.path.endsWith(`/messages/${app.box.one(subject).id.toString(16)}`) && r.query.get('format') === 'raw'), { timeout: 120000 });
+    await fresh(app, ['Mai aperto']);
+    await indexed('Mai aperto');
+    await fresh(app, ['Letto senza rete', 'Da rinunciare']);
     // Only what was opened can be read again without the network: the list downloads nothing on its own.
     for (const subject of ['Da rinunciare', 'Letto senza rete']) {
       await app.open(subject);
@@ -1157,6 +1163,7 @@ const steps = [
     await on(app, 'Letto senza rete', 'is unread before the network goes', (m) => !seen(m));
     await app.open('Caffè perché no');
     await app.reader.getByText('Però è già città').waitFor();
+    for (const subject of ['Letto senza rete', 'Da rinunciare']) await indexed(subject);
     await app.google.goOffline();
     try {
       await app.open('Letto senza rete');

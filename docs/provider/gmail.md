@@ -100,7 +100,7 @@ Permessi e fonti sono nella tabella [Gmail API per gli account OAuth](#gmail-api
 | Attese senza un tempo di Google | Da 1 secondo, raddoppiano fino a 64 con una parte casuale di meno di un secondo. Un'ora per un limite giornaliero. |
 | Pazienza | 10 secondi se una persona aspetta, 65 per il secondo piano, 5 per l'inventario, che riprende da solo più tardi. Oltre, la richiesta torna con l'errore e la pausa resta scritta. |
 | Durata di una richiesta | 30 secondi. 180 per ciò che porta il contenuto di un messaggio, 270 per un invio. |
-| Banda | 2.000 MB per casella nelle ultime 24 ore per i download automatici, in una tabella distinta da quella di IMAP. |
+| Banda | 2.000 MB per casella nelle ultime 24 ore per i download automatici, in una tabella distinta da quella di IMAP. L’indice dei messaggi più vecchi di un giorno si ferma a 1.800: gli altri 200 restano alla posta che arriva dopo. `gmail_downloads.rs` |
 | Scritture | Chieste una volta sola. Dopo una risposta persa Qamille guarda le variazioni o gli Inviati prima di decidere. |
 
 I byte sono contati dopo la decompressione HTTP, quindi il contatore può solo eccedere il traffico reale. La
@@ -299,6 +299,10 @@ Gmail vere: gli allegati erano noti circa 38 secondi dopo il messaggio. Fino ad 
 né esclude il messaggio e la ricerca si dichiara parziale. `has:attachment` e `filename:` di Gmail conoscono già i file,
 quindi «Cerca sul server» completa la ricerca. Il simulatore risponde allo stesso modo; la prova è in
 [`content.rs`](../../app/tests/gmail_mailbox/content.rs).
+
+Nello stesso collaudo la prima indicizzazione di una casella di circa 23.700 messaggi ha consumato i 2.000 MB del giorno in
+meno di dieci ore. Da quel momento la posta nuova arrivava, ma non si trovava per testo o allegati fino al giorno dopo. Per
+questo l'indice della posta vecchia lascia 200 MB alla nuova.
 
 Nello stesso collaudo del 29 dicembre 2026 ogni invito di Google Calendar aveva due volte lo stesso calendario, con la
 stessa misura: una parte `text/calendar` senza nome e il file `invite.ics` di tipo `application/ics`. Qamille ne mostra

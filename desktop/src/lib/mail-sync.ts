@@ -30,6 +30,16 @@ export function syncAlert(accounts: Account[], status: MailSyncStatus, errors: s
   return [...new Set(errors.map((error) => hints.get(error) ?? say(error)))].join('\n');
 }
 
+/** The lines of an alert, with what several mailboxes have in common said once, after their addresses. */
+export function saidOnce(alert: string): string {
+  const said = new Map<string, string[]>();
+  for (const line of alert.split('\n')) {
+    const [, mailbox, trouble = line] = /^([^\s:@]+@[^\s:@]+): (.+)$/.exec(line) ?? [];
+    said.set(trouble, [...(said.get(trouble) ?? []), ...(mailbox ? [mailbox] : [])]);
+  }
+  return [...said].map(([trouble, mailboxes]) => (mailboxes.length ? `${mailboxes.join(', ')}: ${trouble}` : trouble)).join('\n');
+}
+
 /**
  * How many messages «In elenco» counts against: the list also holds Spam, Trash and what arrived
  * after the walk of All Mail, so its own count is the least there is, and all there is once the walk ended.

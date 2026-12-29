@@ -933,6 +933,13 @@ const plural = (count: string, one: string, many: string) => (count === '1' ? on
 const decimal = (value: string) => value.replace('.', ',');
 // For a message placed mid-sentence: its translation may end in a period of its own.
 const clause = (message: string) => translateLine(message).replace(/\.$/, '');
+// A connection that never opened. What Windows or a library says of it is in its own language and does not say what to do: only
+// the number of Windows stays. Any other reason is told as it is.
+const unreached = (said: string) => (reason: string) => {
+  if (!/os error -?\d+|timed? ?out|failed to lookup/i.test(reason)) return `${said}: ${reason}`;
+  const number = /os error (-?\d+)/.exec(reason)?.[1];
+  return `${said}${number ? ` (errore ${number})` : ''}. Controlla la connessione a Internet e l'eventuale firewall o antivirus.`;
+};
 const indexed = (count: string) =>
   plural(count, '1 messaggio indicizzato', `${count} messaggi indicizzati`);
 
@@ -1168,11 +1175,13 @@ const TEMPLATES: [RegExp, Replacement][] = [
   // How the Gmail API answered (refusal.rs), when no sentence of its own says it.
   [/^http status: (5\d\d)(?: \((.+)\))?$/, (status, reason) => `Gmail non risponde ora (errore ${reason ? `${status}, ${reason}` : status}).`],
   [/^http status: (\d+)(?: \((.+)\))?$/, (status, reason) => `Gmail ha rifiutato la richiesta (errore ${reason ? `${status}, ${reason}` : status}).`],
-  [/^IMAP connect: (.+)$/, 'Connessione IMAP: $1'],
+  [/^IMAP connect: (.+)$/, unreached('Nessuna connessione con il server di posta')],
   [/^IMAP TLS: (.+)$/, 'TLS IMAP: $1'],
   [/^IMAP login: (.+)$/, 'Accesso IMAP: $1'],
+  // A connection that broke while it was open: Windows alone says why.
+  [/^io: ([^\n]+ \(os error (?:1005\d|1006[0-5]|1100[1-4])\))$/, unreached('La connessione si è interrotta')],
   // A send that did not start, in the words of the SMTP library (`mail::nothing_delivered`).
-  [/^[Cc]onnection error: (.+)$/, 'Nessuna connessione con il server di posta: $1'],
+  [/^(?:SMTP: )?[Cc]onnection error: (.+)$/, unreached('Nessuna connessione con il server di posta')],
   [/^transient error \((\d+)\): (.+)$/, 'Il server di posta chiede di riprovare più tardi (codice $1): $2'],
   [/^permanent error \((\d+)\): (.+)$/, 'Il server di posta ha rifiutato il messaggio (codice $1): $2'],
   [/^SMTP: permanent error \(53[45]\).*$/, 'Il server di posta in uscita ha rifiutato il nome utente o la password.'],
@@ -1226,7 +1235,7 @@ const TEMPLATES: [RegExp, Replacement][] = [
   // Sign-in
   [/^Google said: (.+)$/, 'Google ha risposto: $1'],
   [/^Google refused the sign-in: (.+)$/, "Google ha rifiutato l'accesso: $1"],
-  [/^Couldn't reach Google: (.+)$/, 'Impossibile raggiungere Google: $1'],
+  [/^Couldn't reach Google: (.+)$/, unreached('Impossibile raggiungere Google')],
   [/^Google's reply couldn't be read: (.+)$/, 'Impossibile leggere la risposta di Google: $1'],
   [/^Couldn't open the browser: (.+)$/, 'Impossibile aprire il browser: $1'],
 
@@ -1302,10 +1311,10 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [/^Event changed; read it again\. Current revision: .+$/, 'L’evento è cambiato altrove. Riaprilo e riprova.'],
   [/^(.+) Calendar operation \S+, phase (\w+)\. Inspect get_calendar_operation .+$/, (error, phase) =>
     `${translateLine(error)}${phase === 'prepared' ? '' : ' La modifica della serie è a metà: riprova senza cambiare nulla per completarla.'}`],
-  [/^Google Contacts request did not complete: (.+)$/, 'La richiesta ai contatti Google non è stata completata: $1'],
+  [/^Google Contacts request did not complete: (.+)$/, unreached('La richiesta ai contatti Google non è stata completata')],
   [/^Resolve the conflict on (.+) before undoing this merge$/, 'Risolvi il conflitto su $1 prima di annullare questa unione.'],
   [/^Resolve the conflict on (.+) before editing this contact$/, 'Risolvi il conflitto su $1 prima di modificare questo contatto.'],
-  [/^Calendar request did not complete: (.+)$/, 'La richiesta al calendario non è stata completata: $1'],
+  [/^Calendar request did not complete: (.+)$/, unreached('La richiesta al calendario non è stata completata')],
 
   // Meeting audio capture and recovery
   [

@@ -79,23 +79,28 @@ pub struct Call<'a> {
     urgency: Urgency,
     cancel: Option<&'a AtomicBool>,
     patience: Duration,
+    history: bool,
 }
 impl<'a> Call<'a> {
     /// Somebody is waiting: no single pause may be longer than ten seconds.
     pub fn interactive(account: &'a Account) -> Self {
-        Self { account, urgency: Urgency::Interactive, cancel: None, patience: Duration::from_secs(10) }
+        Self { account, urgency: Urgency::Interactive, cancel: None, patience: Duration::from_secs(10), history: false }
     }
     /// Work that can wait for the next minute of the quota, and leaves half of it to who opens a message.
     pub fn background(account: &'a Account, cancel: &'a AtomicBool) -> Self {
-        Self { account, urgency: Urgency::Background, cancel: Some(cancel), patience: Duration::from_secs(65) }
+        Self { account, urgency: Urgency::Background, cancel: Some(cancel), patience: Duration::from_secs(65), history: false }
     }
     /// The same, for who has other work behind it: rather than wait for the quota it ends with `gmail_api_paused`.
     pub fn spare(account: &'a Account) -> Self {
-        Self { account, urgency: Urgency::Background, cancel: None, patience: Duration::from_secs(5) }
+        Self { account, urgency: Urgency::Background, cancel: None, patience: Duration::from_secs(5), history: false }
     }
     /// The same request, that `cancel` stops.
     pub fn unless(self, cancel: &'a AtomicBool) -> Self {
         Self { cancel: Some(cancel), ..self }
+    }
+    /// The same request, for the mail of the past: it leaves a part of the bytes of a day to the new one.
+    pub fn of_history(self, history: bool) -> Self {
+        Self { history, ..self }
     }
     /// A person asked for something long: it can wait for the next minute of the quota.
     pub fn long(account: &'a Account) -> Self {
@@ -432,7 +437,7 @@ impl GmailApi {
     fn send(&self, call: &Call, access: &Access, request: &Request) -> Result<Answer, Refusal> {
         let paused = |text: String| Refusal::Own(AppError::new("gmail_api_paused", text));
         let unasked = |_| Refusal::Own(AppError::external("Invalid Gmail request"));
-        let budget = Budget::for_api(self.file(), &call.account.email);
+        let budget = Budget::for_api(self.file(), &call.account.email, call.history);
         let background = call.urgency == Urgency::Background;
         if background {
             budget.reserve(1).map_err(paused)?;
@@ -530,7 +535,7 @@ impl GmailApi {
             "transport": account.transport(),
             "asked": asked,
             "pauses": pauses,
-            "bytes_of_a_day": Budget::for_api(self.file(), &account.email).used().map_err(|_| AppError::storage("The count of the bytes is unavailable"))?,
+            "bytes_of_a_day": Budget::for_api(self.file(), &account.email, false).used().map_err(|_| AppError::storage("The count of the bytes is unavailable"))?,
             "generation": remote.generation,
             "looked_at": remote.looked_at,
             "waiting": remote.waiting.len(),

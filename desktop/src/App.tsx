@@ -25,7 +25,7 @@ import {
   shortcutIgnored,
   zoomKey,
 } from './lib/shortcut-guard';
-import { syncAlert, syncErrors, type MailSyncStatus } from './lib/mail-sync';
+import { saidOnce, syncAlert, syncErrors, type MailSyncStatus } from './lib/mail-sync';
 import SearchBar, { SearchResults } from './components/SearchBar';
 import Reader from './components/Reader';
 import PrintPreview from './components/PrintPreview';
@@ -2016,7 +2016,7 @@ function MainWindow() {
   const alertText = alertOf();
   useEffect(() => {
     if (!alertText) return;
-    return showNotice(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${alertOf(failureText)}`, true, [], noticeTopic(alertText));
+    return showNotice(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${saidOnce(alertOf(failureText))}`, true, [], noticeTopic(alertText));
   }, [alertText]);
 
   // A message opened as shown-only stops being one when the view or the account changes.
@@ -2174,12 +2174,15 @@ function MainWindow() {
     }
     // Google calendars are read into the local cache at startup and every 5 minutes, so the
     // calendar page already shows every appointment when it opens.
-    let lastCalendarNotice = '';
+    let calendarTrouble = '';
+    let retireCalendarNotice: (() => void) | undefined;
     const syncCalendars = () =>
       void syncGoogleCalendars().then(({ errors }) => {
         const message = errors.length ? errorText(errors[0]) : '';
-        if (message && message !== lastCalendarNotice) notify(message, true, [], noticeTopic(errors[0]));
-        lastCalendarNotice = message;
+        if (message === calendarTrouble) return;
+        calendarTrouble = message;
+        retireCalendarNotice?.();
+        retireCalendarNotice = message ? showNotice(message, true, [], noticeTopic(errors[0])) : undefined;
       });
     const calendarSync = desktop ? window.setInterval(syncCalendars, 5 * 60_000) : 0;
     const calendarFirstSync = desktop ? window.setTimeout(syncCalendars, 3000) : 0;

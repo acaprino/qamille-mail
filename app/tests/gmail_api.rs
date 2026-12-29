@@ -14,6 +14,7 @@ use qamille::{
         providers::gmail::api::{Call, Clock, GmailApi, Method},
     },
     model::{Account, Draft},
+    oauth,
 };
 use serde_json::{Value, json};
 use std::{process::Command, sync::atomic::Ordering, time::Duration};
@@ -232,6 +233,48 @@ fn a_refused_renewal_also_stops_api_requests_before_the_move() {
     let after = bench.state();
     assert_eq!(after["renewals"], before["renewals"]);
     assert_eq!(after["requests"], json!([]));
+}
+
+#[test]
+fn calendar_and_contacts_open_with_the_mail_sign_in_when_their_own_is_missing_or_refused() {
+    let bench = Bench::new();
+    let mail_only = bench.person("alba", &["modify"]);
+    let grant = |client: &str, scopes: &str| {
+        let scopes: Vec<_> = scopes.split_whitespace().collect();
+        google().order(json!({"do": "grant", "email": mail_only.email, "scopes": scopes, "client": client}))["refresh_token"].as_str().unwrap().to_owned()
+    };
+    let renewals = || bench.state()["renewals"].as_u64().unwrap();
+    let calendar = |account: &Account, own: &str| oauth::service_tokens(account, "", own, oauth::CALENDAR_SCOPE);
+
+    // The mail opens the mail alone: the person is asked, and Google is not asked at every reading.
+    let before = renewals();
+    assert!(calendar(&mail_only, "").unwrap().is_none());
+    assert!(calendar(&mail_only, "").unwrap().is_none());
+    assert_eq!(renewals(), before + 1);
+    assert_eq!(calendar(&mail_only, "1//gone").err().unwrap(), oauth::SIGN_IN_EXPIRED);
+
+    // A sign-in for everything, which on another computer leaves only the mail's token.
+    let client = mail_only.oauth_client_id.as_str();
+    let everything = format!("{} {} {}", oauth::SCOPE, oauth::CALENDAR_SCOPE, oauth::CONTACTS_SCOPE);
+    let account = Account { password: grant(client, &everything), ..mail_only.clone() };
+    let mail = calendar(&account, "").unwrap().unwrap();
+    assert!((3000..3600).contains(&mail.expires_in), "{mail:?}");
+    let before = renewals();
+    assert!(oauth::service_tokens(&account, "", "", oauth::CONTACTS_SCOPE).unwrap().unwrap().access == mail.access);
+    assert_eq!(renewals(), before, "one token for all");
+    google().order(json!({"do": "client", "id": "before.apps.googleusercontent.com", "secret": "", "project": "9"}));
+    for lost in ["1//gone".to_owned(), grant("before.apps.googleusercontent.com", &everything), grant(client, oauth::SCOPE)] {
+        assert!(calendar(&account, &lost).unwrap().unwrap().access == mail.access);
+    }
+
+    // Its own token, while it is good, and an error that says nothing about the permission.
+    assert!(calendar(&account, &grant(client, oauth::CALENDAR_SCOPE)).unwrap().unwrap().access != mail.access);
+    let unknown = Account { oauth_client_id: "nobody.apps.googleusercontent.com".into(), ..account.clone() };
+    assert!(calendar(&unknown, "1//gone").err().unwrap().contains("Contact the app developer"));
+
+    // The calendar was refused the mail's token: the next one is new.
+    oauth::forget_refused(&mail.access);
+    assert!(calendar(&account, "").unwrap().unwrap().access != mail.access);
 }
 
 #[test]

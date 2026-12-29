@@ -487,6 +487,11 @@ pub fn forget_access_token(email: &str) {
     accesses().kept.remove(&address(email));
 }
 
+/// A service was refused this access token: when it is the mail's ([`service_tokens`]), the next one is renewed.
+pub fn forget_refused(token: &str) {
+    accesses().kept.retain(|_, (access, _)| access.token != token);
+}
+
 /// The authorization of an address has ended: its refresh token changed or was revoked, or the account was removed.
 /// The access tokens it gave are no longer good, and what is still being answered to them is discarded.
 pub fn forget_access(email: &str) {
@@ -562,6 +567,32 @@ pub(super) fn access(a: &Account, rejected: Option<&Access>) -> Result<Access, S
         accesses().kept.insert(key, (access.clone(), until));
     }
     Ok(access)
+}
+
+/// Access to a Google service of `account` with its `own` refresh token or, when that is missing, refused or opens less,
+/// with the mail's (`account.password`): a mailbox that comes from another computer brings only that one, and a new
+/// sign-in there renews only that one. `None` when neither gives the permission. Nothing is copied from one to the other.
+pub fn service_tokens(account: &Account, client_secret: &str, own: &str, needed: &str) -> Result<Option<Tokens>, String> {
+    // unauthorized_client: the token was given to the application this account used before.
+    let refused = |error: &str| error == SIGN_IN_EXPIRED || error.contains("unauthorized_client");
+    let given = if own.is_empty() { Ok(None) } else { refresh(&google(TOKEN_URL), &account.oauth_client_id, client_secret, own).map(Some) };
+    let settled = match &given {
+        Ok(Some(tokens)) => tokens.scope.trim().is_empty() || covers(&tokens.scope, needed),
+        Ok(None) => false,
+        Err(error) => !refused(error),
+    };
+    if settled || account.password.is_empty() || account.password == own {
+        return given;
+    }
+    match access(account, None) {
+        Ok(mail) if covers(&mail.scope, needed) => {
+            let expires_in = accesses().kept.get(&address(&account.email)).map_or(0, |(_, until)| until.saturating_duration_since(Instant::now()).as_secs());
+            Ok(Some(Tokens { access: mail.token, refresh: String::new(), expires_in, scope: mail.scope }))
+        }
+        // Without an answer from Google nobody knows whether the permission is there.
+        Err(error) if !refused(&error) && !matches!(given, Ok(Some(_))) => Err(error),
+        _ => given,
+    }
 }
 
 /// What IMAP and SMTP sign-in with OAuth send to Google.

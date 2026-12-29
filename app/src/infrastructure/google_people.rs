@@ -251,10 +251,10 @@ fn resource(remote_id: &str) -> AppResult<&str> {
 }
 
 type TokenSource = Arc<dyn Fn(&Account) -> AppResult<String> + Send + Sync>;
-/// An access token and the refresh token it came from: a new sign-in replaces both.
+/// An access token and the refresh tokens it can come from, of the contacts and of the mail: a new sign-in replaces them.
 #[derive(Clone)]
 struct Access {
-    refresh: String,
+    refresh: [String; 2],
     token: String,
     until: Instant,
     writes: bool,
@@ -268,13 +268,12 @@ pub struct GooglePeopleGateway {
     cache: TokenCache,
 }
 
-fn credentials(secrets: &dyn SecretStore, account: &Account) -> AppResult<(String, String)> {
+fn client_secret(secrets: &dyn SecretStore, account: &Account) -> AppResult<String> {
     let saved_secret = secrets.get(GOOGLE_SECRET)?;
     if account.oauth_client_id.is_empty() {
         return Err(AppError::new("sign_in_required", "Use Google OAuth sign-in in Settings first"));
     }
-    let secret = super::google_oauth_config::secret_for_client(&account.oauth_client_id, &saved_secret);
-    Ok((account.oauth_client_id.clone(), secret))
+    Ok(super::google_oauth_config::secret_for_client(&account.oauth_client_id, &saved_secret))
 }
 
 /// Only a sign-in Google no longer accepts needs the person; anything else is tried again later.
@@ -289,17 +288,17 @@ impl GooglePeopleGateway {
         let cache: TokenCache = Arc::new(Mutex::new(HashMap::new()));
         let (source_secrets, source_cache) = (secrets.clone(), cache.clone());
         let token: TokenSource = Arc::new(move |account: &Account| {
-            let refresh = source_secrets.get(&format!("contacts:{}", account.id))?;
+            let refresh = [source_secrets.get(&format!("contacts:{}", account.id))?, source_secrets.get(&account.credential_key())?];
             if let Some(access) = source_cache.lock().ok().and_then(|c| c.get(&account.id).cloned()) {
                 if access.refresh == refresh && Instant::now() < access.until {
                     return Ok(access.token);
                 }
             }
-            if refresh.is_empty() {
-                return Err(AppError::new("consent_required", "Allow access to Google Contacts for this account first"));
-            }
-            let (client, secret) = credentials(source_secrets.as_ref(), account)?;
-            let tokens = super::oauth::refresh(super::oauth::TOKEN_URL, &client, &secret, &refresh).map_err(refresh_error)?;
+            let secret = client_secret(source_secrets.as_ref(), account)?;
+            let account = Account { password: refresh[1].clone(), ..account.clone() };
+            let tokens = super::oauth::service_tokens(&account, &secret, &refresh[0], super::oauth::CONTACTS_SCOPE)
+                .map_err(refresh_error)?
+                .ok_or_else(|| AppError::new("consent_required", "Allow access to Google Contacts for this account first"))?;
             let until = Instant::now() + Duration::from_secs(tokens.expires_in.saturating_sub(60));
             if let Ok(mut cache) = source_cache.lock() {
                 cache.insert(account.id, Access { refresh, token: tokens.access.clone(), until, writes: super::oauth::covers(&tokens.scope, super::oauth::CONTACTS_SCOPE) });

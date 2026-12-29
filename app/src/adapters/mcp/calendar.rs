@@ -197,7 +197,8 @@ pub fn is_remote_projection(id: u64) -> AppResult<bool> {
 pub struct ReminderCalendarReader {
     context: Arc<ServiceContext>,
 }
-/// Calendar access tokens per account, so an operation is one request to Google and not two.
+/// Calendar access tokens per account, so an operation is one request to Google and not two. Without a
+/// credential of the calendar the token is the mail's, which `oauth` already keeps.
 static TOKENS: Mutex<Option<HashMap<u32, CachedToken>>> = Mutex::new(None);
 struct CachedToken {
     /// The refresh credential it came from: a new calendar consent gets a new token.
@@ -241,9 +242,9 @@ fn access_token(context: &ServiceContext, store: &Store, account: u32) -> AppRes
 /// A token Google turned away is replaced at the next request.
 fn forget_token(account: u32) {
     if let Ok(mut tokens) = TOKENS.lock()
-        && let Some(tokens) = tokens.as_mut()
+        && let Some(token) = tokens.as_mut().and_then(|tokens| tokens.remove(&account))
     {
-        tokens.remove(&account);
+        oauth::forget_refused(&token.access);
     }
 }
 impl crate::application::meeting_reminders::ReminderCalendar for ReminderCalendarReader {
@@ -264,15 +265,7 @@ impl crate::application::meeting_reminders::ReminderCalendar for ReminderCalenda
             .collect())
     }
     fn google_accounts(&self, store: &Store) -> AppResult<Vec<u32>> {
-        let mut accounts = Vec::new();
-        for account in store.accounts.iter().filter(|a| {
-            a.has_google_login()
-        }) {
-            if !self.context.secrets.get(&format!("calendar:{}", account.id))?.is_empty() {
-                accounts.push(account.id);
-            }
-        }
-        Ok(accounts)
+        Ok(store.accounts.iter().filter(|a| a.has_google_login()).map(|a| a.id).collect())
     }
     fn google(
         &self,
@@ -317,8 +310,11 @@ impl crate::application::meeting_reminders::ReminderCalendar for ReminderCalenda
         for calendar in &calendars {
             let result = api
                 .request("GET", &GoogleCalendar::event_path(calendar, None), &params, None, None)
-                // A rejected or expired token is replaced on the next read.
-                .inspect_err(|_| forget_token(account));
+                .inspect_err(|error| {
+                    if error.code == "sign_in_expired" {
+                        forget_token(account);
+                    }
+                });
             let result = match result {
                 Ok(result) => result,
                 // One unreadable secondary calendar must not hide the others.
@@ -383,8 +379,8 @@ pub fn local_event_id_for(account_id: u32, google_event_id: &str) -> Option<u64>
     linked_local_event(&file.state, account_id, &json!({ "id": google_event_id }))
 }
 
-/// Checks that account `id` may read its calendar and exchanges its separate
-/// refresh credential for an access token.
+/// Checks that account `id` may read its calendar, and gives access to it with the calendar's own
+/// credential or with the mail's ([`oauth::service_tokens`]).
 fn calendar_tokens(context: &ServiceContext, store: &Store, id: u32) -> AppResult<oauth::Tokens> {
     let account = context.account(store, id)?;
     if !account.has_google_login() {
@@ -393,25 +389,23 @@ fn calendar_tokens(context: &ServiceContext, store: &Store, id: u32) -> AppResul
             "Connect this account with Google OAuth, then authorize_calendar",
         ));
     }
-    let separate = context.secrets.get(&format!("calendar:{id}"))?;
-    if separate.is_empty() {
-        return Err(AppError::new(
-            "calendar_consent_required",
-            "Run authorize_calendar to grant calendar access for this account",
-        ));
-    }
-    // A credential of its own: the calendar can be connected, or lost, without disturbing the mail.
-    oauth::refresh(
-        oauth::TOKEN_URL,
-        &account.oauth_client_id,
+    oauth::service_tokens(
+        &account,
         &crate::infrastructure::google_oauth_config::secret_for_client(
             &account.oauth_client_id,
             &context.secrets.get(GOOGLE_SECRET)?,
         ),
-        &separate,
+        &context.secrets.get(&format!("calendar:{id}"))?,
+        oauth::CALENDAR_SCOPE,
     )
     // A consent Google ended keeps its code: the calendar asks to be connected again.
-    .map_err(oauth::provider_error)
+    .map_err(oauth::provider_error)?
+    .ok_or_else(|| {
+        AppError::new(
+            "calendar_consent_required",
+            "Run authorize_calendar to grant calendar access for this account",
+        )
+    })
 }
 
 fn gateway(context: &ServiceContext, id: u32) -> AppResult<GoogleCalendar> {

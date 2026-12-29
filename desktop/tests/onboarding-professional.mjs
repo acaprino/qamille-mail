@@ -1,7 +1,8 @@
 // Access wave 2 (spec A6, A8): the sign-in screen of the Professional build. The Professional app needs an
 // account (owner, 2026-11-19): signing in with an existing account, no way past the screen without one (not
-// with the server down either: «Retry»), «Cancel» back to the screen, a start with a session straight to the
-// mail, signing out back to the screen, no address field anywhere; the self-hosted build has no sign-in screen.
+// with the server down either: «Retry»), a card in the middle of the window, «Cancel» back to the screen, a
+// start with a session straight to the mail, signing out back to the screen, no address field anywhere; the
+// self-hosted build has no sign-in screen.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -68,6 +69,26 @@ async function expectMailClosed(page) {
   assert.deepEqual(observed, { shell: false, mailCalls: [] });
 }
 
+/** The card stands in the middle of the window, and one taller than the window starts at its top and scrolls. */
+async function expectCentred(page) {
+  const content = page.locator('[data-slot="app-shell-content"]');
+  const card = page.locator('section[aria-labelledby="onboarding-title"]');
+  const middle = ({ x, y, width, height }) => [x + width / 2, y + height / 2];
+  for (const [width, height] of [[1600, 900], [1440, 900], [1000, 640]]) {
+    await page.setViewportSize({ width, height });
+    await expect(async () => {
+      const [frame, box] = [middle(await content.boundingBox()), middle(await card.boundingBox())];
+      assert.ok(frame.every((at, axis) => Math.abs(at - box[axis]) <= 2), `${width}x${height}: the frame is centred at ${frame}, the card at ${box}`);
+    }).toPass({ timeout: 5000 });
+  }
+  await page.setViewportSize({ width: 1000, height: 260 });
+  assert.equal(await content.evaluate((node) => node.scrollTop), 0);
+  await expect(card.getByRole('heading', { level: 1 })).toBeInViewport({ ratio: 1 });
+  await card.getByRole('button').last().scrollIntoViewIfNeeded();
+  await expect(card.getByRole('button').last()).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1280, height: 900 });
+}
+
 try {
   {
     const { page, context } = await start({ edition: 'professional' }, { hold: 'server_status' });
@@ -80,6 +101,7 @@ try {
     await expect(page.getByRole('heading', { name: 'Sign in to Qamille' })).toBeVisible();
     await expect(page.getByText('The server is ready.')).toBeVisible();
     await expectMailClosed(page);
+    await expectCentred(page);
     await shoot(page, 'signin-choice');
     assert.equal(await noAccountButton(page), 0, 'no way past the screen without an account');
     assert.equal(await page.getByLabel('Server address').count(), 0, 'no address field in the Professional build');

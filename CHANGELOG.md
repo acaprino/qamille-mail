@@ -73,7 +73,7 @@ version. Qamille upgrades the mail archive automatically. You will need the back
   room and appears when you hover over the title. Screen readers always read it.
 - The place of an event also shows on all-day and short events when there is room.
 - When Google cannot be reached you see one notice at a time, instead of one each for mail, calendar, contacts and every
-  account.
+  account. It goes by itself after ten seconds. **Sync failed** and **Retry** stay under the title bar until mail is up to date.
 
 **Everywhere**
 

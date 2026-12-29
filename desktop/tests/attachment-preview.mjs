@@ -71,6 +71,7 @@ try {
             if (captured.attachmentId === 8) {
               throw { message: 'No visual preview is available for this file type.', code: 'preview_unsupported' };
             }
+            if (captured.attachmentId === 14) throw { message: 'The file is empty.', code: 'empty_file' };
             const bytes = Uint8Array.from({ corrupt: bad, picture, 'bad-picture': badPicture }[mode] ?? good).buffer;
             if (mode === 'slow') {
               return new Promise((resolve) => {
@@ -244,6 +245,14 @@ try {
   assert.deepEqual(await plain.evaluate(() => window.workers), { created: 0, terminated: 0 });
   await plain.close();
   console.log('PASS unsupported attachments ask the backend once and keep the text preview');
+
+  const empty = await openFixture('visual', file(14, 'empty.pdf', { size: 0 }));
+  await expect(empty.getByText('The file is empty.')).toBeVisible();
+  await expect(empty.getByRole('button', { name: 'Download attachment' })).toBeEnabled();
+  await expect(empty.getByRole('button', { name: 'Retry preview' })).toHaveCount(0);
+  assert.deepEqual(await commands(empty), ['attachment_preview_source']);
+  await empty.close();
+  console.log('PASS an empty file says so, and is not an error');
 
   // After a save the notice offers Open and Show in folder; they name the file by the token the save
   // returned, never by a path.

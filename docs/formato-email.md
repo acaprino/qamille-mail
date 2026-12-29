@@ -27,8 +27,10 @@ Il modulo `app/src/domain/message/` lavora in memoria. I client recuperano i dat
 
 1. **Salvare o inoltrare.** Togliere la codifica di trasporto, come base64 o quoted-printable.
    Un allegato di testo in Latin-1 mantiene i suoi byte. Non usare il testo dell'anteprima per scriverlo.
+   Un file di 0 byte si salva vuoto. Se l'elenco dà una dimensione e non arriva nessun byte, è un errore.
 2. **Mostrare o cercare.** La codifica dei caratteri serve a leggere le parole. Il testo di una fattura
    firmata proviene dall'XML contenuto nella busta. L'originale resta integro e la firma non viene verificata.
+   Un file di 0 byte risponde `empty_file`, qualunque sia il suo nome, e nessun lettore di documenti lo riceve.
 3. **Ritrovare una parte.** Conservare l'ordine delle occorrenze. Due parti con lo stesso nome, tipo
    e numero di byte possono contenere dati diversi. I percorsi MIME si riferiscono alla singola
    struttura letta. L'indice di un allegato nel pannello parte da zero, la sezione IMAP parte da uno.

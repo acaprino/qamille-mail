@@ -393,6 +393,7 @@ const EXACT = new Map<string, string>([
   ['Binary file, no text preview.', 'File binario, nessuna anteprima del testo.'],
   ['Attachment not downloaded.', 'Allegato non scaricato.'],
   ['Attachment has no readable content.', "L'allegato non ha contenuto leggibile."],
+  ['The file is empty.', 'Il file è vuoto.'],
   ['No visual preview is available for this file type.', 'Nessuna anteprima visiva disponibile per questo tipo di file.'],
   ['The document is protected and cannot be previewed automatically.', 'Il documento è protetto e non può essere visualizzato automaticamente.'],
   ['The document is protected; some content may be unavailable.', 'Il documento è protetto; alcuni contenuti potrebbero non essere disponibili.'],

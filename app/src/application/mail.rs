@@ -159,6 +159,9 @@ impl ConversationReply {
 fn reads_original(email: &Email) -> bool {
     !email.remote_only && email.pec.is_some() && email.body_html.is_empty()
 }
+fn empty_file() -> AppError {
+    AppError::new("empty_file", "The file is empty.")
+}
 fn list_snippet(e: &Email) -> String {
     if e.remote_only {
         "Available online · Open to download".into()
@@ -1763,7 +1766,7 @@ impl MailService {
             }
             None => self.context.attachments.read_bytes(&attachment)?,
         };
-        if bytes.is_empty() {
+        if bytes.is_empty() && attachment.size > 0 {
             return Err(AppError::validation("Attachment has no readable content."));
         }
         if bytes.len() as u64 > crate::rules::ATTACHMENT_CAP_BYTES {
@@ -1788,13 +1791,23 @@ impl MailService {
         }
         let (name, bytes) = crate::domain::attached_message::nested(&outer.bytes, path)
             .map_err(AppError::validation)?;
-        if bytes.is_empty() {
-            return Err(AppError::validation("Attachment has no readable content."));
-        }
         Ok(AttachmentDocument {
             name: name.unwrap_or(outer.name),
             bytes,
         })
+    }
+    /// The same file, to be shown: an empty one can be saved, and has nothing to show.
+    pub(super) fn shown_document(
+        &self,
+        id: u64,
+        attachment_id: u64,
+        path: &[u32],
+    ) -> AppResult<AttachmentDocument> {
+        let document = self.attached_document(id, attachment_id, path)?;
+        if document.bytes.is_empty() {
+            return Err(empty_file());
+        }
+        Ok(document)
     }
     pub fn attached_message(
         &self,
@@ -1802,15 +1815,16 @@ impl MailService {
         attachment_id: u64,
         path: &[u32],
     ) -> AppResult<crate::domain::attached_message::AttachedMessage> {
-        let document = self.attached_document(id, attachment_id, path)?;
+        let document = self.shown_document(id, attachment_id, path)?;
         crate::domain::attached_message::parse(&document.bytes).map_err(AppError::validation)
     }
     pub fn attached_text(&self, id: u64, attachment_id: u64, path: &[u32]) -> AppResult<String> {
-        if path.is_empty() && let Ok(text) = self.attachment_text(id, attachment_id) {
-            return Ok(text);
+        if path.is_empty() && let Ok(attachment) = self.resolved_attachment(id, attachment_id)
+            && let Ok(text) = self.context.attachments.read_text(&attachment) {
+            return if text.is_empty() && attachment.size == 0 { Err(empty_file()) } else { Ok(text) };
         }
         // Read from the file itself, a text that cannot be had says why.
-        let document = self.attached_document(id, attachment_id, path)?;
+        let document = self.shown_document(id, attachment_id, path)?;
         self.context
             .attachments
             .text_from_bytes(&document.name, &document.bytes)

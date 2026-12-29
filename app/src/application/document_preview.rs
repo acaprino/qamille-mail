@@ -24,14 +24,15 @@ impl DocumentPreviewService {
     }
     /// Kind (`pdf`, `docx`, `xlsx`, `pptx`, `image`) and raw bytes of an attachment (`path` empty) or of a
     /// document nested inside an attached message (see `domain::attached_message`), by its name or, when
-    /// that does not say it, by its first bytes. Other types answer `preview_unsupported`.
+    /// that does not say it, by its first bytes. Other types answer `preview_unsupported`, and a file of 0 bytes
+    /// `empty_file`, whatever its name.
     pub fn document_source(
         &self,
         email_id: u64,
         attachment_id: u64,
         path: &[u32],
     ) -> AppResult<(&'static str, Vec<u8>)> {
-        let attachment = self.mail.attached_document(email_id, attachment_id, path)?;
+        let attachment = self.mail.shown_document(email_id, attachment_id, path)?;
         let kind = visual_extension(&attachment.name)
             .or_else(|| content_type(&attachment.bytes).map(|mime| if mime == "application/pdf" { "pdf" } else { "image" }));
         let Some(kind) = kind else {

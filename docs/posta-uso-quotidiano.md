@@ -62,7 +62,8 @@ Qamille ti avvisa anche, in ogni casella, se un file allegato è vuoto, cioè di
 Gmail non lo consegna a chi riceve il messaggio, anche se nella tua copia in Inviati lo
 vedi. Torna alla bozza e controlla il file, oppure scegli **Invia comunque**. Per i messaggi
 programmati e per gli invii chiesti da un assistente Qamille non fa la domanda: il file
-vuoto può mancare senza alcun avviso.
+vuoto può mancare senza alcun avviso. Se ricevi un file vuoto, il pannello dice «Il file è
+vuoto.» e puoi salvarlo com'è.
 
 ## 3. Inviare senza oggetto
 

@@ -75,6 +75,21 @@ fn one_reading_serves_the_index_the_text_the_files_and_the_export() {
     assert!(asked(&bench).is_empty());
 }
 
+/// The copy among the Sent keeps a file of 0 bytes, and Gmail gives nothing to ask for it by.
+#[test]
+fn an_empty_file_is_read_as_it_is() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    let file = json!({"name": "vuoto.pdf", "type": "application/pdf", "bytes": ""});
+    arrive(&account, "Vuoto", json!({"labels": ["\\Sent"], "flags": ["\\Seen"], "from": account.email, "to": "bruno@example.invalid", "files": [file]}));
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    let id = app.row(&account, "Vuoto").id;
+    let file = app.mail.read(id).unwrap().attachments.remove(0);
+    assert_eq!((file.name.as_str(), file.size), ("vuoto.pdf", 0));
+    assert!(app.mail.attached_document(id, file.id, &[]).unwrap().bytes.is_empty());
+}
+
 #[test]
 fn who_opens_a_message_does_not_wait_for_the_index() {
     let bench = Bench::new();

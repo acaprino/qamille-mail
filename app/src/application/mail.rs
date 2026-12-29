@@ -22,7 +22,7 @@ use crate::domain::sync_merge;
 use crate::domain::{
     actions,
     emails::{Emails, Parts, SharedEmail},
-    glance::mark,
+    glance::{Glance, mark},
     mail_identity::{content_revision, same_message},
     message_rule,
     model::{Account, Email},
@@ -231,8 +231,8 @@ pub struct SchedulePreset {
     pub someday: bool,
 }
 /// One row as `read_rows` answers it (controller contract for the merged UI of
-/// Task 2.3): the summary `list_mail` returns plus the three flags that decide
-/// Inbox, Tasks and Snoozed membership. They serialize as `null` / `false`
+/// Task 2.3): the summary `list_mail` returns plus the four flags that decide
+/// Inbox, Tasks, Snoozed and Sent membership. They serialize as `null` / `false`
 /// when unset — the key is never absent — so patching a row by id can never
 /// put a just-snoozed message back in the Inbox (review 2.3, Important 2).
 #[derive(Serialize)]
@@ -242,6 +242,8 @@ pub struct MailRow {
     pub snoozed_until: Option<i64>,
     pub set_aside: bool,
     pub reminder_at: Option<i64>,
+    /// Listed in Sent, whatever its folder.
+    pub sent: bool,
 }
 #[derive(Serialize)]
 pub struct SearchInfo {
@@ -824,6 +826,7 @@ impl MailService {
                     snoozed_until: email.snoozed_until,
                     set_aside: email.set_aside,
                     reminder_at: email.reminder_at,
+                    sent: Glance::of(email).has(mark::SENT),
                 });
             }
         }

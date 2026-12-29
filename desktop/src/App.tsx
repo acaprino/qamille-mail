@@ -736,7 +736,7 @@ function MainWindow() {
     if (!mine.length || !sameFilter(filter, currentFilter())) return;
     // Without the flags a snoozed or set-aside message would still match the Inbox.
     if (!carriesFlags(rows)) {
-      console.warn('read_rows answered rows without snoozed_until, set_aside or reminder_at; reloading');
+      console.warn('read_rows answered rows without snoozed_until, set_aside, reminder_at or sent; reloading');
       void refresh();
       return;
     }

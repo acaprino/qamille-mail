@@ -767,8 +767,9 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       const result = await syncGoogleCalendars(shown);
       if (result.synced) s.syncedAt = Date.now() / 1000;
       if (result.errors.length) say(errorText(result.errors[0]), true);
-      // One that did not sync may have lost Google's permission: its row says so.
-      if (result.synced < shown.filter((c) => c.provider_id !== 'local').length) await choices();
+      // One that did not sync may have lost Google's permission, and one that had lost it may have it again: its row says so.
+      const regained = shown.some((c) => c.provider_id !== 'local' && s.calendarErrors.some((e) => e.account_id === c.account_id));
+      if (regained || result.synced < shown.filter((c) => c.provider_id !== 'local').length) await choices();
       await load();
     } catch (e) {
       say(errorText(e), true);

@@ -8,6 +8,7 @@ use crate::application::{
 };
 use crate::model::Account;
 use crate::secret;
+use super::refused_sign_in;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -573,24 +574,40 @@ pub(super) fn access(a: &Account, rejected: Option<&Access>) -> Result<Access, S
 /// with the mail's (`account.password`): a mailbox that comes from another computer brings only that one, and a new
 /// sign-in there renews only that one. `None` when neither gives the permission. Nothing is copied from one to the other.
 pub fn service_tokens(account: &Account, client_secret: &str, own: &str, needed: &str) -> Result<Option<Tokens>, String> {
-    // unauthorized_client: the token was given to the application this account used before.
-    let refused = |error: &str| error == SIGN_IN_EXPIRED || error.contains("unauthorized_client");
-    let given = if own.is_empty() { Ok(None) } else { refresh(&google(TOKEN_URL), &account.oauth_client_id, client_secret, own).map(Some) };
+    // Given to the application this account used before: here it is no token at all.
+    let foreign = |error: &str| error.contains("unauthorized_client");
+    let given = if own.is_empty() {
+        Ok(None)
+    } else {
+        match refresh(&google(TOKEN_URL), &account.oauth_client_id, client_secret, own) {
+            Err(error) if foreign(&error) => Ok(None),
+            answer => answer.map(Some),
+        }
+    };
     let settled = match &given {
         Ok(Some(tokens)) => tokens.scope.trim().is_empty() || covers(&tokens.scope, needed),
         Ok(None) => false,
-        Err(error) => !refused(error),
+        Err(error) => error != SIGN_IN_EXPIRED,
     };
     if settled || account.password.is_empty() || account.password == own {
         return given;
     }
-    match access(account, None) {
+    // The mail's pause after a refusal holds here too: a dead sign-in is not tried at every reading.
+    let mail = match refused_sign_in::held(account) {
+        Some(text) if text == SIGN_IN_EXPIRED => Err(text),
+        _ => access(account, None).inspect_err(|error| {
+            if error == SIGN_IN_EXPIRED {
+                refused_sign_in::record(account, error.clone());
+            }
+        }),
+    };
+    match mail {
         Ok(mail) if covers(&mail.scope, needed) => {
             let expires_in = accesses().kept.get(&address(&account.email)).map_or(0, |(_, until)| until.saturating_duration_since(Instant::now()).as_secs());
             Ok(Some(Tokens { access: mail.token, refresh: String::new(), expires_in, scope: mail.scope }))
         }
-        // Without an answer from Google nobody knows whether the permission is there.
-        Err(error) if !refused(&error) && !matches!(given, Ok(Some(_))) => Err(error),
+        // Ended, or without an answer: nobody can say that the permission was never given.
+        Err(error) if !foreign(&error) && !matches!(given, Ok(Some(_))) => Err(error),
         _ => given,
     }
 }

@@ -278,8 +278,7 @@ fn client_secret(secrets: &dyn SecretStore, account: &Account) -> AppResult<Stri
 
 /// Only a sign-in Google no longer accepts needs the person; anything else is tried again later.
 fn refresh_error(message: String) -> AppError {
-    // unauthorized_client: the token belongs to another client, only a new consent gives one for this.
-    let code = if message.contains(super::oauth::SIGN_IN_EXPIRED) || message.contains("unauthorized_client") { "consent_required" } else { "token_unavailable" };
+    let code = if message == super::oauth::SIGN_IN_EXPIRED { "consent_required" } else { "token_unavailable" };
     AppError::new(code, message)
 }
 
@@ -527,7 +526,6 @@ mod tests {
     fn only_a_refused_sign_in_asks_for_the_permission_again() {
         assert_eq!(refresh_error(crate::infrastructure::oauth::SIGN_IN_EXPIRED.into()).code, "consent_required");
         assert_eq!(refresh_error("Couldn't reach Google: io: timed out".into()).code, "token_unavailable");
-        assert_eq!(refresh_error("Google refused the sign-in: unauthorized_client Unauthorized".into()).code, "consent_required");
     }
 
     #[test]

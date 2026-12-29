@@ -287,6 +287,14 @@ try {
   await page.evaluate(() => window.liveRead());
   await expect(block('Weekly review')).toHaveCount(1);
   assert.equal(await asked(), before, 'a permission known to be missing is not tried every minute');
+  // Given again elsewhere: the button that syncs finds it.
+  await page.evaluate(() => { window.needsConsent = window.permissionExpired = false; });
+  await page.getByRole('button', { name: 'Sync visible calendars' }).click();
+  await expect(missing).toHaveCount(0);
+  await expect.poll(accountActions).toHaveLength(2);
+  await page.evaluate(() => { window.needsConsent = window.permissionExpired = true; });
+  await revisit();
+  await expect.poll(accountActions).toHaveLength(3);
   await page.evaluate(() => { window.needsConsent = window.permissionExpired = false; });
   await press('account-1', 'connect');
   await expect.poll(accountActions).toHaveLength(2);

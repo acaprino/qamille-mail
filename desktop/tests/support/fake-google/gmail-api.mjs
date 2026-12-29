@@ -3,7 +3,7 @@
 // failures a test asks for (`fail`), in the shapes Google documents. Units, permissions, batches and
 // error bodies: docs/provider/gmail.md, with their sources.
 import crypto from 'node:crypto';
-import { addresses, decoded, leaves, parseMime, text, words } from './mime.mjs';
+import { addresses, decoded, fileName, leaves, parseMime, text, words } from './mime.mjs';
 
 const MAIL = 'https://mail.google.com';
 const gmail = (...names) => [MAIL, ...names.map((name) => `https://www.googleapis.com/auth/gmail.${name}`)];
@@ -66,18 +66,17 @@ export const REFUSALS = {
 /**
  * What reaches the person a message is for. Gmail writes it again (seen between two real mailboxes on 29 December 2026):
  * an `.eml` sent as a plain file is taken apart, its texts after the body without a name and its files at the end, while
- * one sent as `message/rfc822` arrives whole; a file of 0 bytes is not there any more.
+ * one sent as `message/rfc822` arrives whole (only its 7bit form was seen); a file of 0 bytes is not there any more.
  */
 export function received(raw) {
   const mime = parseMime(raw);
   if (mime.type !== 'multipart/mixed') return raw;
-  const name = (part) => words(part.disposition.params.filename ?? '');
   const [texts, files] = [[], []];
   const kept = mime.parts.filter((part) => {
-    if (!name(part)) return true;
+    if (!fileName(part)) return true;
     const bytes = decoded(part);
     if (!bytes.length) return false;
-    if (part.type === 'message/rfc822' || !/\.eml$/i.test(name(part))) return true;
+    if (part.type === 'message/rfc822' || !/\.eml$/i.test(fileName(part))) return true;
     for (const leaf of leaves(parseMime(bytes))) {
       if (leaf.disposition.value) { files.push(leaf.raw); continue; }
       texts.push(Buffer.from(`Content-Type: ${leaf.type}; charset="${leaf.params.charset ?? 'us-ascii'}"\r\nContent-Disposition: attachment\r\nContent-Transfer-Encoding: base64\r\n\r\n${decoded(leaf).toString('base64')}`));
@@ -85,7 +84,7 @@ export function received(raw) {
     return false;
   });
   if (kept.length === mime.parts.length) return raw;
-  const parts = [...kept.filter((part) => !name(part)).map((part) => part.raw), ...texts, ...kept.filter(name).map((part) => part.raw), ...files];
+  const parts = [...kept.filter((part) => !fileName(part)).map((part) => part.raw), ...texts, ...kept.filter(fileName).map((part) => part.raw), ...files];
   const line = `--${mime.params.boundary}`;
   return Buffer.concat([mime.headerBytes, ...parts.flatMap((part) => [Buffer.from(`${line}\r\n`), part, Buffer.from('\r\n')]), Buffer.from(`${line}--\r\n`)]);
 }
@@ -353,7 +352,7 @@ export class GmailApi {
     const to = ['to', 'cc', 'bcc'].flatMap((header) => addresses(mime.get(header))).map((a) => a.email);
     if (!to.length) throw refusal(400, 'Recipient address required', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
     if (to.some((address) => google.refusedRecipients.has(address))) throw refusal(400, 'Invalid recipient', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
-    let head = bytes.toString('latin1');
+    let head = mime.headerBytes.toString('latin1');
     const header = (name, line) => { head = head.replace(new RegExp(`^${name}:.*\\r\\n(?:[ \\t].*\\r\\n)*`, 'im'), line); };
     header('Bcc', '');
     // An address the person has not verified is replaced, without a word.
@@ -363,7 +362,7 @@ export class GmailApi {
     if (this.limits.ownIds) header('Message-ID', `Message-ID: <${crypto.randomUUID()}@mail.example.invalid>\r\n`);
     // The test has moved the clocks, and not the one that dates the message.
     if (google.skew) header('Date', `Date: ${new Date(google.now()).toUTCString().replace('GMT', '+0000')}\r\n`);
-    const kept = Buffer.from(head, 'latin1');
+    const kept = Buffer.concat([Buffer.from(head, 'latin1'), mime.body]);
     const sent = google.deliver(email, kept, to, received(kept));
     if (thread) {
       const bare = (message) => words(message.mime.get('subject')).replace(/^(?:\s*(?:re|fwd):)+/i, '').trim();

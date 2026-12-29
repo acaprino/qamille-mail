@@ -12,6 +12,7 @@ use qamille::{
         gmail_downloads::Budget,
         provider_registry::ProviderRegistry,
         providers::gmail::api::{Call, Clock, GmailApi, Method},
+        refused_sign_in,
     },
     model::{Account, Draft},
     oauth,
@@ -252,6 +253,9 @@ fn calendar_and_contacts_open_with_the_mail_sign_in_when_their_own_is_missing_or
     assert!(calendar(&mail_only, "").unwrap().is_none());
     assert_eq!(renewals(), before + 1);
     assert_eq!(calendar(&mail_only, "1//gone").err().unwrap(), oauth::SIGN_IN_EXPIRED);
+    // A token of the application used before is no permission.
+    google().order(json!({"do": "client", "id": "before.apps.googleusercontent.com", "secret": "", "project": "9"}));
+    assert!(calendar(&mail_only, &grant("before.apps.googleusercontent.com", oauth::CALENDAR_SCOPE)).unwrap().is_none());
 
     // A sign-in for everything, which on another computer leaves only the mail's token.
     let client = mail_only.oauth_client_id.as_str();
@@ -262,7 +266,6 @@ fn calendar_and_contacts_open_with_the_mail_sign_in_when_their_own_is_missing_or
     let before = renewals();
     assert!(oauth::service_tokens(&account, "", "", oauth::CONTACTS_SCOPE).unwrap().unwrap().access == mail.access);
     assert_eq!(renewals(), before, "one token for all");
-    google().order(json!({"do": "client", "id": "before.apps.googleusercontent.com", "secret": "", "project": "9"}));
     for lost in ["1//gone".to_owned(), grant("before.apps.googleusercontent.com", &everything), grant(client, oauth::SCOPE)] {
         assert!(calendar(&account, &lost).unwrap().unwrap().access == mail.access);
     }
@@ -274,7 +277,15 @@ fn calendar_and_contacts_open_with_the_mail_sign_in_when_their_own_is_missing_or
 
     // The calendar was refused the mail's token: the next one is new.
     oauth::forget_refused(&mail.access);
-    assert!(calendar(&account, "").unwrap().unwrap().access != mail.access);
+    let next = calendar(&account, "").unwrap().unwrap().access;
+    assert!(next != mail.access);
+
+    // The mail's sign-in has ended: the person is told that, and the mail's pause begins.
+    oauth::forget_refused(&next);
+    google().order(json!({"do": "revoke", "email": account.email}));
+    assert_eq!(calendar(&account, "").err().unwrap(), oauth::SIGN_IN_EXPIRED);
+    assert!(refused_sign_in::held(&account).is_some());
+    assert_eq!(calendar(&account, "").err().unwrap(), oauth::SIGN_IN_EXPIRED);
 }
 
 #[test]

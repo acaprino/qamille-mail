@@ -636,6 +636,16 @@ fn a_book_without_read_consent_is_flagged_so_the_app_can_ask_for_it() {
 }
 
 #[test]
+fn without_a_network_only_a_book_already_read_reports_a_failure() {
+    let (fx, gateway) = online();
+    fx.service.sync_book("google:1").unwrap();
+    gateway.offline.store(true, Ordering::SeqCst);
+    let report = fx.service.sync_all().unwrap();
+    let waiting = |id: &str| report.books.iter().find(|b| b.book == id).unwrap().consent_required;
+    assert_eq!((waiting("google:1"), waiting("google:2")), (false, true));
+}
+
+#[test]
 fn only_a_write_that_google_refuses_is_announced() {
     let (fx, gateway) = online();
     fx.service.create("google:1", fields("Ada", &["ada@example.invalid"])).unwrap();

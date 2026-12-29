@@ -64,7 +64,7 @@ fn an_attached_message_reaches_the_other_person_whole() {
     let app = ready(&bench, &account);
     let files = [
         ("rapporto.eml", format!("Subject: Rapporto\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n", "Q".repeat(76))),
-        ("accenti.eml", "Subject: Accenti\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPerché è così\r\n".to_string()),
+        ("Verità e accenti nel nome di un messaggio più lungo di una riga.eml", "Subject: Accenti\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPerché è così\r\n".to_string()),
         ("nota.txt", "Una nota".to_string()),
     ];
     let draft = write(&app, &account, None, |draft| {

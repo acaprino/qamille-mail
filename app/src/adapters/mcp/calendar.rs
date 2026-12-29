@@ -275,7 +275,13 @@ impl crate::application::meeting_reminders::ReminderCalendar for ReminderCalenda
         to: i64,
     ) -> AppResult<Vec<reminders::ReminderCandidate>> {
         let z = self.context.clock.regional(&store.settings).time_zone;
-        let api = GoogleCalendar::new(access_token(&self.context, store, account)?);
+        let access = access_token(&self.context, store, account).map_err(|error| {
+            // A calendar never connected nor read here opens only with the mail's sign-in, and what stops that one the mail says.
+            let unused = self.context.secrets.get(&format!("calendar:{account}")).is_ok_and(|own| own.is_empty())
+                && StateFile::open().is_ok_and(|file| !file.state.calendars.contains_key(&account));
+            if unused { AppError::new("calendar_consent_required", error.message) } else { error }
+        })?;
+        let api = GoogleCalendar::new(access);
         let params = vec![
             ("timeMin", dates::rfc3339(from)?),
             ("timeMax", dates::rfc3339(to)?),

@@ -292,7 +292,13 @@ impl ContactService {
             });
             books.push(match self.sync_book_inner(&view.id) {
                 Ok(done) => done,
-                Err(e) => BookSync { book: view.id, consent_required: e.code == "consent_required", error: Some(e.message), ..Default::default() },
+                Err(e) => BookSync {
+                    book: view.id,
+                    // A book never read may open with the mail's sign-in: until Google answers, it waits like one nobody has allowed.
+                    consent_required: e.code == "consent_required" || (e.code == "token_unavailable" && view.last_sync.is_none()),
+                    error: Some(e.message),
+                    ..Default::default()
+                },
             });
         }
         Ok(SyncReport { books, writes })

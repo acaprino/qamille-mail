@@ -1293,11 +1293,6 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   // The events as Sigrid's Schedule reads them, and the new event being written where it will go: it moves with its
   // times and takes its title as it is typed.
   const untitled = tr('(Senza titolo)', '(No title)');
-  const answers: Record<string, string> = {
-    needsAction: tr('Da confermare', 'Not answered'),
-    tentative: tr('Forse', 'Maybe'),
-    declined: tr('Rifiutato', 'Declined'),
-  };
   // A read made while a change travels still holds the event as it was.
   const drawnEvents = s.writes.reduce<VisibleCalendarEvent[]>(
     (events, { id, calendar, shown }) => [
@@ -1307,7 +1302,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     s.events,
   );
   const scheduled: ScheduleItem<VisibleCalendarEvent>[] = drawnEvents.map((event) =>
-    scheduleItem(event, eventKey(event), colorOf(event.calendar), untitled, (seconds) => dateInput(seconds), answers[invitationAnswer(event.raw) ?? '']),
+    scheduleItem(event, eventKey(event), colorOf(event.calendar), untitled, (seconds) => dateInput(seconds), invitationAnswer(event.raw)),
   );
   if (s.form && !s.selected && !timeError && s.start)
     scheduled.push({

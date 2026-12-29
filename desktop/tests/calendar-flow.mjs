@@ -330,14 +330,14 @@ try {
   await expect(block('Moved from the phone')).toHaveCount(0);
   console.log('PASS the calendar shows the last sync without a connection, and refreshes by itself with one');
 
-  // An invitation of somebody else can be answered and deleted, not changed.
+  // An invitation of somebody else can be answered and deleted, not changed. Half an hour long, it still says the answer.
   await page.evaluate(() => {
     const day = new Date().toISOString().slice(0, 10);
     window.fakeEvents.push({
       id: 'invited', summary: 'Budget call', revision: 'i1', description: 'Agenda:<br><b>Budget</b>', organizer: { email: 'lin@example.invalid', displayName: 'Lin' },
       attendees: [{ email: 'lin@example.invalid', responseStatus: 'accepted' }, { email: 'ada@example.com', self: true, responseStatus: 'needsAction' }],
       meeting_link: 'https://video.example.invalid/1',
-      start: { dateTime: `${day}T17:00:00+01:00` }, end: { dateTime: `${day}T18:00:00+01:00` },
+      start: { dateTime: `${day}T17:00:00+01:00` }, end: { dateTime: `${day}T17:30:00+01:00` },
     });
     window.liveRead();
   });

@@ -68,6 +68,10 @@ version. Qamille upgrades the mail archive automatically. You will need the back
 - When Google's permission expires, the calendar keeps showing the appointments of the last sync, read-only, and
   tells you to reconnect.
 - Changes to a contact Google already had reach Google again.
+- An invitation you have not accepted shows its answer on events of any length: an hourglass when you have not
+  answered, a question mark for maybe, a cross and a struck title when declined. The word is written where there is
+  room and appears when you hover over the title. Screen readers always read it.
+- The place of an event also shows on all-day and short events when there is room.
 - When Google cannot be reached you see one notice at a time, instead of one each for mail, calendar, contacts and every
   account.
 

@@ -20,17 +20,22 @@ export type ScheduleItem<T> = {
   allDay: boolean;
   color: string;
   meta?: string;
+  /** What the person answered to an invitation, when it is not a yes: Schedule marks it and says it in words. */
+  response?: 'pending' | 'tentative' | 'declined';
   /** Drawn faded and struck through: the person declined it. */
   done?: boolean;
   /** The event it shows: Schedule hands it back on a press. Absent on the draft of a new event. */
   source?: T;
 };
 
+/** Google's answers that are not a yes, as Schedule names them. */
+const RESPONSES: Record<string, ScheduleItem<unknown>['response']> = { needsAction: 'pending', tentative: 'tentative', declined: 'declined' };
+
 const dayBefore = (day: string) => new Date(Date.parse(`${day}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 
 /**
  * `wall` writes a moment (unix seconds) as "YYYY-MM-DDTHH:MM" in the regional zone (lib/regional.ts `dateInput`);
- * `answer` says in words what the person answered to an invitation.
+ * `answer` is what the person answered to an invitation, as Google writes it (lib/calendar-edit.ts `invitationAnswer`).
  */
 export function scheduleItem<T extends Source>(
   event: T,
@@ -51,7 +56,8 @@ export function scheduleItem<T extends Source>(
     end: allDay ? (after && after > first! ? dayBefore(after) : first!) : wall(event.end),
     allDay,
     color,
-    meta: [answer, event.location].filter(Boolean).join(' · ') || undefined,
+    meta: event.location || undefined,
+    response: RESPONSES[answer ?? ''],
     done: event.rsvp === 'Declined',
     source: event,
   };

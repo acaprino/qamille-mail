@@ -90,4 +90,8 @@ test('a failed restore is retried once without an IPC on every pointer movement'
   for (let n = 0; n < 100; n++) view.dispatchEvent(new Event('pointermove'));
   await tick(5_000);
   assert.deepEqual(calls, [false, true, false, false]);
+  fail = false;
+  view.dispatchEvent(new Event('focus'));
+  await tick(0);
+  assert.deepEqual(calls, [false, true, false, false, false]);
 });

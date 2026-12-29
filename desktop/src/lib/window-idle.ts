@@ -20,7 +20,10 @@ function memoryTarget(change: (idle: boolean) => Promise<void>) {
       await change(idle);
     } catch (error) {
       console.warn('WebView2 memory target', error);
-      if (target === idle && retryable) retry = setTimeout(() => void send(idle, false), 1000);
+      if (target === idle) {
+        if (retryable) retry = setTimeout(() => void send(idle, false), 1000);
+        else target = undefined; // A later activation can retry, even for the same target.
+      }
     } finally {
       pending = false;
       if (target !== undefined && target !== idle) void send(target, true);
@@ -47,12 +50,12 @@ export function watchWindowIdle(view: Window, change: (idle: boolean) => Promise
     if (remaining > 0) timer = setTimeout(check, remaining);
     else request(true);
   }
-  function active() {
+  function active(event?: Event) {
     if (view.document.hidden) return;
     deadline = view.performance.now() + IDLE_MS;
     // Pointer movement updates the deadline without allocating a timer for every event.
-    if (timer !== undefined) return;
-    timer = setTimeout(check, IDLE_MS);
+    if (timer !== undefined && event?.type !== 'focus') return;
+    timer ??= setTimeout(check, IDLE_MS);
     request(false);
   }
   function pause() {

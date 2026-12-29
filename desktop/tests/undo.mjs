@@ -48,7 +48,7 @@ if (native) {
 const subject = 'Q4 proposal: can you review by Thursday?';
 const message = page.locator('[data-mail-open]', { hasText: `${subject}` });
 const notices = page.getByRole('region', { name: 'Recent email actions' });
-const failures = page.getByRole('region', { name: 'Failed actions' });
+const failures = page.getByRole('region', { name: 'Unfinished actions' });
 const undo = () => notices.getByRole('button', { name: /^Undo:/ }).last();
 const advance = (ms) => page.waitForTimeout(ms);
 // A Select: open its button, then choose the item by its label.

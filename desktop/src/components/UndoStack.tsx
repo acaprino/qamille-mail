@@ -7,21 +7,13 @@ import Note from '../ui/Note';
 import Progress from '../ui/Progress';
 import { reportBottomRoom } from '../lib/bottom-room';
 import { undoLabel } from '../lib/undo';
-import {
-  canGiveUp,
-  canUndo,
-  hasOpenUndoWindow,
-  isRetryNotice,
-  retrySeconds,
-  visibleUndoActions,
-} from '../lib/undo-notices';
+import { canUndo, hasOpenUndoWindow, isRetryNotice, visibleUndoActions } from '../lib/undo-notices';
 import { failureText, tr } from '../lib/i18n';
 import type { UndoAction } from '../lib/types';
 
 export type UndoStackProps = {
   actions: UndoAction[];
   undo: (action: UndoAction) => Promise<void>;
-  dismiss: (id: number) => Promise<void>;
 };
 
 /** The space under the stack (`.undo-stack` in styles.css). */
@@ -37,16 +29,15 @@ const keepRoom: RefCallback<HTMLElement> = (stack) => {
   };
 };
 
-export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
+export default function UndoStack({ actions, undo }: UndoStackProps) {
   const [now, setNow] = useState(() => Date.now());
   const [working, setWorking] = useState<number[]>([]);
-  // What failed stays until it is dismissed, so it does not float: it is in the page (`FailedActions`).
-  const visible = visibleUndoActions(actions, now).filter((action) => action.status !== 'failed');
-  // The tick exists only while a countdown is on screen (INV-005): it starts with the first open
-  // undo window or retry row and stops when the last countdown ends, even if actions are still
-  // being confirmed. Closed actions being confirmed are counted by the single activity
-  // indicator (ADR-0007 decision 7), no longer by a row of this stack.
-  const counting = hasOpenUndoWindow(actions, now);
+  // What failed or waits for another attempt can stay for long, so it does not float: it is in the page (`UnfinishedActions`).
+  const visible = visibleUndoActions(actions, now).filter((action) => action.status !== 'failed' && !isRetryNotice(action, now));
+  // The tick exists only while a countdown is on screen (INV-005): it starts with the first open undo window and stops
+  // when the last one closes, even if actions are still being confirmed. Closed actions being confirmed are counted by
+  // the single activity indicator (ADR-0007 decision 7), no longer by a row of this stack.
+  const counting = hasOpenUndoWindow(visible, now);
   useEffect(() => {
     if (!counting) return;
     setNow(Date.now());
@@ -54,17 +45,14 @@ export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
     return () => clearInterval(timer);
   }, [counting]);
 
-  async function busyWhile(id: number, work: () => Promise<void>) {
-    setWorking((list) => [...list, id]);
+  async function cancel(action: UndoAction) {
+    setWorking((list) => [...list, action.id]);
     try {
-      await work();
+      await undo(action);
     } finally {
-      setWorking((list) => list.filter((other) => other !== id));
+      setWorking((list) => list.filter((other) => other !== action.id));
     }
   }
-  const cancel = (action: UndoAction) => busyWhile(action.id, () => undo(action));
-  /** "Rinuncia": the only case where a queued confirmation returns the local state. */
-  const giveUp = (action: UndoAction) => busyWhile(action.id, () => dismiss(action.id));
 
   if (!visible.length) return null;
   const pendingMessages = new Set(visible.flatMap((action) =>
@@ -85,7 +73,6 @@ export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
             now={now}
             working={working.includes(action.id)}
             onUndo={() => void cancel(action)}
-            onGiveUp={() => void giveUp(action)}
           />
         ))}
       </Presence>
@@ -104,94 +91,56 @@ function Notice({
   now,
   working,
   onUndo,
-  onGiveUp,
 }: {
   action: UndoAction;
   now: number;
   working: boolean;
   onUndo: () => void;
-  onGiveUp: () => void;
 }) {
   const remaining = Math.max(0, action.expires_at_ms - now);
   const available = canUndo(action, now);
-  const retrying = isRetryNotice(action, now);
-  const seconds = retrySeconds(action, now);
   const subject = action.subject || tr('Messaggio senza oggetto', 'Untitled message');
   return (
     <Item className="undo-notice" data-action-id={action.id}>
       <span className="undo-icon">
-        <Icon name={retrying ? 'refresh' : action.operation.kind === 'send_draft' ? 'send' : 'check'} size={18} />
+        <Icon name={action.operation.kind === 'send_draft' ? 'send' : 'check'} size={18} />
       </span>
       <div className="undo-copy">
         <strong role="status">{undoLabel(action)}</strong>
         <span className="undo-subject" title={action.subject}>
           {subject}
         </span>
-        {retrying ? (
-          // One line: why the confirmation is waiting, and when it tries again.
-          <p role="status">
-            {action.error ? `${failureText(action.error)} — ` : null}
-            {seconds === null || seconds === 0
-              ? tr('nuovo tentativo in corso…', 'retrying now…')
-              : tr(`nuovo tentativo tra ${seconds}s`, `next attempt in ${seconds}s`)}
-          </p>
-        ) : action.error ? (
-          <p role="alert">{failureText(action.error)}</p>
-        ) : null}
+        {action.error && <p role="alert">{failureText(action.error)}</p>}
       </div>
-      {canGiveUp(action, now) ? (
-        // A retry to abandon: the exported predicate, not a local re-derivation.
-        <Button
-          variant="secondary"
-          className="undo-button"
-          type="button"
-          disabled={working || action.status === 'committing'}
-          title={
-            action.status === 'committing'
-              ? tr(
-                  'Tentativo in corso: non si può rinunciare ora',
-                  'Attempt in progress: cannot give up right now',
-                )
-              : undefined
-          }
-          onClick={onGiveUp}
-          aria-label={`${tr('Rinuncia', 'Give up')}: ${undoLabel(action)} — ${subject}`}
-        >
-          {tr('Rinuncia', 'Give up')}
-        </Button>
-      ) : (
-        <>
-          <span className="undo-seconds" aria-hidden="true">
-            {available ? (
-              <>
-                <Count value={Math.ceil(remaining / 1000)} />s
-              </>
-            ) : (
-              '…'
-            )}
-          </span>
-          <Button
-            variant="secondary"
-            className="undo-button"
-            type="button"
-            disabled={!available || working}
-            onClick={onUndo}
-            aria-label={`${tr('Annulla', 'Undo')}: ${undoLabel(action)} — ${subject}`}
-          >
-            {available ? tr('Annulla', 'Undo') : tr('In corso…', 'Applying…')}
-          </Button>
-          <div className="undo-track">
-            <Progress
-              countdown
-              size="sm"
-              aria-label={tr('Tempo rimasto per annullare', 'Time left to undo')}
-              value={remaining / 1000}
-              max={(action.expires_at_ms - action.created_at_ms) / 1000}
-              valueText={tr(`${Math.ceil(remaining / 1000)} s rimasti`, `${Math.ceil(remaining / 1000)} seconds left`)}
-            />
-          </div>
-        </>
-      )}
+      <span className="undo-seconds" aria-hidden="true">
+        {available ? (
+          <>
+            <Count value={Math.ceil(remaining / 1000)} />s
+          </>
+        ) : (
+          '…'
+        )}
+      </span>
+      <Button
+        variant="secondary"
+        className="undo-button"
+        type="button"
+        disabled={!available || working}
+        onClick={onUndo}
+        aria-label={`${tr('Annulla', 'Undo')}: ${undoLabel(action)} — ${subject}`}
+      >
+        {available ? tr('Annulla', 'Undo') : tr('In corso…', 'Applying…')}
+      </Button>
+      <div className="undo-track">
+        <Progress
+          countdown
+          size="sm"
+          aria-label={tr('Tempo rimasto per annullare', 'Time left to undo')}
+          value={remaining / 1000}
+          max={(action.expires_at_ms - action.created_at_ms) / 1000}
+          valueText={tr(`${Math.ceil(remaining / 1000)} s rimasti`, `${Math.ceil(remaining / 1000)} seconds left`)}
+        />
+      </div>
     </Item>
   );
 }

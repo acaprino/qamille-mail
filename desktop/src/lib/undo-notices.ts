@@ -38,8 +38,8 @@ function isQuietRead({ operation, status, created_at_ms, expires_at_ms }: UndoAc
 /**
  * A confirmation that never reached the provider: its undo window is closed, it
  * was attempted at least once, and the queue is waiting for its next try. It is
- * not a failure, so the local state stays applied and the row shows the reason,
- * the countdown and a way to give up (ADR-0007 v3, decision 8 / INV-010).
+ * not a failure, so the local state stays applied and its row in the page shows the
+ * reason, the countdown and a way to give up (ADR-0007 v3, decision 8 / INV-010).
  */
 export function isRetryNotice(action: UndoAction, now: number): boolean {
   return (
@@ -55,11 +55,6 @@ export function retrySeconds(action: UndoAction, now: number): number | null {
   const retryAt = action.retry_at_ms ?? null;
   if (retryAt === null) return null;
   return Math.max(0, Math.ceil((retryAt - now) / 1000));
-}
-
-/** Whether the notice offers "Rinuncia": a real failure, or a retry to abandon. */
-export function canGiveUp(action: UndoAction, now: number): boolean {
-  return action.status === 'failed' || isRetryNotice(action, now);
 }
 
 /**

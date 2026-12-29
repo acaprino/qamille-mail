@@ -8,7 +8,7 @@ export interface ReadFailure {
 }
 
 /** What the reader says in place of the message, and whether trying again can help. */
-export function readFailureText({ message, code }: ReadFailure, tr: Tr, reason: (message: string) => string) {
+export function readFailureText({ message, code }: ReadFailure, tr: Tr, reason: (message: string, code?: string) => string) {
   // The backend begins with these whenever no connection opened (no network, a firewall or an antivirus that blocks it): Gmail, IMAP, and the renewal of the Google sign-in.
   if (/^(?:connection error|IMAP connect|Couldn't reach Google): /.test(message))
     return {
@@ -20,6 +20,6 @@ export function readFailureText({ message, code }: ReadFailure, tr: Tr, reason: 
       retry: true,
     };
   if (code === 'not_found')
-    return { title: tr('Questo messaggio non c’è più', 'This message is no longer there'), text: reason(message), retry: false };
-  return { title: tr('Impossibile aprire il messaggio', 'This message could not be opened'), text: reason(message), retry: true };
+    return { title: tr('Questo messaggio non c’è più', 'This message is no longer there'), text: reason(message, code), retry: false };
+  return { title: tr('Impossibile aprire il messaggio', 'This message could not be opened'), text: reason(message, code), retry: true };
 }

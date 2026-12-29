@@ -36,7 +36,7 @@ import RuleDialog from './components/RuleDialog';
 import ConfirmDialog from './ui/ConfirmDialog';
 import { queueSelection } from './lib/undo-notices';
 import Onboarding from './components/Onboarding';
-import FailedActions from './components/FailedActions';
+import UnfinishedActions from './components/UnfinishedActions';
 import LegacyLocalNotice from './components/LegacyLocalNotice';
 import VaultNotice from './components/VaultNotice';
 import UpdateNotice, { useUpdateReady } from './components/UpdateNotice';
@@ -1673,7 +1673,7 @@ function MainWindow() {
       notify(errorText(error), true);
     }
   }
-  /** The notice of a failed action went with the focus its button had: the focus goes back to the list, or to the page. */
+  /** The notice of an unfinished action went with the focus its button had: the focus goes back to the list, or to the page. */
   async function afterDismissal() {
     await tick();
     if (document.activeElement !== document.body) return;
@@ -2430,7 +2430,7 @@ function MainWindow() {
           >
           <Column fill gap="xs">
           {/* Out of the main shell, whose composer stands over what the shell holds. */}
-          <FailedActions actions={workspace.undo_actions} dismiss={dismissPending} onDismissed={() => void afterDismissal()} />
+          <UnfinishedActions actions={workspace.undo_actions} dismiss={dismissPending} onDismissed={() => void afterDismissal()} />
           <div className="main-shell">
             {/* Under the title bar: above it, it would push the window buttons down and take the drag strip. */}
             <LegacyLocalNotice onerror={(message) => notify(message, true)} />
@@ -2723,7 +2723,7 @@ function MainWindow() {
         </main>
       )}
       {!!workspace?.undo_actions.length && (
-        <UndoStack actions={workspace.undo_actions} undo={undoPending} dismiss={dismissPending} />
+        <UndoStack actions={workspace.undo_actions} undo={undoPending} />
       )}
       {workspace && s.leaveTarget && (
         <UnsavedDialog

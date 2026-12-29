@@ -25,7 +25,7 @@ import type { PersonIndex } from '../lib/people';
 import { canArchive, canMakeRule } from '../lib/row-menu';
 import { call, errorText, fullDate } from '../lib/api';
 import { repliesOf } from '../lib/groups';
-import { backendText, categoryLabel, fixedBackendText, folderLabel, tr } from '../lib/i18n';
+import { categoryLabel, failureText, fixedBackendText, folderLabel, tr } from '../lib/i18n';
 import { isReceipt } from '../lib/pec';
 import { readFailureText, type ReadFailure } from '../lib/read-failure';
 import { cn } from '../lib/utils';
@@ -703,7 +703,7 @@ export default function Reader({
 
 /** In place of a message that could not be read: what the list knows of it, and why its text is not here. */
 function Unopened({ failed, row, retry }: { failed: ReadFailure; row: EmailSummary; retry: () => void }) {
-  const said = readFailureText(failed, tr, backendText);
+  const said = readFailureText(failed, tr, failureText);
   // The row speaks for its own message; a reply says by itself who wrote it and when.
   const sender = failed.id === row.id ? row : repliesOf(row).find((reply) => reply.id === failed.id);
   return (

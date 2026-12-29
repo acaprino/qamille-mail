@@ -46,6 +46,16 @@ version. Qamille upgrades the mail archive automatically. You will need the back
   needed while the authorisation remains valid.
 - An explicit return to IMAP or a suspension stays in effect after a restart. Gmail app passwords and
   certified mail (PEC) keep their existing connections.
+- An attached `.eml` arrives whole, with its text, pictures and files inside, also when it has long lines or
+  accented letters. Gmail used to take it apart.
+
+**Google Calendar and Contacts**
+
+- A mailbox that arrives with your Qamille account brings its calendar and contacts too, when its Google sign-in
+  already covers them.
+- When Google's permission expires, the calendar keeps showing the appointments of the last sync, read-only, and
+  tells you to reconnect.
+- Changes to a contact Google already had reach Google again.
 
 ## 0.0.13
 

@@ -32,6 +32,23 @@ test('a send the mail server refused says why', () => {
   assert.equal(backendTextItalian('connection error: host not found'), 'Nessuna connessione con il server di posta: host not found');
 });
 
+test('a connection that never opened says what to check, without the words of Windows', () => {
+  const check = "Controlla la connessione a Internet e l'eventuale firewall o antivirus.";
+  const blocked = 'io: An attempt was made to access a socket in a way forbidden by its access permissions. (os error 10013)';
+  for (const [told, read] of [
+    [`connection error: ${blocked}`, 'Nessuna connessione con il server di posta (errore 10013)'],
+    [`SMTP: connection error: ${blocked}`, 'Nessuna connessione con il server di posta (errore 10013)'],
+    ['IMAP connect: os error 10060', 'Nessuna connessione con il server di posta (errore 10060)'],
+    ["Couldn't reach Google: timeout: global", 'Impossibile raggiungere Google'],
+    ["Couldn't reach Google: io: failed to lookup address information (os error 11001)", 'Impossibile raggiungere Google (errore 11001)'],
+    [`Calendar request did not complete: ${blocked}`, 'La richiesta al calendario non è stata completata (errore 10013)'],
+    [`Google Contacts request did not complete: ${blocked}`, 'La richiesta ai contatti Google non è stata completata (errore 10013)'],
+  ])
+    assert.equal(backendTextItalian(told), `${read}. ${check}`);
+  // One line per mailbox, each after its address.
+  assert.equal(backendTextItalian(`a@example.com: connection error: ${blocked}`), `a@example.com: Nessuna connessione con il server di posta (errore 10013). ${check}`);
+});
+
 test('a send that Gmail did not confirm says what happens now, and why', () => {
   const told = 'Delivery result is uncertain; do not resend automatically. Gmail did not confirm this message. Qamille looks for it among the sent ones. http status: 503';
   const read = "L'esito dell'invio è incerto; non inviarlo di nuovo automaticamente. Gmail non ha confermato questo messaggio. Qamille lo cerca tra gli inviati. Gmail non risponde ora (errore 503).";

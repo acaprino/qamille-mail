@@ -25,7 +25,7 @@ import {
   shortcutIgnored,
   zoomKey,
 } from './lib/shortcut-guard';
-import { syncAlert, syncErrors, type MailSyncStatus } from './lib/mail-sync';
+import { saidOnce, syncAlert, syncErrors, type MailSyncStatus } from './lib/mail-sync';
 import SearchBar, { SearchResults } from './components/SearchBar';
 import Reader from './components/Reader';
 import PrintPreview from './components/PrintPreview';
@@ -2016,7 +2016,7 @@ function MainWindow() {
   const alertText = alertOf();
   useEffect(() => {
     if (!alertText) return;
-    return showNotice(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${alertOf(failureText)}`, true, [], noticeTopic(alertText));
+    return showNotice(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${saidOnce(alertOf(failureText))}`, true, [], noticeTopic(alertText));
   }, [alertText]);
 
   // A message opened as shown-only stops being one when the view or the account changes.

@@ -13,7 +13,7 @@ import {
   withConfirming,
 } from '../src/lib/activity.ts';
 import { applyEvent, parseAppEvent as parseAppEventForTest } from '../src/lib/events.ts';
-import { listedTotal, syncAlert, syncErrors } from '../src/lib/mail-sync.ts';
+import { listedTotal, saidOnce, syncAlert, syncErrors } from '../src/lib/mail-sync.ts';
 import { liveLabel } from '../src/lib/activity-log.ts';
 
 test('a reconnect alert names the mailbox and keeps the full diagnosis available on the sync button', () => {
@@ -30,6 +30,11 @@ test('a reconnect alert names the mailbox and keeps the full diagnosis available
   assert.equal(syncAlert(accounts, status, errors, 'Reconnect', (error) => `[${error}]`), 'one@example.invalid: Reconnect\n[two@example.invalid: offline]\n[request failed]');
   assert.deepEqual(errors, [refused, 'two@example.invalid: offline', 'request failed']);
   assert.equal(syncAlert(accounts, status, [], 'Reconnect'), '');
+});
+
+test('a trouble of several mailboxes is said once, after their addresses', () => {
+  assert.equal(saidOnce('one@example.invalid: no network\ntwo@example.invalid: no network'), 'one@example.invalid, two@example.invalid: no network');
+  assert.equal(saidOnce('one@example.invalid: no network\ntwo@example.invalid: sign in\nrequest failed'), 'one@example.invalid: no network\ntwo@example.invalid: sign in\nrequest failed');
 });
 
 const deepFreeze = (value) => {

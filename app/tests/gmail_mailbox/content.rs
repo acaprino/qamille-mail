@@ -84,6 +84,8 @@ fn an_empty_file_is_read_as_it_is() {
     arrive(&account, "Vuoto", json!({"labels": ["\\Sent"], "flags": ["\\Seen"], "from": account.email, "to": "bruno@example.invalid", "files": [file]}));
     let app = App::new(&bench, &[&account]);
     app.sync(&account);
+    // The first look lists the inbox alone: what was sent comes with the rest of the mailbox.
+    app.finish(&bench, &account);
     let id = app.row(&account, "Vuoto").id;
     let file = app.mail.read(id).unwrap().attachments.remove(0);
     assert_eq!((file.name.as_str(), file.size), ("vuoto.pdf", 0));

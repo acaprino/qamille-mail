@@ -1127,14 +1127,14 @@ const steps = [
         await until('Gmail refused', async () => await failed() === to - from, { timeout: 60000 });
       };
       await archive(0, 1);
-      await app.notices.getByText(/^Impossibile confermare/).waitFor();
-      await app.button('Ignora l’azione non riuscita', app.notices).click();
+      await app.failures.getByText(/Impossibile confermare/).waitFor();
+      await app.button('Ignora l’azione non riuscita', app.failures).click();
       await until('nothing left to say', async () => !(await failed()));
       const before = signIns();
       await archive(1, 3);
-      await app.notices.getByText('2 azioni non confermate').waitFor();
+      await app.failures.getByText('2 azioni non confermate').waitFor();
       assert.equal(signIns(), before, 'a refused password is not tried again');
-      await app.button('Ignora tutte', app.notices).click();
+      await app.button('Ignora tutte', app.failures).click();
       await until('nothing left again', async () => !(await failed()));
     } finally { app.google.passwords.set(OTHER, password); }
     assert.ok(subjects.every((subject) => box.one(subject).labels.has(inbox)));
@@ -1173,7 +1173,7 @@ const steps = [
       await app.row('Da rinunciare').waitFor();
       assert.ok(app.box.one('Caffè perché no').labels.has(inbox));
       assert.ok(!seen(app.box.one('Letto senza rete')));
-      assert.equal(await app.notices.getByText(/^Impossibile confermare/).count(), 0);
+      assert.equal(await app.failures.getByText(/Impossibile confermare/).count(), 0);
     } finally { await app.google.goOnline(); }
     await on(app, 'Caffè perché no', 'is archived once the network is back', archived, { timeout: 90000 });
     await on(app, 'Letto senza rete', 'is read once the network is back', seen, { timeout: 90000 });

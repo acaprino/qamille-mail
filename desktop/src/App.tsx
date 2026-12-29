@@ -36,6 +36,7 @@ import RuleDialog from './components/RuleDialog';
 import ConfirmDialog from './ui/ConfirmDialog';
 import { queueSelection } from './lib/undo-notices';
 import Onboarding from './components/Onboarding';
+import FailedActions from './components/FailedActions';
 import LegacyLocalNotice from './components/LegacyLocalNotice';
 import VaultNotice from './components/VaultNotice';
 import UpdateNotice, { useUpdateReady } from './components/UpdateNotice';
@@ -1638,6 +1639,12 @@ function MainWindow() {
       notify(errorText(error), true);
     }
   }
+  /** The notice of a failed action went with the focus its button had: the focus goes back to the list, or to the page. */
+  async function afterDismissal() {
+    await tick();
+    if (document.activeElement !== document.body) return;
+    (selectedRowButton() ?? document.querySelector<HTMLElement>('[data-slot=app-shell-content]'))?.focus();
+  }
   async function compose(replyTo: number | null = null, forward = false, everyone = false) {
     const accountId = replyTo === null ? s.accountId : null;
     const key = JSON.stringify([accountId, replyTo, forward, everyone]);
@@ -2376,6 +2383,9 @@ function MainWindow() {
               />
             }
           >
+          <Column fill gap="xs">
+          {/* Out of the main shell, whose composer stands over what the shell holds. */}
+          <FailedActions actions={workspace.undo_actions} dismiss={dismissPending} onDismissed={() => void afterDismissal()} />
           <div className="main-shell">
             {/* Under the title bar: above it, it would push the window buttons down and take the drag strip. */}
             <LegacyLocalNotice onerror={(message) => notify(message, true)} />
@@ -2647,6 +2657,7 @@ function MainWindow() {
               />
             )}
           </div>
+          </Column>
           </AppShell>
           {(['Inbox', ...PLACES.map(([place]) => place), 'Activity', 'Settings'] as Folder[]).map((place) => (
             <NavigationCommand key={place} place={place} go={(next) => leavePalette(() => navigate(next))} />

@@ -76,7 +76,7 @@ flowchart TD
       },
       {
         user: 'Lascia scadere il tempo per annullare',
-        see: 'L’anteprima non invia. L’avviso rosso dice «Impossibile confermare: Invio del messaggio» e spiega in inglese che serve l’app. La X ha il nome «Ignora l’azione non riuscita». La bozza resta disponibile.',
+        see: 'L’anteprima non invia. In cima alla pagina un avviso rosso, che non copre nulla, dice «Impossibile confermare: Invio del messaggio» e spiega in inglese che serve l’app. «Ignora» ha il nome «Ignora l’azione non riuscita». La bozza resta disponibile.',
         shot: 'invio-non-riuscito',
         run: async (page) => {
           await page.clock.fastForward(15000);

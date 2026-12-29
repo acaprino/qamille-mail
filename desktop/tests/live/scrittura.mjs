@@ -30,7 +30,7 @@ const forget = async (app, subject) => { for (const { id } of await drafts(app, 
 const failures = async (app) => (await app.invoke('workspace_snapshot')).undo_actions.filter((action) => action.status === 'failed').length;
 const noFailure = (app) => until('no failed action is left', async () => {
   if (!(await failures(app))) return true;
-  await app.button(/^Ignora (tutte|l’azione non riuscita)$/, app.notices).first().click({ timeout: 1000 });
+  await app.button(/^Ignora (tutte|l’azione non riuscita)$/, app.failures).click({ timeout: 1000 });
 });
 const reopen = async (app, subject) => {
   await app.folder('Bozze');
@@ -642,8 +642,8 @@ export default [
     app.google.refusedRecipients.add('nessuno@example.invalid');
     await app.write({ to: 'nessuno@example.invalid', subject: 'Verso nessuno', body: 'Testo da non perdere' });
     await app.send();
-    await app.notices.getByText(/Impossibile confermare/).waitFor({ timeout: 40000 });
-    await app.button('Ignora l’azione non riuscita', app.notices).first().click();
+    await app.failures.getByText(/Impossibile confermare/).waitFor({ timeout: 40000 });
+    await app.button('Ignora l’azione non riuscita', app.failures).click();
     await reopen(app, 'Verso nessuno');
     await app.composer.getByText('Testo da non perdere').waitFor();
     await discard(app, 'Verso nessuno');
@@ -656,11 +656,11 @@ export default [
       await app.write({ to: 'nessuno@example.invalid', subject, body: 'Da tenere' });
       await app.send();
     }
-    await app.notices.getByText('2 azioni non confermate').waitFor({ timeout: 40000 });
+    await app.failures.getByText('2 azioni non confermate').waitFor({ timeout: 40000 });
     // The notice stays until it is closed, and does not cover the buttons of a draft.
     await app.write({ subject: 'Sotto gli avvisi' });
     await discard(app, 'Sotto gli avvisi');
-    await app.button('Ignora tutte', app.notices).click();
+    await app.button('Ignora tutte', app.failures).click();
     await until('one press closes them all', async () => !(await failures(app)));
     for (const subject of subjects) {
       assert.match((await stored(app, subject)).body, /Da tenere/);
@@ -675,13 +675,13 @@ export default [
     google.deliver = (_, raw) => { for (const socket of google.sockets) socket.destroy(); return { id: 1n, thread: 1n, mime: parseMime(raw) }; };
     try {
       await app.send();
-      await app.notices.getByText('Invio da verificare').waitFor({ timeout: 40000 });
+      await app.failures.getByText('Invio da verificare').waitFor({ timeout: 40000 });
       assert.equal(times(app, 'Consegna incerta'), 1, 'an uncertain message is not sent again without asking');
     } finally {
       delete google.deliver;
       google.outbox = google.outbox.filter((mail) => words(mail.message.mime.get('subject')) !== 'Consegna incerta');
     }
-    await app.button('Ignora l’azione non riuscita', app.notices).first().click();
+    await app.button('Ignora l’azione non riuscita', app.failures).click();
     await reopen(app, 'Consegna incerta');
     await body(app).fill('Rimandato apposta');
     await stored(app, 'Consegna incerta', (d) => d.body.includes('Rimandato apposta'));

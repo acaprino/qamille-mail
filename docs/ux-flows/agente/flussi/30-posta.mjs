@@ -274,11 +274,11 @@ flowchart TD
       'Tastiera, con «Scorciatoie a un tasto» attive: `E` archivia il messaggio aperto. In Inviati e in Archivio «Archivia» è spento, tranne per un messaggio scritto a sé stessi che è ancora in Posta in arrivo.',
       'In Posta in arrivo «Completa messaggio» e «Fissa messaggio» compaiono al passaggio del puntatore o con il focus da tastiera. La sola selezione lascia libero lo spazio. Su touch restano visibili. Durante la ricerca o la selezione multipla manca «Completa messaggio».',
       'Il tempo per annullare si sceglie in Impostazioni → Generali → «Tempo per annullare».',
-      'Più azioni vicine si impilano, un avviso ciascuna; due o più conferme non riuscite diventano un solo avviso «n azioni non confermate», e «Ignora tutte» le toglie tutte.',
+      'Più azioni vicine si impilano, un avviso ciascuna. Ciò che non è riuscito sta in cima alla pagina, in ogni sezione, finché non si chiude: due o più conferme non riuscite sono un solo avviso «n azioni non confermate», e «Ignora tutte» le toglie tutte.',
       'Durante un nuovo tentativo l’avviso indica l’attesa e offre «Rinuncia». Un errore definitivo offre «Ignora l’azione non riuscita». Ignorare l’avviso non ripete l’azione.',
       'Se il messaggio appartiene a una cartella diversa da Posta in arrivo ha in più, in «Altre azioni sul messaggio», la voce «Sposta in Posta in arrivo».',
     ],
-    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/UndoStack.tsx', 'desktop/src/lib/undo-notices.ts', 'desktop/src/App.tsx'],
+    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/UndoStack.tsx', 'desktop/src/components/FailedActions.tsx', 'desktop/src/lib/undo-notices.ts', 'desktop/src/App.tsx'],
   },
   {
     id: 'posta-fissare-non-letto',

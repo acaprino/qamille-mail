@@ -6,8 +6,7 @@ import Icon from '../ui/Icon';
 import Note from '../ui/Note';
 import Progress from '../ui/Progress';
 import { reportBottomRoom } from '../lib/bottom-room';
-import { cn } from '../lib/utils';
-import { failedLabel, undoLabel } from '../lib/undo';
+import { undoLabel } from '../lib/undo';
 import {
   canGiveUp,
   canUndo,
@@ -41,7 +40,8 @@ const keepRoom: RefCallback<HTMLElement> = (stack) => {
 export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
   const [now, setNow] = useState(() => Date.now());
   const [working, setWorking] = useState<number[]>([]);
-  const visible = visibleUndoActions(actions, now);
+  // What failed stays until it is dismissed, so it does not float: it is in the page (`FailedActions`).
+  const visible = visibleUndoActions(actions, now).filter((action) => action.status !== 'failed');
   // The tick exists only while a countdown is on screen (INV-005): it starts with the first open
   // undo window or retry row and stops when the last countdown ends, even if actions are still
   // being confirmed. Closed actions being confirmed are counted by the single activity
@@ -67,11 +67,6 @@ export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
   const giveUp = (action: UndoAction) => busyWhile(action.id, () => dismiss(action.id));
 
   if (!visible.length) return null;
-  // Failed confirmations pile up (every close of the app with work in flight leaves some): from two on they are one notice
-  // with a way to dismiss them all, not a card each that covers the sidebar.
-  const failed = visible.filter((action) => action.status === 'failed');
-  const grouped = failed.length > 1;
-  const shown = grouped ? visible.filter((action) => action.status !== 'failed') : visible;
   const pendingMessages = new Set(visible.flatMap((action) =>
     action.operation.kind === 'mail' && canUndo(action, now) ? [action.operation.email_id] : [],
   )).size;
@@ -83,14 +78,7 @@ export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
       aria-label={tr('Azioni recenti sulle email', 'Recent email actions')}
     >
       <Presence>
-        {grouped && (
-          <FailedGroup
-            key="failed-group"
-            actions={failed}
-            onDismissAll={() => void Promise.all(failed.map((action) => dismiss(action.id)))}
-          />
-        )}
-        {[...shown].reverse().map((action) => (
+        {[...visible].reverse().map((action) => (
           <Notice
             key={action.id}
             action={action}
@@ -98,7 +86,6 @@ export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
             working={working.includes(action.id)}
             onUndo={() => void cancel(action)}
             onGiveUp={() => void giveUp(action)}
-            onDismiss={() => void dismiss(action.id)}
           />
         ))}
       </Presence>
@@ -112,41 +99,18 @@ export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
   );
 }
 
-/** Several failed confirmations in one notice: how many, why, and one button to dismiss them all. */
-function FailedGroup({ actions, onDismissAll }: { actions: UndoAction[]; onDismissAll: () => void }) {
-  const why = actions[0]?.error ? failureText(actions[0].error) : null;
-  return (
-    <Item className="undo-notice failed" data-failed-group>
-      <span className="undo-icon">
-        <Icon name="info" size={18} />
-      </span>
-      <div className="undo-copy">
-        <strong role="status">
-          {tr(`${actions.length} azioni non confermate`, `${actions.length} actions not confirmed`)}
-        </strong>
-        {why ? <p role="alert">{why}</p> : null}
-      </div>
-      <Button variant="secondary" type="button" onClick={onDismissAll}>
-        {tr('Ignora tutte', 'Dismiss all')}
-      </Button>
-    </Item>
-  );
-}
-
 function Notice({
   action,
   now,
   working,
   onUndo,
   onGiveUp,
-  onDismiss,
 }: {
   action: UndoAction;
   now: number;
   working: boolean;
   onUndo: () => void;
   onGiveUp: () => void;
-  onDismiss: () => void;
 }) {
   const remaining = Math.max(0, action.expires_at_ms - now);
   const available = canUndo(action, now);
@@ -154,25 +118,12 @@ function Notice({
   const seconds = retrySeconds(action, now);
   const subject = action.subject || tr('Messaggio senza oggetto', 'Untitled message');
   return (
-    <Item className={cn('undo-notice', action.status === 'failed' && 'failed')} data-action-id={action.id}>
+    <Item className="undo-notice" data-action-id={action.id}>
       <span className="undo-icon">
-        <Icon
-          name={
-            action.status === 'failed'
-              ? 'info'
-              : retrying
-                ? 'refresh'
-                : action.operation.kind === 'send_draft'
-                  ? 'send'
-                  : 'check'
-          }
-          size={18}
-        />
+        <Icon name={retrying ? 'refresh' : action.operation.kind === 'send_draft' ? 'send' : 'check'} size={18} />
       </span>
       <div className="undo-copy">
-        <strong role="status">
-          {action.status === 'failed' ? failedLabel(action) : undoLabel(action)}
-        </strong>
+        <strong role="status">{undoLabel(action)}</strong>
         <span className="undo-subject" title={action.subject}>
           {subject}
         </span>
@@ -188,17 +139,7 @@ function Notice({
           <p role="alert">{failureText(action.error)}</p>
         ) : null}
       </div>
-      {action.status === 'failed' ? (
-        <Button
-          variant="icon"
-          type="button"
-          aria-label={tr('Ignora l’azione non riuscita', 'Dismiss failed action')}
-          tip={tr('Ignora', 'Dismiss')}
-          onClick={onDismiss}
-        >
-          <Icon name="close" size={16} />
-        </Button>
-      ) : canGiveUp(action, now) ? (
+      {canGiveUp(action, now) ? (
         // A retry to abandon: the exported predicate, not a local re-derivation.
         <Button
           variant="secondary"

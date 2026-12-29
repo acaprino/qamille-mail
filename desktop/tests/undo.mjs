@@ -48,6 +48,7 @@ if (native) {
 const subject = 'Q4 proposal: can you review by Thursday?';
 const message = page.locator('[data-mail-open]', { hasText: `${subject}` });
 const notices = page.getByRole('region', { name: 'Recent email actions' });
+const failures = page.getByRole('region', { name: 'Failed actions' });
 const undo = () => notices.getByRole('button', { name: /^Undo:/ }).last();
 const advance = (ms) => page.waitForTimeout(ms);
 // A Select: open its button, then choose the item by its label.
@@ -250,11 +251,32 @@ try {
         .click();
       await page.getByRole('button', { name: 'Send', exact: true }).click();
       await advance(5500);
-      await expect(
-        notices.getByText('Could not confirm: Sending message', { exact: true }),
-      ).toBeVisible();
-      await notices.getByRole('button', { name: 'Dismiss failed action' }).click();
+      await expect(failures.getByRole('alert')).toContainText('Could not confirm: Sending message');
       await expect(notices).toHaveCount(0);
+      // It has a place of its own on every page: what the page holds, an open composer included, starts under it.
+      const composer = page.locator('.composer-panel').filter({ visible: true });
+      await page
+        .getByRole('button', { name: /Undo send check/ })
+        .last()
+        .click();
+      await expect(composer).toBeVisible();
+      for (const [width, height] of [[390, 844], [1000, 640], [1440, 900]]) {
+        await page.setViewportSize({ width, height });
+        await expect(async () => {
+          const [note, shell, panel] = await Promise.all([failures, page.locator('.main-shell'), composer].map((part) => part.boundingBox()));
+          assert.ok(note.y >= 0 && note.y + note.height <= Math.min(shell.y, panel.y), `${width}x${height}: ${JSON.stringify({ note, shell, panel })}`);
+          assert.ok(note.height < height / 2, `${width}x${height}: the note is ${note.height} px tall`);
+        }).toPass({ timeout: 5000 });
+      }
+      await page.getByRole('button', { name: 'Save and close draft' }).click();
+      for (const place of ['Calendar', 'Contacts', 'Mail']) {
+        await page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: place, exact: true }).click();
+        await expect(failures).toBeVisible();
+      }
+      // The button goes with the note: the focus lands in the page, not on nothing.
+      await failures.getByRole('button', { name: 'Dismiss failed action' }).press('Enter');
+      await expect(failures).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
     });
   if (native)
     await step('Send commits after the countdown using a Sample account only', async () => {

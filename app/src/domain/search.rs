@@ -1,5 +1,5 @@
 //! A single validated grammar for desktop, native, semantic and MCP searches.
-use super::{pec, retrieval};
+use super::{message_rule::files_known, pec, retrieval};
 use crate::model::{Category, Email, Store};
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
 use unicode_normalization::{UnicodeNormalization, is_nfc};
@@ -178,6 +178,15 @@ enum Atom {
     Label(String),
     Filename(String),
     FileType(String),
+}
+impl Atom {
+    fn asks_files(&self) -> bool {
+        match self {
+            Self::Filename(_) | Self::FileType(_) => true,
+            Self::Has(kind) => kind != "reminder",
+            _ => false,
+        }
+    }
 }
 
 /// Parsed once, then evaluated against every candidate message.
@@ -759,7 +768,7 @@ enum Trust {
     Nothing,
     /// Text and body: this computer may not have them.
     Content,
-    /// The provider searched the whole expression: it also knows recipient names and
+    /// The provider searched the whole expression: it also knows recipient names and files, and
     /// matches words without accents. Folder, state and labels can have changed here.
     Sent,
 }
@@ -769,6 +778,8 @@ fn evaluate_as(node: &Node, email: &Email, now: i64, semantic: bool, negative: b
         Node::All => (true, false),
         Node::Atom(Atom::Text(..) | Atom::Body(_)) if trust != Trust::Nothing => (!negative, false),
         Node::Atom(Atom::Subject(_) | Atom::Person(..) | Atom::Filename(_) | Atom::FileType(_)) if trust == Trust::Sent => (!negative, false),
+        // The other kinds of file mean something else to the provider.
+        Node::Atom(Atom::Has(kind)) if trust == Trust::Sent && kind == "attachment" && !files_known(email, email.attachments_unknown) => (!negative, false),
         Node::Atom(atom) => {
             let matches = atom_matches(atom, email, now, semantic, negative);
             let scope = !negative
@@ -931,10 +942,27 @@ impl ParsedQuery {
     }
     /// Whether the filters let `email` in, whatever its words are.
     pub fn may_answer(&self, email: &Email) -> bool {
-        self.outline(email) != Truth::False
+        match self.outline(email) {
+            Truth::True => true,
+            Truth::Unknown => !self.waits_for_files(email),
+            Truth::False => false,
+        }
+    }
+    /// Whether a condition asks for the files of `email`, and nobody has read yet which ones it has.
+    pub(super) fn waits_for_files(&self, email: &Email) -> bool {
+        fn asks(node: &Node) -> bool {
+            match node {
+                Node::All => false,
+                Node::Atom(atom) => atom.asks_files(),
+                Node::Not(node) => asks(node),
+                Node::And(a, b) | Node::Or(a, b) => asks(a) || asks(b),
+            }
+        }
+        !files_known(email, email.attachments_unknown) && asks(&self.root)
     }
     /// With `unknown_content`, text absent from headers, cache and `lookup` is
     /// unknown rather than absent: it can neither satisfy nor exclude a match.
+    /// So is a file that the message may have (`files_known`).
     pub(super) fn verdict(
         &self,
         email: &Email,
@@ -978,13 +1006,10 @@ impl ParsedQuery {
                                 || (!email.remote_only && normalized_contains(&email.body, text)),
                             unknown,
                         ),
-                        _ => {
-                            if atom_matches(atom, email, now, semantic, negative) {
-                                Truth::True
-                            } else {
-                                Truth::False
-                            }
-                        }
+                        _ => Truth::content(
+                            atom_matches(atom, email, now, semantic, negative),
+                            atom.asks_files() && !files_known(email, email.attachments_unknown),
+                        ),
                     };
                     (
                         truth,
@@ -1028,18 +1053,18 @@ impl ParsedQuery {
         // determine the result, rather than rejecting the entire expression.
         let (matched, scope) = visit(&self.root, email, self.now, semantic, false, lookup, unknown_content);
         match matched {
-            // The branch that names the folder can still hold, if it waits for a text.
+            // The branch that names the folder can still hold, if it waits for a text or a file.
             Truth::True if hidden && !scope => {
-                if unknown_content && self.needs_content() { Truth::Unknown } else { Truth::False }
+                if unknown_content && self.needs_content() || self.waits_for_files(email) { Truth::Unknown } else { Truth::False }
             }
             known => known,
         }
     }
     fn match_mode(&self, email: &Email, semantic: bool) -> bool {
-        // A missing body is unknown, not an empty string: a negative content
-        // predicate must not become true after cache eviction. Headers (sender,
+        // A missing body is unknown, not an empty string, and so are files not read yet:
+        // a negative predicate must not become true after cache eviction. Headers (sender,
         // recipients, subject, labels) stay known and still prove presence.
-        if email.remote_only && requires_source_text(&self.root, semantic, false) {
+        if email.remote_only {
             return self.verdict(email, semantic, &|_, _| false, true) == Truth::True;
         }
         let (matched, scope) = evaluate(&self.root, email, self.now, semantic, false);
@@ -1282,22 +1307,6 @@ fn needs_content(node: &Node, attachments_only: bool) -> bool {
     }
 }
 
-// Positive, unquoted concepts are satisfied by the semantic score. Exact text,
-// body predicates and exclusions still require source content; a vector cannot
-// establish whether a word or a quoted phrase is literally present or absent.
-fn requires_source_text(node: &Node, semantic: bool, negative: bool) -> bool {
-    match node {
-        Node::Atom(Atom::Text(_, quoted)) => !semantic || *quoted || negative,
-        Node::Atom(Atom::Body(_)) => true,
-        Node::Not(node) => requires_source_text(node, semantic, !negative),
-        Node::And(a, b) | Node::Or(a, b) => {
-            requires_source_text(a, semantic, negative)
-                || requires_source_text(b, semantic, negative)
-        }
-        _ => false,
-    }
-}
-
 /// The messages of `store` that answer `text`, looked for in the texts that they carry. All filtering,
 /// including the selected account, precedes ranking and pagination.
 pub fn execute(
@@ -1470,6 +1479,21 @@ mod indexed_match_tests {
         email.folder = "Trash".into();
         assert!(!indexed(&store, &email, "subject:urgent OR in:spam", false));
         assert!(indexed(&store, &email, "-cancelled OR in:trash", false));
+    }
+
+    #[test]
+    fn files_not_read_yet_leave_a_condition_open() {
+        let (store, mut email) = fixture();
+        email.attachments_unknown = true;
+        let known = |email: &Email, text: &str| ParsedQuery::parse(&store, text, 0).unwrap().outline(email);
+        for text in ["type:pdf", "-type:pdf", "filename:needle", "has:attachment", "from:alice@example.com -has:document"] {
+            assert_eq!(known(&email, text), Truth::Unknown, "{text}");
+        }
+        assert_eq!(known(&email, "from:bob@example.com type:pdf"), Truth::False);
+        assert_eq!(known(&email, "from:alice@example.com OR type:pdf"), Truth::True);
+        assert_eq!(known(&email, "has:reminder"), Truth::False);
+        email.folder = "Trash".into();
+        assert_eq!(known(&email, "subject:urgent OR (in:trash type:pdf)"), Truth::Unknown, "the branch that opens the bin can still hold");
     }
 
     #[test]

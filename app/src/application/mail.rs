@@ -652,7 +652,7 @@ impl MailService {
         };
         let text = |file: &crate::model::Attachment| self.context.attachments.read_text(file).ok();
         let search = Search { store: &store, query: &parsed, account: q.account_id, words: &words, text: &text };
-        let Results { matches: mut found, coverage, .. } = search.run(order, false)?;
+        let Results { matches: mut found, coverage, without_files, .. } = search.run(order, false)?;
         // Rows the provider search found for this very search: their body is
         // not on this computer, so only the server could tell they match.
         let on_server = self.server_results.lock().ok().and_then(|results| results.get(&self.search_key(&store, &q.search, q.account_id)).map(|r| r.ids.clone()));
@@ -666,7 +666,7 @@ impl MailService {
             found.extend(extra.map(|e| Match::of_server(e, &parsed)));
             retrieval::sort(&mut found, order);
         }
-        let mut info = self.search_info(&store, &q.search, q.account_id, &parsed, coverage)?;
+        let mut info = self.search_info(&store, &q.search, q.account_id, &parsed, coverage, without_files)?;
         if regional.warning.is_some() {
             info.notice.clone_from(&regional.warning);
         }
@@ -853,6 +853,7 @@ impl MailService {
         account_id: Option<u32>,
         parsed: &search::ParsedQuery,
         found: Coverage,
+        without_files: usize,
     ) -> AppResult<SearchInfo> {
         let regional = self.context.clock.regional(&store.settings);
         let locale = regional.locale;
@@ -920,10 +921,23 @@ impl MailService {
         } else {
             None
         };
+        let files = (without_files > 0 && result.is_none()).then(|| {
+            let count = crate::domain::regional::group_digits(without_files as u64, it);
+            match (it, without_files) {
+                (true, 1) => "Allegati ancora da leggere in 1 messaggio.".to_string(),
+                (true, _) => format!("Allegati ancora da leggere in {count} messaggi."),
+                (false, 1) => "Attachments not read yet in 1 message.".to_string(),
+                (false, _) => format!("Attachments not read yet in {count} messages."),
+            }
+        });
+        let notice = match (notice, files) {
+            (Some(notice), Some(files)) => Some(format!("{notice} {files}")),
+            (notice, files) => notice.or(files),
+        };
         Ok(SearchInfo {
             timezone: regional.time_zone,
             locale,
-            coverage: if result.as_ref().is_some_and(|r| r.failed) || !checked && ((remote && (!history_complete || text_missing)) || (!history_complete && has_unreadable)) {
+            coverage: if result.as_ref().is_some_and(|r| r.failed) || !checked && (without_files > 0 || (remote && (!history_complete || text_missing)) || (!history_complete && has_unreadable)) {
                 "partial"
             } else {
                 "complete"

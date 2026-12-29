@@ -101,8 +101,8 @@ chiede di rivedere l'ambito senza estenderlo alle altre. Una cartella rimasta vu
 bene e dà un elenco vuoto.
 
 Il numero accanto al nome conta i messaggi non letti già su questo computer, senza
-chiedere nulla alla rete. Con «3+» la ricerca non copre ancora tutta la posta o c'è un
-testo che Qamille non ha ancora letto.
+chiedere nulla alla rete. Con «3+» la ricerca non copre ancora tutta la posta o ci sono
+testi o allegati che Qamille non ha ancora letto.
 
 Con il tasto destro sulla ricerca puoi modificarla, rinominarla, spostarla o eliminarla.
 Eliminare una ricerca lascia intatte le email. Cancellare la cronologia delle

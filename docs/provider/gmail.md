@@ -251,6 +251,13 @@ Nel simulatore sommare i byte letti per cache e indice della stessa casella. Pro
 un riavvio e un messaggio più grande del margine residuo. Verificare che a soglia raggiunta
 il lavoro in background si fermi e che le altre caselle proseguano. Non saturare una casella reale.
 
+Con le API un messaggio nuovo arriva da `messages.get` in formato `metadata`: tipo e intestazioni, nessun elenco dei
+file. Lo dà la lettura dell'originale, che fa l'indice. Osservato il 29 dicembre 2026 in un collaudo fra due caselle
+Gmail vere: gli allegati erano noti circa 38 secondi dopo il messaggio. Fino ad allora un filtro sui file non include
+né esclude il messaggio e la ricerca si dichiara parziale. `has:attachment` e `filename:` di Gmail conoscono già i file,
+quindi «Cerca sul server» completa la ricerca. Il simulatore risponde allo stesso modo; la prova è in
+[`content.rs`](../../app/tests/gmail_mailbox/content.rs).
+
 ## Mittente
 
 La [risorsa sendAs](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.sendAs)

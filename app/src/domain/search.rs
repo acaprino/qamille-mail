@@ -685,6 +685,7 @@ fn atom_matches(atom: &Atom, email: &Email, now: i64, semantic: bool, negative: 
             "anywhere" => true,
             "tasks" => email.is_task(),
             "snoozed" => email.is_snoozed(now),
+            "sent" => super::conversation::View::Folder("Sent").holds(email, now),
             _ => normalized(&email.folder) == *value,
         },
         Atom::Account(ids) => ids.contains(&email.account_id),

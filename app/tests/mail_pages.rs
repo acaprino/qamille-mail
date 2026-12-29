@@ -4,6 +4,7 @@ use qamille::{
     application::{
         mail::{MailPage, MailQuery, MailService},
         ports::StoreRepository,
+        workspace::WorkspaceService,
     },
     domain::{
         conversation::View,
@@ -124,6 +125,49 @@ fn a_page_from_the_tables_is_the_page_found_by_looking_at_every_message() {
     assert!(page.rows.iter().any(|row| row.place.id == 90_000));
 }
 
+/// Gmail keeps one message with two labels: it has one row, in the Inbox, and Sent lists it by its label.
+#[test]
+fn a_message_to_oneself_is_in_the_inbox_and_in_sent() {
+    const MINE: u64 = 80_000;
+    let labels = |labels: &[&str]| -> Vec<String> { labels.iter().map(|label| label.to_string()).collect() };
+    let mut store = sample::store();
+    store.emails.push(Email { remote_labels: labels(&["INBOX", "SENT"]), ..mail(MINE, WORK, "Inbox", "to-oneself@x", "", NOW - 10) });
+    let (_scratch, repository) = ready(&store);
+    // How many rows of each list, by conversation and message by message.
+    let listed = || {
+        let store = repository.read_pinned().unwrap();
+        assert_pages(&store.emails, NOW);
+        ["Inbox", "Sent", "Archive", "Trash"].map(|folder| {
+            [true, false].map(|threads| {
+                let list = List { view: View::of(folder), threads, now: NOW };
+                let page = listing::page(&store.emails, Some(WORK), &list, &Range { limit: 1_000, ..Default::default() }).unwrap();
+                page.rows.iter().filter(|row| row.place.id == MINE).count()
+            })
+        })
+    };
+    assert_eq!(listed(), [[1, 1], [1, 1], [0, 0], [0, 0]]);
+
+    let context = context(repository.clone(), NOW);
+    let sent = repository.read().unwrap().emails.iter().filter(|email| email.folder == "Sent").count() + 1;
+    assert_eq!(WorkspaceService::new(context.clone()).snapshot().unwrap().counts["Sent"], sent);
+    let search = MailQuery { search: "in:sent".into(), account_id: Some(WORK), limit: 100, ..Default::default() };
+    assert!(ids(&MailService::new(context.clone()).list(search).unwrap()).contains(&MINE));
+    let folders = qamille::mcp::tools::call(context, "list_folders", &serde_json::json!({ "limit": 100 })).unwrap()["data"]["items"].clone();
+    let counted = folders.as_array().unwrap().iter().filter(|folder| folder["name"] == "Sent").map(|folder| folder["count"].as_u64().unwrap()).sum::<u64>();
+    assert_eq!(counted, sent as u64);
+
+    // The label alone moves it in and out of Sent; the Trash takes it from both.
+    change(&repository, |store| store.emails.by_id_mut(MINE).unwrap().remote_labels = labels(&["INBOX"]));
+    assert_eq!(listed(), [[1, 1], [0, 0], [0, 0], [0, 0]]);
+    change(&repository, |store| {
+        let email = store.emails.by_id_mut(MINE).unwrap();
+        (email.remote_labels, email.folder) = (labels(&["SENT"]), "Archive".into());
+    });
+    assert_eq!(listed(), [[0, 0], [1, 1], [1, 1], [0, 0]]);
+    change(&repository, |store| store.emails.by_id_mut(MINE).unwrap().folder = "Trash".into());
+    assert_eq!(listed(), [[0, 0], [0, 0], [0, 0], [1, 1]]);
+}
+
 #[test]
 fn a_page_reads_its_index_and_nothing_else() {
     let (_scratch, repository) = ready(&sample::store());
@@ -131,9 +175,11 @@ fn a_page_reads_its_index_and_nothing_else() {
     for (folder, threads, index) in [
         ("Inbox", true, "conversation_rows_in_order"),
         ("Archive", true, "conversation_rows_in_order"),
+        ("Sent", true, "conversation_rows_in_order"),
         ("label:Progetto", true, "conversation_rows_in_order"),
         ("Inbox", false, "message_glances_in_order"),
         ("Archive", false, "message_glances_in_order"),
+        ("Sent", false, "message_glances_sent"),
     ] {
         let list = List { view: View::of(folder), threads, now: NOW };
         for after in [None, Some(place)] {

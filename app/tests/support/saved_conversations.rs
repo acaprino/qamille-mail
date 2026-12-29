@@ -217,6 +217,22 @@ pub fn version(db: &Path) -> String {
     Connection::open(db).unwrap().query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0)).unwrap()
 }
 
+/// `db` as version 13 left it: Sent listed only the messages of that folder.
+pub fn as_version_thirteen(db: &Path) {
+    Connection::open(db)
+        .unwrap()
+        .execute_batch(
+            "DROP INDEX message_glances_sent;
+             UPDATE message_glances SET marks = marks & ~32768;
+             UPDATE meta SET value = '1:ready' WHERE name = 'message_glances';
+             DELETE FROM conversation_rows WHERE view_key = 'folder:sent' AND NOT EXISTS (
+                 SELECT 1 FROM conversation_members m JOIN emails e ON e.account_id = m.account_id AND e.id = m.email_id
+                 WHERE m.account_id = conversation_rows.account_id AND m.conversation_id = conversation_rows.conversation_id AND e.folder = 'Sent');
+             UPDATE meta SET value = '13' WHERE name = 'schema_version';",
+        )
+        .unwrap();
+}
+
 /// `db` as the first version with the conversations left it: without the messages at a glance.
 pub fn as_version_ten(db: &Path) {
     Connection::open(db)

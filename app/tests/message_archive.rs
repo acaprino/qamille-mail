@@ -69,7 +69,7 @@ fn every_write_keeps_the_messages_at_a_glance_and_the_people_equal_to_the_mail()
     let scratch = Scratch::new();
     let repository = SqliteStoreRepository::open(scratch.db()).unwrap();
     save(&repository, &sample::store());
-    assert_eq!(glances_state(&Connection::open(scratch.db()).unwrap()).as_deref(), Some("1:ready"), "a new archive has them at once");
+    assert_eq!(glances_state(&Connection::open(scratch.db()).unwrap()).as_deref(), Some("2:ready"), "a new archive has them at once");
     let mut rng = sample::Rng::new(11);
     let mut next = 20_000;
     for step in 0..90 {
@@ -131,7 +131,7 @@ fn an_archive_of_before_gets_the_messages_at_a_glance_across_interruptions() {
     raw.execute("UPDATE message_glances SET marks = 0, bytes = 1", []).unwrap();
     assert_kept(&repository);
     build(&repository, NOW, 500);
-    assert_eq!(glances_state(&raw).as_deref(), Some("1:ready"));
+    assert_eq!(glances_state(&raw).as_deref(), Some("2:ready"));
     assert_kept(&repository);
 }
 

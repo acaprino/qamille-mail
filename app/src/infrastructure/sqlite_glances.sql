@@ -27,6 +27,9 @@ CREATE INDEX IF NOT EXISTS message_glances_timed ON message_glances (account_id,
     WHERE snoozed_until IS NOT NULL OR reminder_at IS NOT NULL;
 -- The pinned messages (4) and the tasks (8): `glance::mark`.
 CREATE INDEX IF NOT EXISTS message_glances_kept ON message_glances (account_id, id) WHERE marks & 12 <> 0;
+-- The messages listed in Sent (32768), whatever their folder, in the order of the list.
+CREATE INDEX IF NOT EXISTS message_glances_sent ON message_glances
+    (account_id, COALESCE(returned_at, date) DESC, (id < 0) DESC, id DESC, marks) WHERE marks & 32768 <> 0;
 -- A folder message by message, in the order of its list (`list_store`). The last columns are what the
 -- list and its totals look at, so that they read only the index.
 CREATE INDEX IF NOT EXISTS message_glances_in_order ON message_glances

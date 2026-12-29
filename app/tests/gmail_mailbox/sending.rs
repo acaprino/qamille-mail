@@ -1,7 +1,7 @@
 use super::*;
 use gmail::over_api;
 use qamille::{
-    application::{mcp_outbox, scheduler::SchedulerService},
+    application::{mail::MailQuery, mcp_outbox, scheduler::SchedulerService},
     domain::{
         outbox::{Delivery, DeliveryStatus, SendWarning},
         undo::UndoStatus,
@@ -191,6 +191,49 @@ fn a_reply_from_an_alias_leaves_once_in_its_conversation_and_the_blind_copy_stay
     assert!(notices(&app)[0].starts_with("Gmail has not verified this sender address."), "{:?}", notices(&app));
     assert!(writes(&bench.requests()).is_empty());
     assert_eq!(app.context.read().unwrap().drafts.len(), 1);
+}
+
+/// Gmail keeps one message for who writes to themselves, with SENT and INBOX: one row, in both lists.
+#[test]
+fn a_message_to_oneself_is_one_row_in_the_inbox_and_in_sent() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    let app = ready(&bench, &account);
+    // How many rows of each list hold it, by conversation and message by message.
+    let listed = |id: u64| {
+        ["Inbox", "Sent", "Trash"].map(|folder| {
+            [true, false].map(|threads| {
+                let page = app.mail.list(MailQuery { folder: folder.into(), threads, ..Default::default() }).unwrap();
+                page.items.iter().filter(|row| row.message_ids.contains(&id)).count()
+            })
+        })
+    };
+    for (subject, unreadable) in [("Promemoria", false), ("Appunti", true)] {
+        let draft = write(&app, &account, None, |draft| {
+            to_bruno(subject)(draft);
+            draft.to = account.email.clone();
+        });
+        send(&app, &bench, &draft);
+        if unreadable {
+            // As it is when Gmail took the message and its answer could not be read.
+            let id = app.row(&account, subject).id;
+            app.change(|store| {
+                let row = store.email_mut(id).unwrap();
+                (row.remote_global_id, row.remote_thread) = (None, String::new());
+            });
+        }
+        app.sync(&account);
+        let row = app.row(&account, subject);
+        assert_eq!((row.remote_global_id, row.folder.as_str()), (Some(hex(&there(&account, subject)["id"])), "Inbox"), "{subject}");
+        assert_eq!(listed(row.id), [[1, 1], [1, 1], [0, 0]], "{subject}");
+    }
+
+    let id = app.row(&account, "Promemoria").id;
+    app.act(&bench, id, "archive", None);
+    assert!(has(&there(&account, "Promemoria"), "\\Sent") && !has(&there(&account, "Promemoria"), "\\Inbox"));
+    assert_eq!(listed(id), [[0, 0], [1, 1], [0, 0]]);
+    app.act(&bench, id, "moveToTrash", None);
+    assert_eq!(listed(id), [[0, 0], [0, 0], [1, 1]]);
 }
 
 #[test]

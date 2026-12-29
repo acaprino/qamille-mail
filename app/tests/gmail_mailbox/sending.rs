@@ -192,6 +192,28 @@ fn what_google_did_not_take_leaves_later_by_itself_and_once() {
     }
 }
 
+/// A firewall or a VPN refuses the connection, with whatever error: the message was not written yet.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_send_whose_connection_never_opened_leaves_by_itself_when_it_opens() {
+    gmail::process::alone("sending::a_send_whose_connection_never_opened_leaves_by_itself_when_it_opens", || {
+        let bench = Bench::new();
+        let account = over_api(bench.person("alba", &["modify"]));
+        let app = ready(&bench, &account);
+        let draft = write(&app, &account, None, to_bruno("Dietro il firewall"));
+        google().order(json!({"do": "opening", "cut": true}));
+        send(&app, &bench, &draft);
+        let waiting = (delivery(&app, &draft).status, notices(&app).len(), bench.requests().len());
+        assert_eq!(waiting, (DeliveryStatus::Failed, 0, 0), "{:?}", delivery(&app, &draft).error);
+
+        google().order(json!({"do": "opening", "cut": false}));
+        bench.pass(60_000);
+        app.carry_out();
+        everything_that_sends(&app, &bench);
+        assert_eq!((delivery(&app, &draft).status, notices(&app).len(), left(&bench, &account, "Dietro il firewall")), (DeliveryStatus::Sent, 0, 1));
+    });
+}
+
 // G20
 
 #[test]

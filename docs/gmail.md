@@ -97,6 +97,9 @@ Qamille controlla la [bozza prima dell'invio](posta-uso-quotidiano.md#2-controll
 Se la modifichi anche in Gmail e cambia la versione sul server, controlla le due
 copie prima di procedere. Quando Gmail accetta l'invio, la copia compare in Inviati.
 
+Se la connessione non si apre, perché manca la rete o perché un firewall o una VPN
+la bloccano, il messaggio resta in coda e parte da solo quando torna.
+
 Se vedi **Invio da verificare**, la connessione potrebbe essersi interrotta dopo
 che Gmail ha accettato il messaggio. Controlla Inviati e lascia che Qamille
 verifichi l'esito prima di riprovare. Un nuovo invio può creare un duplicato.

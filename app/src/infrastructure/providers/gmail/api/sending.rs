@@ -119,10 +119,10 @@ mod tests {
     fn only_a_no_of_google_or_no_connection_at_all_proves_that_nothing_left() {
         let passing = |reason: &str| Refusal::Passing { until: None, reason: reason.into() };
         let other = |status| Refusal::Other { status, reason: String::new() };
-        for refusal in [Refusal::Token, Refusal::Missing, Refusal::Disabled, other(400), other(413), passing("connection error: host not found")] {
+        for refusal in [Refusal::Token, Refusal::Missing, Refusal::Disabled, other(400), other(413), passing("connection error: host not found"), passing("connection error: io: refused (os error 10013)")] {
             assert!(certainly_refused(&refusal), "{refusal:?}");
         }
-        for refusal in [passing("http status: 503"), passing("timeout: global"), other(408), other(302), Refusal::Own(AppError::external(""))] {
+        for refusal in [passing("http status: 503"), passing("timeout: global"), passing("io: refused (os error 10013)"), other(408), other(302), Refusal::Own(AppError::external(""))] {
             assert!(!certainly_refused(&refusal), "{refusal:?}");
         }
     }

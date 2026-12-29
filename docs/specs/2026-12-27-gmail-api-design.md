@@ -323,6 +323,7 @@ a IMAP. La scelta è salvata nello stato della casella. Le caselle con password 
 | Bozza su Gmail | Si invia solo se la revisione è quella che la persona ha visto. Altrimenti restano le due versioni. |
 | Tentativo | L'ora e il trasporto sono scritti in `outbox.attempt` (schema 13) prima della richiesta. |
 | Rifiuto certo o pausa | Il messaggio torna in coda e parte più tardi da solo, una volta. Vale anche per le bozze programmate. |
+| Connessione mai aperta | È un rifiuto certo, con qualunque errore: decide la fase, prima della fine di TCP, proxy e TLS. |
 | Risposta persa | «Invio da verificare», per ogni casella e trasporto (scelta del proprietario, 27 dicembre 2026). Dove la posta passa dalle API, a ogni lettura riuscita Qamille cerca la copia fra gli Inviati. Basta il `Message-ID`, che deriva da mittente, destinatari, testo e file. Se Gmail lo avesse cambiato, serve un solo messaggio con mittente, destinatari, oggetto, testo e file uguali. |
 | Nessuna prova, o due | L'avviso resta finché la persona non lo chiude. Nessun reinvio. |
 

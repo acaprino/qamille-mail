@@ -174,6 +174,13 @@ Fonti lette il 27 dicembre 2026: [documento di discovery](https://gmail.googleap
   Spedito come `message/rfc822` in `7bit` arriva intero, sei file su sei. La copia in Inviati resta com'era.
   Un file di 0 byte non arriva. Il simulatore fa lo stesso (`received` in `gmail-api.mjs`).
 
+Un invio che non è mai partito si riconosce dalla fase, non dal codice dell'errore. Il messaggio si scrive solo a
+connessione aperta, dopo TCP, eventuale proxy e TLS. Un errore prima di quel punto prova che Google non ha visto nulla:
+l'invio torna in coda e riparte da solo. Dopo, lo stesso codice lascia l'esito incerto. Osservato il 29 dicembre 2026
+nel collaudo fra due caselle vere: con una regola in uscita di Windows Firewall la connessione fallisce con 10013
+(WSAEACCES), non con 10061 come quando è il server a rifiutarla. Il simulatore taglia ogni nuova connessione prima
+della fine di TLS con l'ordine `opening` di `serve.mjs`.
+
 ### Scheda della casella
 
 `Qamille.exe --provider-report <id>` scrive la [scheda locale](imap.md#scheda-locale-del-gestore) anche per una casella
@@ -197,7 +204,7 @@ Fonti: [errori della Gmail API](https://developers.google.com/workspace/gmail/ap
 | 403 `rateLimitExceeded` | Limite del progetto. | Pausa di tutte le caselle con lo stesso progetto OAuth. |
 | 403 `dailyLimitExceeded` | Limite giornaliero del progetto. | Pausa del progetto di almeno un'ora. |
 | 429 «Mail sending» | Limite di invio. | Si fermano gli invii. La lettura prosegue. |
-| 500, 502, 503, 504 o rete caduta | Guasto che può passare. | Le letture si ripetono poche volte con attese crescenti. |
+| 500, 502, 503, 504 o rete caduta | Guasto che può passare. | Le letture si ripetono poche volte con attese crescenti. Un invio riparte da solo soltanto se [la connessione non si è mai aperta](#invio-e-caricamento). |
 
 `insufficientPermissions` e `accessNotConfigured` sono i nomi storici: le pagine attuali non li elencano. Google non
 documenta la forma esatta del tempo di attesa. Qamille legge sia l'intestazione `Retry-After` sia l'orario scritto

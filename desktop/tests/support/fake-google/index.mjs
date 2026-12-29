@@ -116,6 +116,7 @@ export class FakeGoogle {
     this.shownAddress = new Map(); // the address the profile shows, when it is not the one of the sign-in
     this.held = []; // answers that wait for release()
     this.denyMail = false; // the ports of IMAP and SMTP are closed
+    this.cutOpening = false; // a firewall: every new HTTPS connection is cut before the TLS handshake ends
     this.holdMail = null; // the next IMAP command like this waits for release(), with those after it on its connection
     this.connections = { imap: 0, smtp: 0 };
     this.calendars = new Calendars(this);
@@ -165,7 +166,7 @@ export class FakeGoogle {
     return sent;
   }
 
-  /** Refuse the connection before a send can leave. A reset after connect is an uncertain delivery. */
+  /** Refuse the connection before a send can leave. A reset after the connection is open is an uncertain delivery. */
   goOffline() { return this.stop(); }
   async goOnline() {
     for (const [server, name] of this.servers) {
@@ -204,7 +205,7 @@ export class FakeGoogle {
       const mail = { imap: 'imap', smtp: 'smtp', submission: 'smtp' }[name];
       server.on('connection', (socket) => {
         if (mail) this.connections[mail]++;
-        if (mail && this.denyMail) return socket.destroy();
+        if ((mail && this.denyMail) || (name === 'https' && this.cutOpening)) return socket.destroy();
         this.sockets.add(socket);
         socket.on('close', () => this.sockets.delete(socket));
       });

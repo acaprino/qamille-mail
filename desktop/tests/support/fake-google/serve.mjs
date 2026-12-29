@@ -81,6 +81,8 @@ const orders = {
   disable: ({ project }) => { google.gmail.disabled.add(project); },
   profile: ({ email, shown }) => { google.shownAddress.set(email, shown); },
   mail: ({ open }) => { google.denyMail = !open; },
+  /** What a firewall does. Only with a certificate: in clear the connection is open before it is cut. */
+  opening: ({ cut }) => { google.cutOpening = cut; },
   holdMail: ({ command }) => { google.holdMail = new RegExp(command, 'i'); },
   advance: ({ ms }) => { google.skew += ms; },
   /** What has happened since the last `state`, and what has always been. */

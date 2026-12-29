@@ -5,7 +5,7 @@ use qamille::{
         AppResult,
         mail::{ConversationReply, ExportFormat, MailPage, MailQuery, PreloadRequest, RemoteSearchCursor, RemoteSearchReport, SchedulePreset, SyncReport, UnreadCount, UnreadQuery},
     },
-    domain::original::{Found, Page, Source},
+    domain::{original::{Found, Page, Source}, pec::without_repeated_calendars},
     model::Email,
 };
 use tauri::State;
@@ -35,7 +35,7 @@ pub fn cancel_remote_search(state: State<'_, DesktopState>) { state.mail.cancel_
 #[tauri::command]
 pub async fn read_mail(state: State<'_, DesktopState>, id: u64) -> AppResult<Email> {
     let s = state.mail.clone();
-    blocking(move || s.read(id)).await
+    blocking(move || s.read(id).map(without_repeated_calendars)).await
 }
 /// The rows beside the open one, prepared from this computer only (`MailService::preload`).
 #[tauri::command]
@@ -68,16 +68,17 @@ pub async fn prepare_print(
 ) -> AppResult<Vec<Email>> {
     let s = state.mail.clone();
     blocking(move || {
-        if thread {
+        let emails = if thread {
             if ids.len() != 1 {
                 return Err(qamille::application::AppError::validation(
                     "Select one conversation",
                 ));
             }
-            s.thread(ids[0])
+            s.thread(ids[0])?
         } else {
-            s.selection(&ids)
-        }
+            s.selection(&ids)?
+        };
+        Ok(emails.into_iter().map(without_repeated_calendars).collect())
     })
     .await
 }

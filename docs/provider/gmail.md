@@ -258,6 +258,10 @@ né esclude il messaggio e la ricerca si dichiara parziale. `has:attachment` e `
 quindi «Cerca sul server» completa la ricerca. Il simulatore risponde allo stesso modo; la prova è in
 [`content.rs`](../../app/tests/gmail_mailbox/content.rs).
 
+Nello stesso collaudo del 29 dicembre 2026 ogni invito di Google Calendar aveva due volte lo stesso calendario, con la
+stessa misura: una parte `text/calendar` senza nome e il file `invite.ics` di tipo `application/ics`. Qamille ne mostra
+[uno solo](../formato-email.md#il-calendario-ripetuto-di-un-invito).
+
 ## Mittente
 
 La [risorsa sendAs](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.sendAs)

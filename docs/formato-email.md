@@ -34,6 +34,16 @@ Il modulo `app/src/domain/message/` lavora in memoria. I client recuperano i dat
    struttura letta. L'indice di un allegato nel pannello parte da zero, la sezione IMAP parte da uno.
    I file di un messaggio allegato diventano visibili quando lo si apre.
 
+### Il calendario ripetuto di un invito
+
+Un invito di Google Calendar porta lo stesso calendario due volte: una parte `text/calendar` senza nome fra le forme
+del testo, che Qamille chiama `attachment.ics`, e il file `invite.ics` ([osservazione](provider/gmail.md#scaricamento-e-ricerca)).
+Qamille non mostra e non conta la parte senza nome quando il messaggio ha un altro calendario con un nome suo e la
+stessa misura, diversa da zero. Vale per il messaggio aperto, la stampa, il numero degli allegati, la ricerca e le
+regole. Si confrontano i tipi e le misure, non i byte: nel dubbio si vedono tutti e due, e un calendario solo si vede
+sempre. L'inoltro, l'esportazione, `list_attachments` degli assistenti e un messaggio aperto dentro un altro
+conservano entrambe le parti.
+
 ## Consultare il messaggio originale
 
 Con [Mostra originale](posta-uso-quotidiano.md#8-leggere-le-intestazioni-e-il-sorgente)

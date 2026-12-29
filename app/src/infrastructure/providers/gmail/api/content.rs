@@ -1,7 +1,7 @@
 //! What a message holds, by its Gmail identity: its texts and files as Gmail takes them apart, or its original. What was
 //! read last serves the next request for the same message, so its files, its pictures and an export after its text ask
 //! as little as they can. Nothing here marks a message as read. Sources and prices: docs/provider/gmail.md.
-use super::{ApiGateway, Call, GmailApi, Method, Payer, Urgency, mailbox::{items, row, text, token, unreadable}};
+use super::{ApiGateway, Call, Clock, GmailApi, Method, Payer, Urgency, mailbox::{items, row, text, token, unreadable}};
 use crate::application::{AppError, AppResult, indexing_ports::*, mailbox_ports::PAUSED, ports::PICTURES_AT_ONCE};
 use crate::domain::{
     attached_message,
@@ -32,6 +32,8 @@ const KEPT: [(usize, usize); 2] = [(8, 16 * 1024 * 1024), (2, 4 * 1024 * 1024)];
 const KEPT_FOR: Duration = Duration::from_secs(600);
 /// So many files cost as much as the whole message, which has the others too.
 const FILES_OF_A_WHOLE: usize = 3;
+/// For so many seconds a message is new, and does not wait for what the history leaves of the bytes of a day.
+const NEW_FOR: i64 = 86_400;
 /// The largest message read for the index, as over IMAP.
 const INDEXED: usize = 32 * 1024 * 1024;
 
@@ -365,7 +367,8 @@ struct Contents {
 impl Contents {
     fn read(&self, email: &Email, cancel: &AtomicBool) -> AppResult<IndexContent> {
         // The other accounts go on while this one waits for its quota.
-        let call = Call::spare(&self.account).unless(cancel);
+        let history = self.api.clock.now() / 1000 - email.date > NEW_FOR;
+        let call = Call::spare(&self.account).unless(cancel).of_history(history);
         let raw = refused_sign_in::attempt(&self.account, || self.api.original(&call, identity(email)?)).map_err(|error| {
             if cancel.load(Ordering::Relaxed) {
                 AppError::new("index_paused", "Indexing paused")

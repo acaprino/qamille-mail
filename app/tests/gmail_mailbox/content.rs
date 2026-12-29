@@ -314,6 +314,44 @@ fn a_spent_quota_stops_one_mailbox_says_why_and_repeats_nothing() {
     assert_eq!((done(&app), app.account(&alba).search_index.state.as_str()), (62, "needs_server"));
 }
 
+/// In the acceptance run of 29 December 2026 the first indexing of a large mailbox had spent the bytes of the day, and what came
+/// after could not be searched by its text or its files until the next one.
+#[test]
+fn the_history_leaves_a_part_of_the_day_to_the_mail_that_comes_after() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    arrive(&account, "Della settimana scorsa", json!({"at": api::Clock::now(&*bench.clock) - 7 * 86_400_000}));
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    app.finish(&bench, &account);
+    let ledger = rusqlite::Connection::open(bench.root.join("gmail-api.sqlite3")).unwrap();
+    let spent = |bytes: i64| assert!(ledger.execute("UPDATE downloads SET bytes = ?1 / (SELECT COUNT(*) FROM downloads) + 1", [bytes]).unwrap() > 0);
+    let read = || {
+        while app.indexer.step().unwrap() {}
+        let mut read: Vec<_> = app.rows(&account).into_iter().filter(|row| row.search_index.version == VERSION).map(|row| row.subject).collect();
+        read.sort();
+        read
+    };
+
+    spent(1_800_000_000);
+    arrive(&account, "Appena arrivato", json!({}));
+    app.sync(&account);
+    assert_eq!(read(), ["Appena arrivato"]);
+    assert_eq!(app.account(&account).search_index.state, STATE_PROVIDER_PAUSED);
+
+    // That part ends too.
+    spent(2_000_000_000);
+    arrive(&account, "Arrivato dopo", json!({}));
+    app.sync(&account);
+    bench.pass(61_000);
+    assert_eq!(read(), ["Appena arrivato"]);
+
+    // The next day.
+    ledger.execute("DELETE FROM downloads", []).unwrap();
+    bench.pass(61_000);
+    assert_eq!(read(), ["Appena arrivato", "Arrivato dopo", "Della settimana scorsa"]);
+}
+
 /// The space on this computer is another cause: Gmail is not asked in vain, and the older mail goes on when there is room.
 #[test]
 fn a_full_computer_stops_the_older_mail_and_not_the_new() {

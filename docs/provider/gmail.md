@@ -169,6 +169,10 @@ Fonti lette il 27 dicembre 2026: [documento di discovery](https://gmail.googleap
 - Una risposta entra nella conversazione se ha `threadId`, `References` e `In-Reply-To` corretti e lo stesso oggetto.
 - Nel medesimo invio Gmail ha sostituito il `Message-ID` scritto da Qamille.
   Il simulatore copre sia la conservazione sia la sostituzione con `ownIds`.
+- Un messaggio scritto al proprio indirizzo è uno solo, con `SENT` e `INBOX`. Osservato il 29 dicembre 2026 nel
+  collaudo fra due caselle vere. Archiviarlo toglie `INBOX` e lascia `SENT`. In Qamille ha una sola riga, e Inviati
+  la elenca per l'etichetta (`Email::is_sent`). La copia scritta all'invio si riconosce allo stesso modo quando la
+  risposta di `messages.send` non si legge. Il simulatore fa lo stesso (`deliver` in `index.mjs`).
 - Gmail riscrive ciò che consegna. Osservato il 29 dicembre 2026 fra due caselle vere: un `.eml` spedito come
   `application/octet-stream` arriva smontato, con i testi in `attachment.txt` e `attachment.html` e i suoi file sciolti.
   Spedito come `message/rfc822` in `7bit` arriva intero, sei file su sei. La copia in Inviati resta com'era.

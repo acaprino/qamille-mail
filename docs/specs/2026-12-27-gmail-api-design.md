@@ -177,6 +177,9 @@ della barra laterale.
 La vista principale conserva la precedenza definita in `gmail_labels.rs`.
 Dopo aver separato le bozze, l'ordine è Cestino, Spam, Posta in arrivo,
 Inviati e infine Archivio. Tutte le appartenenze originali restano disponibili.
+La vista Inviati legge l'appartenenza: elenca ogni messaggio con l'etichetta
+`SENT` che non è nel Cestino o nello Spam. Un messaggio scritto a sé stessi ha
+una sola riga, in Posta in arrivo, e compare in entrambe le viste.
 Una fattura ricevuta con due etichette personali rimane in entrambe anche
 dopo l'archiviazione. Un comando su una conversazione usa
 i soli ID confermati dall'utente. Per un gruppo omogeneo `messages.batchModify`

@@ -1020,6 +1020,8 @@ impl MailIndexService {
                             part.inline_text = None;
                         }
                         row.attachments = parts;
+                        // The original was read: having no files is an answer too.
+                        row.attachments_unknown = false;
                     }
                 }
                 targets.push(Some(row.id));
@@ -2147,6 +2149,18 @@ mod tests {
         let store = h.context.read().unwrap();
         assert_eq!(store.email(9).unwrap().attachments.iter().map(|a| a.id).collect::<Vec<_>>(), [9_000, 9_001]);
         assert_eq!(*h.search.attachments.lock().unwrap(), [9_000, 9_001], "the index names them the same way");
+    }
+
+    #[test]
+    fn a_message_without_files_is_known_to_have_none_once_read() {
+        // Gmail lists no message with its files; the one too large to read keeps the doubt.
+        let h = harness(archive_of(2), true);
+        h.data.messages.lock().unwrap().get_mut("[Gmail]/All").unwrap().iter_mut().for_each(|email| email.attachments_unknown = true);
+        h.data.huge.lock().unwrap().insert(2);
+        run_until_idle(&h.indexer);
+        let store = h.context.read().unwrap();
+        let unknown = |uid| store.emails.iter().find(|email| email.uid == Some(uid)).unwrap().attachments_unknown;
+        assert_eq!((unknown(1), unknown(2)), (false, true));
     }
 
     #[test]

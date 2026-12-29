@@ -27,13 +27,23 @@ version. Qamille upgrades the mail archive automatically. You will need the back
 - **Show original** lets you search headers and source and save the original `.eml` file. For certified mail
   (PEC), you can inspect the provider's envelope and the enclosed message separately.
 - Qamille displays unusually complex HTML as plain text when the layout could freeze the window.
+- A message that cannot be opened says so in the reading pane, with **Retry**. Its row stays selected and the
+  arrow keys go on from it.
+- A calendar invitation shows its calendar file once. The original message and forwarded copies keep both parts.
+- Empty attachments can be opened and saved.
 - Before sending, review a missing subject, a possible missing attachment and any PEC warnings together.
   The attachment reminder recognises more English and Italian phrases. Each prompt appears over its own draft.
+- An empty attached file (0 bytes) is part of that review, because Gmail does not deliver it.
+- When a firewall, a VPN or a missing network blocks the connection to Gmail, your message waits and leaves once by
+  itself when the connection is back.
+- Actions that failed or wait for the network stand at the top of the page and no longer cover buttons or the calendar.
 
 **Search and the assistant**
 
 - See how much of each mailbox you can search by word or by meaning in **Settings → Search**. If your search
   service changes models, you can still search by word while you rebuild the index.
+- Searches by file type, file name or `has:attachment` say how many messages still have attachments to read, instead of
+  leaving them out without a word. **Search server** finds them for the filters Gmail knows.
 - The assistant distinguishes matching messages from replies included for context and can cite specific
   passages in meeting transcripts. Images quoted from mail stay as text.
 - Conversation summaries are off by default. You can enable them per account after checking which service
@@ -48,6 +58,8 @@ version. Qamille upgrades the mail archive automatically. You will need the back
   certified mail (PEC) keep their existing connections.
 - An attached `.eml` arrives whole, with its text, pictures and files inside, also when it has long lines or
   accented letters. Gmail used to take it apart.
+- A message to your own address is listed in Sent as well as in the Inbox. The first start after this update prepares the
+  mail lists again in the background.
 
 **Google Calendar and Contacts**
 
@@ -56,6 +68,14 @@ version. Qamille upgrades the mail archive automatically. You will need the back
 - When Google's permission expires, the calendar keeps showing the appointments of the last sync, read-only, and
   tells you to reconnect.
 - Changes to a contact Google already had reach Google again.
+- When Google cannot be reached you see one notice at a time, instead of one each for mail, calendar, contacts and every
+  account.
+
+**Everywhere**
+
+- In the Italian interface, errors are no longer shown in English alone.
+- In the address book settings, shared addresses typed right after opening the page are no longer lost.
+- The sign-in card stands at the centre of the window.
 
 ## 0.0.13
 

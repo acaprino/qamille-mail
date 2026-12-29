@@ -706,15 +706,10 @@ fn list_calendars(
                     forget_token(account.id);
                 }
                 errors.push(json!({"account_id":account.id,"code":e.code,"message":e.message}));
-                if matches!(e.code, "sign_in_required" | "sign_in_expired" | "calendar_consent_required") {
-                    Vec::new()
-                } else {
-                    // Without a connection the saved events still have their calendars.
-                    StateFile::open()
-                        .ok()
-                        .and_then(|mut file| file.state.calendars.remove(&account.id))
-                        .unwrap_or_default()
-                }
+                let saved = StateFile::open()
+                    .ok()
+                    .and_then(|mut file| file.state.calendars.remove(&account.id));
+                saved_calendars(saved, &e)
             }
         };
         items.extend(
@@ -754,6 +749,18 @@ fn list_calendars(
     Ok(
         json!({"items":page,"total":total,"next_cursor":next,"has_more":next.is_some(),"errors":errors,"meta":{"coverage":if errors.is_empty(){"complete_for_scope"}else{"partial"}}}),
     )
+}
+
+/// The calendars of an account Google did not list now: the saved events are still in them. Without the
+/// person's access nothing can be written there.
+fn saved_calendars(saved: Option<Vec<Value>>, error: &AppError) -> Vec<Value> {
+    let mut saved = saved.unwrap_or_default();
+    if matches!(error.code, "sign_in_required" | "sign_in_expired" | "calendar_consent_required") {
+        for calendar in &mut saved {
+            calendar["writable"] = json!(false);
+        }
+    }
+    saved
 }
 
 fn save_calendars(account: u32, found: &[Value]) -> AppResult<()> {
@@ -2560,6 +2567,15 @@ mod tests {
         for code in ["provider_unavailable", "external", "calendar_provider_busy", "already_exists"] {
             assert!(!refused(&AppError::new(code, "")), "{code}");
         }
+    }
+
+    #[test]
+    fn the_calendars_stay_without_google_and_take_no_event_without_access() {
+        let saved = || Some(vec![json!({"id":"work","writable":true}), json!({"id":"holidays","writable":false})]);
+        for (code, writable) in [("sign_in_required", false), ("sign_in_expired", false), ("calendar_consent_required", false), ("provider_unavailable", true)] {
+            assert_eq!(saved_calendars(saved(), &AppError::new(code, "")), [json!({"id":"work","writable":writable}), json!({"id":"holidays","writable":false})], "{code}");
+        }
+        assert!(saved_calendars(None, &AppError::new("sign_in_expired", "")).is_empty(), "an account never read has none");
     }
 
     #[test]

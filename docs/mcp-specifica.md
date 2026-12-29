@@ -153,7 +153,7 @@ Il formato supporta testo e HTML con le regole del compositore. Risposta a tutti
 
 | Strumenti | Input e risultato essenziale |
 | --- | --- |
-| `list_calendars`, `sync_calendar` | Account/calendario; provider, ID, fuso, ruolo, capacità, stato sincronizzazione e job. Calendario locale identificato esplicitamente. |
+| `list_calendars`, `sync_calendar` | Account/calendario; provider, ID, fuso, ruolo, capacità, stato sincronizzazione e job. Calendario locale identificato esplicitamente. Un account che Google non elenca ora dà i calendari dell'ultima lettura insieme al suo errore; senza l'accesso della persona sono in sola lettura. |
 | `list_events`, `search_events`, `read_event` | Calendari, intervallo, testo, cursore; evento completo, organizzatore, partecipanti/RSVP, ricorrenza, istanza, link, promemoria e revisione. |
 | `create_event`, `update_event`, `delete_event` | Calendario, titolo, descrizione, date, invitati, ricorrenza, promemoria, conferenza e politica notifiche. Per serie: ambito obbligatorio `instance/series/following`. |
 | `respond_to_event`, `find_free_slots` | RSVP `accepted/tentative/declined`; oppure calendari/partecipanti, intervallo, durata, ore di lavoro e margini. Disponibilità non accessibile = sconosciuta. |

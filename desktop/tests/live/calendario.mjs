@@ -750,9 +750,15 @@ export default [
     const again = app.button(/^Ricollega Google Calendar/, app.sidebar);
     await again.waitFor();
     assert.equal(await app.page.getByText(/authentication credentials/).count(), 0, 'Google’s own words are not shown');
+    // The appointments of the last sync stay, and the page says why they may be old.
+    const missing = app.page.getByText('Manca l’accesso a Google Calendar');
+    await missing.waitFor();
+    await day(app);
+    await shown(app, 'Visita dal notaio').first().waitFor();
     await again.click();
     await app.approve(ME, CALENDAR);
     await app.page.getByText('Google Calendar collegato', { exact: true }).first().waitFor();
+    await missing.waitFor({ state: 'hidden' });
     await app.button(/^Calendario principale/, app.sidebar).waitFor();
     await day(app);
     await shown(app, 'Visita dal notaio').first().waitFor();
@@ -772,6 +778,7 @@ export default [
     await app.approve(ME, CALENDAR);
     await until('nothing waits any more', async () => !(await app.invoke('google_sign_in_page')));
     await enter(app);
+    await app.button(/^Ricollega Google Calendar/, app.sidebar).waitFor({ state: 'hidden' });
     await app.button(/^Calendario principale/, app.sidebar).waitFor();
   }],
 ].map(([name, run]) => [name, tidy(run)]);

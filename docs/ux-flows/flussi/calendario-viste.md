@@ -64,7 +64,7 @@ flowchart TD
   B -->|«Mese»| C[Mese]
   B -->|«Giorno»| D[Giorno]
   C -->|clic sul numero di un giorno| D
-  B -->|frecce| E[Periodo precedente o successivo]
+  B -->|frecce| E[Giorno, settimana o mese vicino]
   E -->|«Oggi»| B
   B -->|clic su un calendario nella barra laterale| F[Calendario nascosto o mostrato]
 ```
@@ -116,18 +116,18 @@ await (async (page) => {
 await finish(page, false, 500);
 ```
 
-### 4. Torna a «Settimana» e preme «Periodo successivo»
+### 4. Torna a «Settimana» e preme «Settimana successiva»
 
 Il titolo mostra la settimana dal 9 al 15 novembre 2026. Per tornare alla settimana in corso c’è «Oggi».
 
-![Torna a «Settimana» e preme «Periodo successivo»](../screenshot/calendario-viste/04-settimana-dopo.png)
+![Torna a «Settimana» e preme «Settimana successiva»](../screenshot/calendario-viste/04-settimana-dopo.png)
 
 Per un agente
 
 ```js
 await (async (page) => {
           await page.getByRole('group', { name: 'Vista del calendario' }).getByRole('button', { name: 'Settimana' }).click();
-          await page.getByRole('button', { name: 'Periodo successivo' }).click();
+          await page.getByRole('button', { name: 'Settimana successiva' }).click();
           await page.getByText(/0?9[–-]15 nov 2026/).waitFor();
         })(page);
 await finish(page, false, 500);
@@ -140,6 +140,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 - Palette dei comandi: «Calendario».
 - Con un account Google collegato la barra laterale elenca anche i suoi calendari, raggruppati per account, e in testa al calendario c’è «Sincronizza i calendari visibili» con l’ora dell’ultimo aggiornamento.
 - Un account Google senza il permesso per il calendario mostra «Collega Google Calendar»: il consenso si dà nella finestra del browser.
+- Quando il permesso scade, la riga dell’account dice «Ricollega Google Calendar» e il calendario mostra gli appuntamenti dell’ultima sincronizzazione, in sola lettura, sotto l’avviso «Manca l’accesso a Google Calendar».
 - I calendari in sola lettura portano l’etichetta «Sola lettura» e i loro eventi non si modificano.
 
 ## Codice

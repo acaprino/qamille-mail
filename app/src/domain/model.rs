@@ -212,6 +212,10 @@ impl Email {
             flat
         }
     }
+    /// Written by the person: in Sent, or elsewhere with Gmail's label, as a message to oneself is in the Inbox.
+    pub fn is_sent(&self) -> bool {
+        self.folder.eq_ignore_ascii_case("Sent") || self.remote_labels.iter().any(|label| label == "SENT")
+    }
     pub fn is_task(&self) -> bool {
         Glance::of(self).is_task()
     }

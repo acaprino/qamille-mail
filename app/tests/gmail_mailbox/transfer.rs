@@ -97,7 +97,8 @@ fn a_disabled_api_keeps_working_folders_and_a_different_profile_is_never_importe
         assert!(app.mail.sync_connected(alba.id).unwrap().errors.is_empty());
         assert!(bench.requests().is_empty(), "a permanent refusal is not retried on each IMAP signal");
         google().order(json!({"do": "profile", "email": bice.email, "shown": "altra@example.invalid"}));
-        assert_eq!(app.mail.sync_connected(bice.id).err().unwrap().code, "gmail_account_mismatch");
+        let errors = app.mail.sync_connected(bice.id).unwrap().errors;
+        assert!(errors.len() == 1 && errors[0].contains("Google opened a different mailbox"), "{errors:?}");
         for account in [&alba, &bice] {
             assert_eq!(app.account(account).remote.generation, 0);
             assert_eq!(app.account(account).transport(), Transport::Folders);
@@ -112,7 +113,8 @@ fn a_revoked_grant_during_automatic_transfer_offers_reconnect_without_changing_t
         let alba = bench.person("alba", &["mail"]);
         let app = App::new(&bench, &[&alba]);
         google().order(json!({"do": "revoke", "email": alba.email}));
-        assert_eq!(app.mail.sync_connected(alba.id).err().unwrap().code, "sign_in_expired");
+        let errors = app.mail.sync_connected(alba.id).unwrap().errors;
+        assert!(errors.len() == 1 && errors[0].contains("Google no longer accepts this sign-in"), "{errors:?}");
         assert_eq!(app.account(&alba).transport(), Transport::Folders);
         assert!(app.mail.sync_status().accounts.iter().any(|a| a.account_id == alba.id && a.needs_reconnect));
     });
@@ -129,12 +131,12 @@ fn the_renewed_grant_decides_if_the_last_imap_sync_is_allowed() {
             app.context.mail.check_login(&over_api(account.clone())).unwrap();
             google().order(json!({"do": "expire", "email": account.email, "scopes": [format!("https://www.googleapis.com/auth/gmail.{scope}")]}));
             let before = bench.state()["connections"].clone();
-            let synced = app.mail.sync_connected(account.id);
+            let errors = app.mail.sync_connected(account.id).unwrap().errors;
             if scope == "modify" {
-                assert!(synced.unwrap().errors.is_empty());
+                assert!(errors.is_empty());
                 assert!(app.account(account).by_identity());
             } else {
-                assert_eq!(synced.err().unwrap().code, "gmail_permission_missing");
+                assert!(errors.len() == 1 && errors[0].contains("Google did not give Qamille this permission"), "{errors:?}");
                 assert!(!app.account(account).by_identity());
             }
             assert_eq!(bench.state()["connections"], before);

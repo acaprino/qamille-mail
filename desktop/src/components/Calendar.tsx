@@ -675,8 +675,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       s.events = parts.flatMap((part, index) => {
         if (part.status === 'fulfilled') return part.value;
         const source = sources[index];
-        // An access that ended is the account's, not one calendar's: said once.
-        errors.push(ACCESS_CODES.includes(errorCode(part.reason)) ? errorText(part.reason) : `${source.name} — ${errorText(part.reason)}`);
+        // An access that ended is the account's, not one calendar's: its row and the note above the calendar say it.
+        if (!ACCESS_CODES.includes(errorCode(part.reason))) errors.push(`${source.name} — ${errorText(part.reason)}`);
         return previous.filter((event) => event.calendar && calendarKey(event.calendar) === calendarKey(source)
           && dateKey(event.start) < to && dateKey(Math.max(event.start, event.end - 1)) >= from);
       });

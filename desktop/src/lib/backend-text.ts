@@ -542,6 +542,9 @@ const EXACT = new Map<string, string>([
   ["This copy of Qamille cannot open Windows' mailto links.", 'Questa copia di Qamille non può aprire i link mailto di Windows.'],
   ['The sample workspace shows no notifications.', 'Il workspace di esempio non mostra notifiche.'],
   ['No update is ready to install.', 'Nessun aggiornamento è pronto da installare.'],
+  ['Qamille did not save this file in this session.', 'Qamille non ha salvato questo file in questa sessione.'],
+  ['The file is gone: it was moved or deleted.', 'Il file non c’è più: è stato spostato o eliminato.'],
+  ['Qamille can show the file in its folder. Download protection could not be verified.', 'Qamille può mostrare il file nella sua cartella. La protezione del download non è verificata.'],
   // Mail notifications
   ['This mail server does not support IDLE; periodic sync remains active', 'Questo server di posta non supporta IDLE; la sincronizzazione periodica resta attiva.'],
   ['The mail notification response is too large', 'La risposta delle notifiche di posta è troppo grande.'],
@@ -1357,6 +1360,9 @@ const EXACT_ENGLISH = new Map<string, string>([
   ['Questa copia di Qamille non può aprire i link mailto di Windows.', "This copy of Qamille cannot open Windows' mailto links."],
   ['Il workspace di esempio non mostra notifiche.', 'The sample workspace shows no notifications.'],
   ['Nessun aggiornamento è pronto da installare.', 'No update is ready to install.'],
+  ['Qamille non ha salvato questo file in questa sessione.', 'Qamille did not save this file in this session.'],
+  ['Il file non c’è più: è stato spostato o eliminato.', 'The file is gone: it was moved or deleted.'],
+  ['Qamille può mostrare il file nella sua cartella. La protezione del download non è verificata.', 'Qamille can show the file in its folder. Download protection could not be verified.'],
   // Records looked up by id (AppError::missing with an Italian kind)
   ['Attività not found', 'Action item not found'],
   ['Evento not found', 'Event not found'],

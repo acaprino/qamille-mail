@@ -11,6 +11,8 @@ test('a sentence somebody translated stays that translation, whatever its code',
     ['studio@example.com: Reconnect this mail account in Settings', undefined, 'studio@example.com: Riconnetti questo account di posta nelle Impostazioni.'],
     // Rust wrote it in Italian.
     ['Trascrizione non configurata.', 'validation', 'Trascrizione non configurata.'],
+    ['Il file non c’è più: è stato spostato o eliminato.', 'not_found', 'Il file non c’è più: è stato spostato o eliminato.'],
+    ['Qamille può mostrare il file nella sua cartella. La protezione del download non è verificata.', 'permission_denied', 'Qamille può mostrare il file nella sua cartella. La protezione del download non è verificata.'],
   ]) assert.equal(failureItalian(message, code), italian);
 });
 

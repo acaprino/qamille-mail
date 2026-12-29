@@ -3,6 +3,12 @@ import crypto from 'node:crypto';
 
 const GROUPS = ['names', 'emailAddresses', 'phoneNumbers', 'addresses', 'organizations', 'birthdays', 'biographies'];
 const fail = (status, code, message) => { throw Object.assign(new Error(message), { status, body: { error: { code: status, status: code, message } } }); };
+/** The refusals a test can ask for, by name (`People.fail`). */
+export const REFUSALS = {
+  denied: [403, 'PERMISSION_DENIED', 'The caller does not have permission'],
+  tooMany: [429, 'RESOURCE_EXHAUSTED', "Quota exceeded for quota metric 'Critical read requests (Contact and Profile Reads)'"],
+  unavailable: [503, 'UNAVAILABLE', 'The service is currently unavailable.'],
+};
 
 export class People {
   constructor() {
@@ -10,8 +16,11 @@ export class People {
     this.others = new Map();
     this.version = 1;
     this.expiredTokens = false;
+    this.failures = [];
     this.pageSize = 1000;
   }
+  /** The next `times` requests with this method are refused with `error`, a name of REFUSALS. */
+  fail({ method, times = 1, error }) { this.failures.push({ method, times, refusal: REFUSALS[error] }); }
   of(email) {
     if (!this.contacts.has(email)) { this.contacts.set(email, new Map()); this.others.set(email, new Map()); }
     return this.contacts.get(email);
@@ -45,6 +54,8 @@ export class People {
   }
 
   handle({ method, path, query, body, email }) {
+    const failure = this.failures.find((one) => one.times > 0 && one.method === method);
+    if (failure) { failure.times--; fail(...failure.refusal); }
     const mine = this.of(email);
     if (path === '/people/me/connections' && method === 'GET') return this.list(mine, 'connections', 'personFields', query);
     if (path === '/otherContacts' && method === 'GET') return this.list(this.others.get(email), 'otherContacts', 'readMask', query);

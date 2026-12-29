@@ -6,6 +6,13 @@ import crypto from 'node:crypto';
 
 const DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 const fail = (status, reason, message) => { throw Object.assign(new Error(message), { status, body: { error: { code: status, message, errors: [{ domain: 'global', reason, message }] } } }); };
+/** The refusals a test can ask for, by name (`Calendars.fail`), as https://developers.google.com/workspace/calendar/api/guides/errors words them. */
+export const REFUSALS = {
+  access: [403, 'requiredAccessLevel', 'You need to have writer access to this calendar.'],
+  quota: [403, 'rateLimitExceeded', 'Rate Limit Exceeded'],
+  tooMany: [429, 'rateLimitExceeded', 'Too Many Requests'],
+  unavailable: [503, 'backendError', 'Backend Error'],
+};
 
 /** Minutes `zone` is ahead of UTC at `ms`. */
 export function offset(zone, ms) {
@@ -33,9 +40,12 @@ export class Calendars {
     this.events = new Map(); // calendar id -> Map(id, event)
     this.version = 1;
     this.expiredTokens = false;
+    this.failures = [];
     this.notified = []; // what Google mailed to the guests: { event, sendUpdates, method, to }
     this.pageSize = 250; // the largest page the fake answers with, to exercise pagination
   }
+  /** The next `times` requests with this method are refused with `error`, a name of REFUSALS. */
+  fail({ method, times = 1, error }) { this.failures.push({ method, times, refusal: REFUSALS[error] }); }
   addCalendar(email, { id = email, summary = email, accessRole = 'owner', timeZone = 'Europe/Rome', ...rest } = {}) {
     if (!this.lists.has(email)) this.lists.set(email, []);
     this.lists.get(email).push({ kind: 'calendar#calendarListEntry', id, summary, accessRole, timeZone, selected: true, ...(id === email ? { primary: true } : {}), ...rest });
@@ -167,6 +177,8 @@ export class Calendars {
   }
 
   handle({ method, path, query, body, email, headers }) {
+    const failure = this.failures.find((one) => one.times > 0 && one.method === method);
+    if (failure) { failure.times--; fail(...failure.refusal); }
     const list = this.lists.get(email) ?? [];
     if (path === '/users/me/calendarList' && method === 'GET') return this.page(list, query, 'calendar#calendarList');
     if (path === '/freeBusy' && method === 'POST') {

@@ -204,6 +204,7 @@ const EXACT = new Map<string, string>([
   ['Delivery claim expired; verify the provider before sending again', "La presa in carico dell'invio è scaduta; verifica sul provider prima di inviare di nuovo."],
 
   // MCP settings
+  ['Unknown MCP profile; configure it in Settings', 'Profilo MCP sconosciuto: configuralo nelle Impostazioni.'],
   ['Existing Qamille profile permissions are preserved. Installation does not grant mail, calendar or AI access.', 'L’installazione mantiene i permessi del profilo Qamille scelto.'],
   ['Preparation is local; finish installation in the assistant app.', 'Completa l’importazione nell’app dell’assistente.'],
   ['Start a new Codex session and check that the Qamille tools are available.', 'Apri una nuova sessione Codex e verifica che gli strumenti Qamille siano disponibili.'],

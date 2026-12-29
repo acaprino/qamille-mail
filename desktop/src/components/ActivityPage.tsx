@@ -24,7 +24,7 @@ import {
   groupByDay,
   liveLabel,
 } from '../lib/activity-log';
-import { backendText, folderLabel, tr } from '../lib/i18n';
+import { failureText, folderLabel, tr } from '../lib/i18n';
 import { regionalLocale, regionalTimeZone } from '../lib/regional';
 import { useReactive, useStore } from '../lib/store';
 import { cn } from '../lib/utils';
@@ -34,7 +34,7 @@ export type ActivityPageProps = { activities: Activity[]; accounts: Account[] };
 
 /** Rows shown per request. One more is asked for: only with it is there something to load. */
 const PAGE = 100;
-const words = { tr, backendText };
+const words = { tr, backendText: failureText };
 const liveIcons: Record<Activity['kind'], string> = {
   sync: 'refresh',
   index: 'search',

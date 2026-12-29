@@ -68,7 +68,7 @@ import { appearancePreference, resolvedAppearance, saveAppearance, systemPrefers
 import { applyLook, saveLook, savedLook } from './theme/apply-look';
 import type { Look } from './theme/look';
 import { configureRegional, configureRegionalWording, regionalLocale, regionalTimeZone, rowDate } from './lib/regional';
-import { backendText, folderLabel, isItalian, setLanguageLocale, tr, useLanguage } from './lib/i18n';
+import { backendText, failureText, folderLabel, isItalian, setLanguageLocale, tr, useLanguage } from './lib/i18n';
 import { draftRecipients, personIndex, type PersonIndex } from './lib/people';
 import { ownAddresses, replyAllRecipients } from './lib/reply-all';
 import { installMailtoRouting, mailtoDraft, type MailtoFields } from './lib/mailto';
@@ -768,7 +768,7 @@ function MainWindow() {
       void refresh();
       return;
     }
-    if (event.kind === 'notice') return notify(backendText(event.text), false, [], noticeTopic(event.text));
+    if (event.kind === 'notice') return notify(failureText(event.text), false, [], noticeTopic(event.text));
     // The synchronization changed the mailboxes: take the snapshot again.
     if (event.kind === 'accounts-changed') return void refreshWorkspace();
     if (event.kind === 'rules-changed') return void s.rulesVersion++;
@@ -1362,7 +1362,7 @@ function MainWindow() {
         cursor,
       });
       if (!inScope()) return;
-      if (result.errors.length) notify(backendText(result.errors.join('\n')), true);
+      if (result.errors.length) notify(result.errors.map((error) => failureText(error)).join('\n'), true);
       if (result.local_only && result.notice) notify(backendText(result.notice));
       s.remoteQuery = activeQuery;
       s.remoteAccount = accountId;
@@ -1770,7 +1770,7 @@ function MainWindow() {
         );
       return result.errors.length === 0;
     } catch (e) {
-      s.manualSyncError = errorText(e);
+      s.manualSyncError = e instanceof Error ? e.message : String(e);
       return false;
     } finally {
       s.manualSyncing = false;
@@ -1956,12 +1956,13 @@ function MainWindow() {
   // changes or clears, so reconnecting does not stack obsolete sign-in errors over the form.
   // Dismissing an unchanged error leaves it dismissed and keeps the account diagnosis.
   const errors = syncErrorList();
-  const syncErrorText = errors.join('\n');
-  const alertText = syncAlert(s.workspace?.accounts ?? [], s.syncStatus, errors,
-    tr('Ricollega questa casella in Impostazioni → Account.', 'Reconnect this mail account in Settings → Accounts.'));
+  const syncErrorText = errors.map((error) => failureText(error)).join('\n');
+  const alertOf = (say?: (error: string) => string) => syncAlert(s.workspace?.accounts ?? [], s.syncStatus, errors,
+    tr('Ricollega questa casella in Impostazioni → Account.', 'Reconnect this mail account in Settings → Accounts.'), say);
+  const alertText = alertOf();
   useEffect(() => {
     if (!alertText) return;
-    return showNotice(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${backendText(alertText)}`, true, [], noticeTopic(alertText));
+    return showNotice(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${alertOf(failureText)}`, true, [], noticeTopic(alertText));
   }, [alertText]);
 
   // A message opened as shown-only stops being one when the view or the account changes.
@@ -2110,7 +2111,7 @@ function MainWindow() {
       });
       unsubscribers.push(
         installBackgroundNotices({
-          say: (text) => notify(backendText(text), true, [], noticeTopic(text)),
+          say: (text) => notify(failureText(text), true, [], noticeTopic(text)),
           failed: (error) => notify(errorText(error), true),
           listen,
           call,
@@ -2235,7 +2236,7 @@ function MainWindow() {
                   {update && <UpdateNotice update={update} onerror={(message) => notify(message, true)} />}
                   {syncFailed && (
                     <Cluster gap="sm" wrap={false}>
-                      <Text variant="strong" title={backendText(syncErrorText)}>
+                      <Text variant="strong" title={syncErrorText}>
                         {tr('Sincronizzazione non riuscita', 'Sync failed')}
                       </Text>
                       <Button variant="text" onClick={() => void sync()}>{tr('Riprova', 'Retry')}</Button>
@@ -2325,7 +2326,7 @@ function MainWindow() {
                     icon={<Icon name="refresh" size={18} />}
                     title={
                       errors.length
-                        ? `${tr('Premi per riprovare la sincronizzazione', 'Click to retry sync')}\n${backendText(syncErrorText)}`
+                        ? `${tr('Premi per riprovare la sincronizzazione', 'Click to retry sync')}\n${syncErrorText}`
                         : tr('Sincronizza posta', 'Sync mail')
                     }
                     disabled={syncingNow}

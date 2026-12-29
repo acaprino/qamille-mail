@@ -1,4 +1,4 @@
-import { backendText, tr } from './i18n';
+import { failureText, tr } from './i18n';
 import { noticeTopic } from './notice-topic';
 import type { ContactSyncReport } from './types';
 
@@ -8,12 +8,12 @@ export function contactSyncNotice({ books, writes }: ContactSyncReport, label: (
   const errors: string[] = [];
   for (const book of books) {
     if (!book.error || book.consent_required) continue;
-    issues.push(`${label(book.book)}: ${backendText(book.error)}`);
+    issues.push(`${label(book.book)}: ${failureText(book.error)}`);
     errors.push(book.error);
   }
   for (const write of writes) {
     if (write.ok) continue;
-    issues.push(`${label(write.book)}: ${write.error ? backendText(write.error) : tr('Scrittura non riuscita', 'Write failed')}`);
+    issues.push(`${label(write.book)}: ${write.error ? failureText(write.error) : tr('Scrittura non riuscita', 'Write failed')}`);
     errors.push(write.error ?? 'Write failed');
   }
   const needsConsent = books.some((book) => book.consent_required);

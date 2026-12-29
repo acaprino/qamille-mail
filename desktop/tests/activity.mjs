@@ -26,6 +26,8 @@ test('a reconnect alert names the mailbox and keeps the full diagnosis available
   ] };
   const errors = syncErrors(accounts, status, 'request failed');
   assert.equal(syncAlert(accounts, status, errors, 'Reconnect'), 'one@example.invalid: Reconnect\ntwo@example.invalid: offline\nrequest failed');
+  // The hint is already in the language of the interface: only the errors are translated.
+  assert.equal(syncAlert(accounts, status, errors, 'Reconnect', (error) => `[${error}]`), 'one@example.invalid: Reconnect\n[two@example.invalid: offline]\n[request failed]');
   assert.deepEqual(errors, [refused, 'two@example.invalid: offline', 'request failed']);
   assert.equal(syncAlert(accounts, status, [], 'Reconnect'), '');
 });

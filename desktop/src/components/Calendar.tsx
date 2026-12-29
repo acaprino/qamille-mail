@@ -1233,7 +1233,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
             id: 'retry',
             label: tr('Riprova', 'Try again'),
             icon: 'refresh',
-            description: group.error ? errorText(group.error.message) : tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.'),
+            description: group.error ? errorText(group.error) : tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.'),
             onSelect: () => void choices(),
           },
         ];
@@ -1279,7 +1279,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                 id: 'retry',
                 label: tr('Riprova', 'Try again'),
                 icon: 'refresh',
-                description: looseErrors.map((error) => errorText(error.message)).join(' · '),
+                description: looseErrors.map((error) => errorText(error)).join(' · '),
                 onSelect: () => void choices(),
               },
             ],

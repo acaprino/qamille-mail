@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { backendText } from './i18n';
+import { backendText, failureText } from './i18n';
 import { SIGN_IN_COMMANDS, VAULT_LOCKED_EVENT } from './vault';
 export const desktop = isTauri();
 export class CommandError extends Error {
@@ -19,11 +19,15 @@ export async function call<T>(command: string, args: Record<string, unknown> | U
       if (error.code === 'vault_locked' && SIGN_IN_COMMANDS.has(command)) window.dispatchEvent(new Event(VAULT_LOCKED_EVENT));
       throw error;
     }
-    throw new Error(String(e));
+    throw new CommandError(String(e));
   }
 }
 export function errorText(error: unknown): string {
-  return backendText(error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error));
+  if (!error || typeof error !== 'object' || !('message' in error)) return backendText(String(error));
+  const message = String(error.message);
+  // Only what comes from Rust has a code. An Error without one is a sentence of the interface, already in its language,
+  // and so are those of the preview.
+  return desktop && 'code' in error ? failureText(message, error.code ? String(error.code) : undefined) : backendText(message);
 }
 export function initials(name: string): string {
   return name

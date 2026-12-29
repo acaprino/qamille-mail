@@ -16,7 +16,7 @@ import {
   retrySeconds,
   visibleUndoActions,
 } from '../lib/undo-notices';
-import { backendText, tr } from '../lib/i18n';
+import { failureText, tr } from '../lib/i18n';
 import type { UndoAction } from '../lib/types';
 
 export type UndoStackProps = {
@@ -114,7 +114,7 @@ export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
 
 /** Several failed confirmations in one notice: how many, why, and one button to dismiss them all. */
 function FailedGroup({ actions, onDismissAll }: { actions: UndoAction[]; onDismissAll: () => void }) {
-  const why = actions[0]?.error ? backendText(actions[0].error) : null;
+  const why = actions[0]?.error ? failureText(actions[0].error) : null;
   return (
     <Item className="undo-notice failed" data-failed-group>
       <span className="undo-icon">
@@ -179,13 +179,13 @@ function Notice({
         {retrying ? (
           // One line: why the confirmation is waiting, and when it tries again.
           <p role="status">
-            {action.error ? `${backendText(action.error)} — ` : null}
+            {action.error ? `${failureText(action.error)} — ` : null}
             {seconds === null || seconds === 0
               ? tr('nuovo tentativo in corso…', 'retrying now…')
               : tr(`nuovo tentativo tra ${seconds}s`, `next attempt in ${seconds}s`)}
           </p>
         ) : action.error ? (
-          <p role="alert">{backendText(action.error)}</p>
+          <p role="alert">{failureText(action.error)}</p>
         ) : null}
       </div>
       {action.status === 'failed' ? (

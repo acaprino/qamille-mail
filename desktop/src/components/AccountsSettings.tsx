@@ -14,7 +14,7 @@ import Menu, { type MenuItem } from '../ui/Menu';
 import Note from '../ui/Note';
 import { accountHex } from '../lib/account-color';
 import { call, errorText } from '../lib/api';
-import { backendText, tr } from '../lib/i18n';
+import { failureText, tr } from '../lib/i18n';
 import type { MailSyncStatus } from '../lib/mail-sync';
 import { isPec } from '../lib/pec';
 import type { Account, MailboxConnection, Workspace } from '../lib/types';
@@ -177,7 +177,7 @@ export default function AccountsSettings({
   );
   const problems = (sync.status?.mailboxes ?? []).flatMap((box) => {
     const email = accounts.find((account) => account.id === box.account_id)?.email;
-    return box.problem && email ? [{ email, text: backendText(box.problem) }] : [];
+    return box.problem && email ? [{ email, text: failureText(box.problem) }] : [];
   });
   return (
     <>

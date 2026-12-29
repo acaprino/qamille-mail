@@ -8,10 +8,17 @@ const reason = (message) => `Tradotto: ${message}`;
 const said = (message, code) => readFailureText({ id: 1, message, code }, italian, reason);
 
 test('without a connection it asks to connect, in the words of the person and not of the transport', () => {
-  const offline = said('connection error: tcp connect error (os error 10061)');
-  assert.equal(offline.title, 'Connettiti per leggere il messaggio');
-  assert.doesNotMatch(offline.text, /os error|Tradotto/);
-  assert.equal(offline.retry, true);
+  // Gmail, an IMAP mailbox, and the renewal of the Google sign-in, the first to fail when Qamille starts without a network.
+  for (const message of [
+    'connection error: tcp connect error (os error 10061)',
+    'IMAP connect: failed to lookup address (os error 11001)',
+    "Couldn't reach Google: io: failed to lookup address (os error 11001)",
+  ]) {
+    const offline = said(message);
+    assert.equal(offline.title, 'Connettiti per leggere il messaggio', message);
+    assert.doesNotMatch(offline.text, /os error|Tradotto/);
+    assert.equal(offline.retry, true);
+  }
 });
 
 test('a message that is gone is not asked for again', () => {

@@ -9,8 +9,8 @@ export interface ReadFailure {
 
 /** What the reader says in place of the message, and whether trying again can help. */
 export function readFailureText({ message, code }: ReadFailure, tr: Tr, reason: (message: string) => string) {
-  // The backend begins with this whenever no connection opened: no network, or a firewall or an antivirus that blocks it.
-  if (message.startsWith('connection error: '))
+  // The backend begins with these whenever no connection opened (no network, a firewall or an antivirus that blocks it): Gmail, IMAP, and the renewal of the Google sign-in.
+  if (/^(?:connection error|IMAP connect|Couldn't reach Google): /.test(message))
     return {
       title: tr('Connettiti per leggere il messaggio', 'Connect to read the message'),
       text: tr(

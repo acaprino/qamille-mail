@@ -37,9 +37,12 @@ assert.equal(item({ title: 'Zero', start: at('2026-12-07T09:00'), end: at('2026-
 out = item({ title: '', start: at('2026-12-07T09:00'), end: at('2026-12-07T10:00'), location: '' });
 assert.deepEqual([out.title, out.meta], ['(No title)', undefined]);
 
-// An invitation says its answer before the place; a declined one is struck through.
-out = scheduleItem({ ...standup, rsvp: 'Declined' }, 'k', '#297abc', '(No title)', wall, 'Declined');
-assert.deepEqual([out.meta, out.done], ['Declined · Room 2', true]);
+// The answer to an invitation has a field of its own, which Schedule says in words: the place stays alone in `meta`.
+const invited = (answer, rsvp) => scheduleItem({ ...standup, rsvp }, 'k', '#297abc', '(No title)', wall, answer);
+assert.deepEqual(['needsAction', 'tentative', 'declined', 'accepted', undefined].map((answer) => invited(answer).response), ['pending', 'tentative', 'declined', undefined, undefined]);
+// A declined one is struck through.
+out = invited('declined', 'Declined');
+assert.deepEqual([out.meta, out.done], ['Room 2', true]);
 assert.equal(item(standup).done, false);
 
 console.log('PASS calendar events in the shape of Sigrid’s Schedule');

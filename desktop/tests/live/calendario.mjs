@@ -611,21 +611,27 @@ export default [
   }],
   ['Un invito si legge soltanto, e si risponde con Sì, Forse e No', async (app) => {
     const guests = [{ email: FRIEND, organizer: true, responseStatus: 'accepted' }, { email: ME, self: true, responseStatus: 'needsAction' }];
-    app.google.calendars.put(ME, event('Invito di Bruno', 2, '13:00', '14:00', { attendees: guests }), FRIEND);
+    app.google.calendars.put(ME, event('Invito di Bruno', 2, '13:00', '13:30', { attendees: guests }), FRIEND);
     await day(app, 2);
-    await shown(app, 'Invito di Bruno').filter({ hasText: 'Da confermare' }).waitFor();
+    // Half an hour has no room for the word in a week or a month: its mark is seen, and the word is still in the text.
+    const says = (word) => shown(app, 'Invito di Bruno').filter({ hasText: word }).locator('[data-slot="schedule-event-response"]').waitFor();
+    for (const [view, id] of [['Mese', 'month'], ['Settimana', 'week'], ['Giorno', 'day']]) {
+      await app.button(view).click();
+      await app.page.locator(`[data-slot="schedule"][data-view="${id}"]`).waitFor();
+      await says('Da confermare');
+    }
     await openEvent(app, 'Invito di Bruno');
     await sheet(app).getByText(`Organizzato da ${FRIEND}`).waitFor();
     assert.ok(await title(app).isDisabled(), 'the title belongs to the organiser');
     assert.equal(await app.button('Salva', sheet(app)).count(), 0);
-    for (const [name, answer] of [['Sì', 'accepted'], ['Forse', 'tentative'], ['No', 'declined']]) {
+    for (const [name, answer, word] of [['Sì', 'accepted'], ['Forse', 'tentative', 'Forse'], ['No', 'declined', 'Rifiutato']]) {
       const choice = app.button(name, sheet(app).getByRole('group', { name: 'Risposta all’invito' }));
       await choice.click();
       const answered = await onGoogle(app, 'Invito di Bruno', (e) => e.attendees[1].responseStatus === answer);
       assert.equal(answered.attendees[0].responseStatus, 'accepted');
       await until(`«${name}» is the answer shown`, async () => (await choice.getAttribute('aria-pressed')) === 'true');
+      if (word) await says(word);
     }
-    await shown(app, 'Invito di Bruno').filter({ hasText: 'Rifiutato' }).waitFor();
   }],
   ['Una riunione di Teams ha «Partecipa», e le note scritte sul sito si leggono senza codice', async (app) => {
     const notes = '<b>Portare</b> il contratto<br>e la penna';

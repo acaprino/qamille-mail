@@ -58,6 +58,19 @@ Già a posto grazie a Tauri/wry, da non riattivare: barra di stato dei link
 (`SetIsStatusBarEnabled(false)`), zoom del browser con Ctrl+rotella e pizzico (`zoomHotkeysEnabled`
 falso di default: lo zoom è quello dell'app, regola 8), gesti indietro/avanti del touchpad.
 
+## Memoria della finestra principale (regola 26)
+
+Dopo 60 secondi senza interazioni, anche se la finestra è in primo piano,
+`src/lib/window-idle.ts` chiede a WebView2 di ridurre la RAM usata. La pagina continua
+a disegnare e a eseguire gli script. Il primo input o il ritorno del focus ripristina
+la modalità normale. Contano anche i tasti e lo scorrimento dentro un messaggio HTML.
+Quando la finestra è nascosta o ridotta a icona decide il codice nativo.
+
+`window_idle` in `native_feel.rs` rilegge il livello richiesto a WebView2.
+Quanto si libera dipende dal sistema. In `tests/live/lento.mjs` la release misura
+separatamente RAM privata e memoria impegnata prima e dopo il cambio di livello,
+con la stessa finestra aperta, e cronometra la riapertura della ricerca con Ctrl+K.
+
 ## Checklist per chi modifica
 
 **Nuovo pannello con testo da copiare** (dettaglio, risposta, trascrizione, errore):

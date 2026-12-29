@@ -5,6 +5,7 @@
 import { call, desktop } from './api';
 import type { Appearance } from './appearance';
 import type { ZoomKey } from './shortcut-guard';
+import { watchWindowIdle } from './window-idle';
 
 /** A right-click on a drag region (the title bar, the sidebar heading) is a right-click on a
  *  title bar: the Windows system menu, not WebView2's (empty) context menu. */
@@ -23,9 +24,11 @@ export function installWindowShell(): () => void {
   };
   // The Windows text size can change while the app is in the background.
   const onFocus = () => void zoomWindow(null);
+  const stopIdle = watchWindowIdle(window, (idle) => call<void>('window_idle', { idle }));
   window.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('focus', onFocus);
   return () => {
+    stopIdle();
     window.removeEventListener('contextmenu', onContextMenu);
     window.removeEventListener('focus', onFocus);
   };

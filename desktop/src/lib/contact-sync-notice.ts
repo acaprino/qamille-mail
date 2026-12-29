@@ -1,14 +1,20 @@
 import { backendText, tr } from './i18n';
+import { noticeTopic } from './notice-topic';
 import type { ContactSyncReport } from './types';
 
 /** Reading a book and writing pending changes can fail independently. */
 export function contactSyncNotice({ books, writes }: ContactSyncReport, label: (id: string) => string) {
   const issues: string[] = [];
+  const errors: string[] = [];
   for (const book of books) {
-    if (book.error && !book.consent_required) issues.push(`${label(book.book)}: ${backendText(book.error)}`);
+    if (!book.error || book.consent_required) continue;
+    issues.push(`${label(book.book)}: ${backendText(book.error)}`);
+    errors.push(book.error);
   }
   for (const write of writes) {
-    if (!write.ok) issues.push(`${label(write.book)}: ${write.error ? backendText(write.error) : tr('Scrittura non riuscita', 'Write failed')}`);
+    if (write.ok) continue;
+    issues.push(`${label(write.book)}: ${write.error ? backendText(write.error) : tr('Scrittura non riuscita', 'Write failed')}`);
+    errors.push(write.error ?? 'Write failed');
   }
   const needsConsent = books.some((book) => book.consent_required);
   const updated = books.some((book) => !book.skipped && !book.error && !book.consent_required) || writes.some((write) => write.ok);
@@ -18,7 +24,12 @@ export function contactSyncNotice({ books, writes }: ContactSyncReport, label: (
     const title = updated
       ? tr('Aggiornamento parziale.', 'Partial update.')
       : tr('Rubriche non aggiornate.', 'Address books not updated.');
-    return { text: [title, ...issues].join(' '), error, consentTitle: needsConsent && !error ? title : '' };
+    return {
+      text: [title, ...issues].join(' '),
+      error,
+      consentTitle: needsConsent && !error ? title : '',
+      topic: updated || needsConsent ? undefined : noticeTopic(errors.join('\n')),
+    };
   }
   return {
     text: updated
@@ -26,5 +37,6 @@ export function contactSyncNotice({ books, writes }: ContactSyncReport, label: (
       : tr('Nessuna rubrica da aggiornare', 'No address books to update'),
     error: false,
     consentTitle: '',
+    topic: undefined,
   };
 }

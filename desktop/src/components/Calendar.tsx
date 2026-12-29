@@ -35,6 +35,7 @@ import {
   type VisibleCalendarEvent,
 } from '../lib/calendar';
 import { LoadGate } from '../lib/load-gate';
+import { noticeTopic, type NoticeTopic } from '../lib/notice-topic';
 import {
   calendarFormChanges,
   calendarTimeChanges,
@@ -68,7 +69,7 @@ import type { NoticeAction } from '../ui/Toaster';
 
 export type CalendarProps = {
   active?: boolean;
-  notify: (message: string, error?: boolean, actions?: NoticeAction[]) => (() => void) | undefined;
+  notify: (message: string, error?: boolean, actions?: NoticeAction[], topic?: NoticeTopic) => (() => void) | undefined;
   openSettings?: () => void;
   resume?: () => void;
 };
@@ -160,6 +161,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   const dismissResult = useRef<(() => void) | undefined>(undefined);
   notifyRef.current = notify;
   const say = (message: string, error?: boolean, actions?: NoticeAction[]) => notifyRef.current(message, error, actions);
+  /** What Google answered to a reading: when it cannot be reached, one notice says it for the mail and the contacts too. */
+  const sayFailure = (error: unknown) => notifyRef.current(errorText(error), true, [], noticeTopic(error));
   const activeRef = useRef(active);
   activeRef.current = active;
 
@@ -689,7 +692,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       if (!cached && !quiet && errors.length) say([...new Set(errors)].join('\n'), true);
       if (!cached && !errors.length && !s.stale && sources.length === 1 && sources[0].provider_id !== 'local') s.syncedAt = Date.now() / 1000;
     } catch (e) {
-      if (!cached && !quiet) say(errorText(e), true);
+      if (!cached && !quiet) sayFailure(e);
     }
   }
   async function choices() {
@@ -708,7 +711,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     } catch (e) {
       if (request !== choicesRequest.current) return;
       s.calendarsFailed = true;
-      say(errorText(e), true);
+      sayFailure(e);
     } finally {
       if (request === choicesRequest.current) s.calendarsLoaded = true;
     }
@@ -725,19 +728,20 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       const checkAccess = tr('Verifica l’accesso a Google Calendar.', 'Check access to Google Calendar.');
       if (failure || !own.length) {
         const needsAccess = ACCESS_CODES.includes(errorCode(failure));
-        say(failure && !needsAccess ? errorText(failure.message) : checkAccess, true);
+        if (failure && !needsAccess) sayFailure(failure);
+        else say(checkAccess, true);
         return;
       }
       void syncGoogleCalendars(own).then(({ synced, errors }) => {
         if (result.request !== choicesRequest.current) return;
-        if (errors.length) say(errorText(errors[0]), true);
+        if (errors.length) sayFailure(errors[0]);
         else if (synced !== own.length) say(checkAccess, true);
         else say(tr('Google Calendar collegato', 'Google Calendar connected'));
         if (synced) void load(true);
       });
     } catch (e) {
       // The person stopped it from the row: nothing went wrong.
-      if (!s.connectCancelled) say(errorText(e), true);
+      if (!s.connectCancelled) sayFailure(e);
     } finally {
       s.connectingId = null;
       s.connectCancelled = false;
@@ -766,13 +770,13 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     try {
       const result = await syncGoogleCalendars(shown);
       if (result.synced) s.syncedAt = Date.now() / 1000;
-      if (result.errors.length) say(errorText(result.errors[0]), true);
+      if (result.errors.length) sayFailure(result.errors[0]);
       // One that did not sync may have lost Google's permission, and one that had lost it may have it again: its row says so.
       const regained = shown.some((c) => c.provider_id !== 'local' && s.calendarErrors.some((e) => e.account_id === c.account_id));
       if (regained || result.synced < shown.filter((c) => c.provider_id !== 'local').length) await choices();
       await load();
     } catch (e) {
-      say(errorText(e), true);
+      sayFailure(e);
     } finally {
       s.syncing = false;
     }

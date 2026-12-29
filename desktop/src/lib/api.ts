@@ -23,7 +23,7 @@ export async function call<T>(command: string, args: Record<string, unknown> | U
   }
 }
 export function errorText(error: unknown): string {
-  return backendText(error instanceof Error ? error.message : String(error));
+  return backendText(error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error));
 }
 export function initials(name: string): string {
   return name

@@ -54,6 +54,7 @@ import { paintWindowBackground } from './lib/native-window';
 import { installWindowShell, windowAppearance, zoomWindow } from './lib/window-shell';
 import { installNotificationOpen } from './lib/notification-open';
 import { installBackgroundNotices } from './lib/background-notices';
+import { noticeTopic, type NoticeTopic } from './lib/notice-topic';
 import Icon from './ui/Icon';
 import Avatar, { AvatarGroup } from './ui/Avatar';
 import UndoStack from './components/UndoStack';
@@ -443,8 +444,8 @@ function MainWindow() {
   }
   // Another message is being read while the reader still shows the previous one.
   const openingOther = () => s.openingId !== null && s.openingId !== s.selected?.id;
-  function notify(message: string, error = false, actions: NoticeAction[] = []) {
-    showNotice(message, error, actions);
+  function notify(message: string, error = false, actions: NoticeAction[] = [], topic?: NoticeTopic) {
+    showNotice(message, error, actions, topic);
   }
   async function printEmails(ids: number[], thread = false) {
     if (s.outputBusy) return;
@@ -767,7 +768,7 @@ function MainWindow() {
       void refresh();
       return;
     }
-    if (event.kind === 'notice') return notify(backendText(event.text));
+    if (event.kind === 'notice') return notify(backendText(event.text), false, [], noticeTopic(event.text));
     // The synchronization changed the mailboxes: take the snapshot again.
     if (event.kind === 'accounts-changed') return void refreshWorkspace();
     if (event.kind === 'rules-changed') return void s.rulesVersion++;
@@ -1960,7 +1961,7 @@ function MainWindow() {
     tr('Ricollega questa casella in Impostazioni → Account.', 'Reconnect this mail account in Settings → Accounts.'));
   useEffect(() => {
     if (!alertText) return;
-    return showNotice(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${backendText(alertText)}`, true);
+    return showNotice(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${backendText(alertText)}`, true, [], noticeTopic(alertText));
   }, [alertText]);
 
   // A message opened as shown-only stops being one when the view or the account changes.
@@ -2109,7 +2110,7 @@ function MainWindow() {
       });
       unsubscribers.push(
         installBackgroundNotices({
-          say: (text) => notify(backendText(text), true),
+          say: (text) => notify(backendText(text), true, [], noticeTopic(text)),
           failed: (error) => notify(errorText(error), true),
           listen,
           call,
@@ -2122,7 +2123,7 @@ function MainWindow() {
     const syncCalendars = () =>
       void syncGoogleCalendars().then(({ errors }) => {
         const message = errors.length ? errorText(errors[0]) : '';
-        if (message && message !== lastCalendarNotice) notify(message, true);
+        if (message && message !== lastCalendarNotice) notify(message, true, [], noticeTopic(errors[0]));
         lastCalendarNotice = message;
       });
     const calendarSync = desktop ? window.setInterval(syncCalendars, 5 * 60_000) : 0;

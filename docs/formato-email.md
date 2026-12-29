@@ -61,6 +61,11 @@ passa al modulo solo il nome finale e i byte di ogni allegato, nell'ordine scelt
 | Salvataggio della bozza Gmail | Nell'intestazione `Bcc` | Incorporate e modificabili | `X-Qamille-Draft-Id` se presente |
 | Invio Gmail con `messages.send` o `drafts.send` | Nell'intestazione `Bcc` richiesta dal servizio | Riferimenti `cid:` come per SMTP | Assente |
 
+Un messaggio allegato (`.eml`) parte come `message/rfc822`, con i suoi byte e la codifica che hanno già: `7bit`, oppure
+`8bit` e `binary` quando passa dalla Gmail API, che smonta un `.eml` spedito come file generico
+([osservazione](provider/gmail.md#invio-e-caricamento)). Con SMTP e PEC un messaggio che non è `7bit` parte come
+`application/octet-stream`, perché il server può rifiutare gli altri byte.
+
 La libreria [lettre 0.11.26](https://docs.rs/lettre/0.11.26/lettre/message/struct.MessageBuilder.html#method.keep_bcc)
 costruisce le intestazioni anche quando l'API riceve i Ccn. Le bozze delle edizioni precedenti
 si riconoscono ancora dai due vecchi nomi dell'intestazione. Il codice rifiuta una chiave di

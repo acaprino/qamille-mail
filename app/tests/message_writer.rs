@@ -189,6 +189,36 @@ fn seven_bit_messages_are_nested_and_binary_eml_is_preserved_as_a_file() {
 }
 
 #[test]
+fn an_attached_message_stays_a_message_with_long_lines_and_through_the_gmail_api_with_any_bytes() {
+    let root = Folder::new();
+    let line = |count: usize| format!("Subject: Rapporto\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n", "Q".repeat(count));
+    let files: [(&str, Vec<u8>); 6] = [
+        ("base64.eml", line(76).into()),
+        ("limite.eml", line(998).into()),
+        ("accenti.eml", "Subject: Rapporto\r\n\r\nPerché è così\r\n".into()),
+        ("lunga.eml", line(999).into()),
+        ("unix.eml", "Subject: Rapporto\n\nTesto\n".into()),
+        ("nullo.eml", b"Subject: Rapporto\r\n\r\n\xff\0\r\n".to_vec()),
+    ];
+    let mut out = letter();
+    out.attachments = files.iter().map(|(name, bytes)| root.put(name, bytes)).collect();
+    let account = sender();
+    let kinds = |raw: &[u8]| {
+        let message = Message::parse(raw).unwrap();
+        let kept: Vec<_> = message.files().map(|file| (file.name(), file.bytes().into_owned())).collect();
+        assert_eq!(kept, files.iter().map(|(name, bytes)| (name.to_string(), bytes.clone())).collect::<Vec<_>>());
+        message.files().map(|file| file.mime()).collect::<Vec<_>>()
+    };
+    let (message, file) = ("message/rfc822", "application/octet-stream");
+    for raw in [mail::build_message(&account, "Ada", &out), mail::build_delivery(&account, "Ada", &out)] {
+        assert_eq!(kinds(&raw.unwrap().formatted()), [message, message, file, file, file, file]);
+    }
+    for raw in [mail::cloud_draft(&account, "Ada", &out, "draft-1"), mail::cloud_delivery(&account, "Ada", &out)] {
+        assert_eq!(kinds(&raw.unwrap()), [message; 6]);
+    }
+}
+
+#[test]
 fn local_export_preserves_date_and_declared_type_and_refuses_a_missing_payload() {
     let email = Email {
         from_addr: sender().email,

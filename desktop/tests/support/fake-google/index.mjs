@@ -152,7 +152,7 @@ export class FakeGoogle {
   passwordOf(email) { return this.passwords.get(email?.toLowerCase()); }
 
   /** Keeps the sender's copy and puts the message in the inbox of every recipient who lives here. */
-  deliver(sender, raw, recipients) {
+  deliver(sender, raw, recipients, received = raw) {
     const mime = parseMime(raw);
     const box = this.mailbox(sender);
     if (box.certified) return certify(this, sender, raw, recipients);
@@ -161,7 +161,7 @@ export class FakeGoogle {
     const sent = same ?? box.add(raw, { date, labels: recipients.includes(sender) ? ['\\Sent', '\\Inbox'] : ['\\Sent'], flags: recipients.includes(sender) ? [] : ['\\Seen'] });
     const parent = box.messages.find((m) => m !== sent && mime.get('in-reply-to') && m.mime.get('message-id') === mime.get('in-reply-to'));
     parent?.flags.add('\\Answered');
-    for (const email of new Set(recipients)) if (email !== sender) this.mailbox(email)?.add(raw, { date });
+    for (const email of new Set(recipients)) if (email !== sender) this.mailbox(email)?.add(received, { date });
     return sent;
   }
 

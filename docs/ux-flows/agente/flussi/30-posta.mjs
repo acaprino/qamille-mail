@@ -754,7 +754,7 @@ flowchart TD
     ],
     variants: [
       'Palette dei comandi: «Sincronizza posta» (assente mentre una sincronizzazione è in corso, come è spento il pulsante della barra del titolo).',
-      'Se fallisce: un avviso per ogni errore diverso, la striscia di stato sotto la barra del titolo con «Riprova» e la cronologia per consultare i dettagli disponibili.',
+      'Se fallisce: un solo avviso, con ogni casella e il suo motivo, la striscia di stato sotto la barra del titolo con «Riprova» e la cronologia per consultare i dettagli disponibili.',
     ],
     sources: ['desktop/src/App.tsx', 'desktop/src/lib/mail-sync.ts', 'desktop/src/components/ActivityCenter.tsx'],
   },

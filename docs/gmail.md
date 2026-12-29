@@ -100,9 +100,9 @@ copie prima di procedere. Quando Gmail accetta l'invio, la copia compare in Invi
 Se la connessione non si apre, perché manca la rete o perché un firewall o una VPN
 la bloccano, il messaggio resta in coda e parte da solo quando torna.
 
-Un messaggio che scrivi al tuo stesso indirizzo è uno solo e compare sia in Posta
-in arrivo sia in Inviati. **Archivia** lo toglie da Posta in arrivo e lo lascia in
-Inviati. Il cestino lo toglie da entrambe.
+In una casella migrata un messaggio che scrivi al tuo stesso indirizzo è uno solo e
+compare sia in Posta in arrivo sia in Inviati. **Archivia** lo toglie da Posta in
+arrivo e lo lascia in Inviati. Il cestino lo toglie da entrambe.
 
 Se vedi **Invio da verificare**, la connessione potrebbe essersi interrotta dopo
 che Gmail ha accettato il messaggio. Controlla Inviati e lascia che Qamille

@@ -425,6 +425,50 @@ fn a_search_that_stops_halfway_keeps_what_came_and_goes_on_from_there() {
 }
 
 #[test]
+fn a_downloaded_message_opens_as_it_was_written_without_its_server() {
+    let bench = Bench::new();
+    let mut account = over_api(bench.person("alba", &["modify"]));
+    account.storage_policy.keep_all_offline = true;
+    let html = "<p>Il listino di <b>gennaio</b>.</p><img src=\"cid:logo\">";
+    arrive(&account, "Listino", json!({
+        "html": html,
+        "body": "Il listino di gennaio.",
+        "pictures": [{"id": "logo", "name": "logo.gif", "type": "image/gif", "bytes": "GIF89a il logo"}],
+        "files": [{"name": "prezzi.txt", "type": "text/plain", "bytes": "Dieci euro"}],
+    }));
+    arrive(&account, "Nota", json!({"body": "Solo testo."}));
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    app.finish(&bench, &account);
+    while app.mail.backfill(account.id).unwrap() {}
+    let id = app.row(&account, "Listino").id;
+    drop(app);
+
+    let app = App::new(&bench, &[&account]);
+    let opens = || {
+        bench.requests();
+        let read = app.mail.read(id).unwrap();
+        assert_eq!((read.body_html.as_str(), read.attachments.len()), (html, 2));
+        let picture = app.mail.pictures(id, None, &["logo".into()]).unwrap().remove(0);
+        assert_eq!(picture.src.unwrap(), "data:image/gif;base64,R0lGODlhIGlsIGxvZ28=");
+        assert_eq!(app.mail.selection(&[id]).unwrap()[0].body_html, html, "what is printed");
+        assert_eq!(asked(&bench), [""; 0], "Gmail was asked for nothing");
+    };
+    opens();
+    assert_eq!(app.row(&account, "Nota").page.unwrap().path, None, "a message without HTML has nothing more to keep");
+
+    // One downloaded before the pages were kept.
+    app.change(|store| {
+        store.email_mut(id).unwrap().page = None;
+        store.accounts.iter_mut().find(|own| own.id == account.id).unwrap().offline_sync_complete = false;
+    });
+    while app.mail.backfill(account.id).unwrap() {}
+    assert_eq!(asked(&bench), ["messages.get raw"], "that one alone");
+    assert!(app.account(&account).offline_sync_complete);
+    opens();
+}
+
+#[test]
 fn the_offline_copy_goes_on_from_the_message_it_stopped_at() {
     let bench = Bench::new();
     let mut account = over_api(bench.person("alba", &["modify"]));

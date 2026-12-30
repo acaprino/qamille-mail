@@ -118,6 +118,11 @@ fn cached_content_ready(email: &Email) -> bool {
         })
 }
 
+/// Whether the offline copy has nothing more to ask for. One made before the pages were kept is downloaded once more.
+fn offline_copy_ready(email: &Email) -> bool {
+    cached_content_ready(email) && email.page.is_some()
+}
+
 fn file_name(common: &syntax::BodyContentCommon<'_>) -> Option<String> {
     let disposition = common.disposition.as_ref().and_then(|d| d.params.as_deref());
     if common.ty.params.is_none() && disposition.is_none() {
@@ -344,7 +349,7 @@ fn fetch_policy_extended<T: Read + Write>(
                     }
                     let mut missing_content = offline
                         && known.as_ref().is_none_or(|old| {
-                            !cached_content_ready(old) || !confirmed_location(old, &email)
+                            !offline_copy_ready(old) || !confirmed_location(old, &email)
                         });
                     let new_metadata = if known.is_none() {
                         serde_json::to_vec_pretty(&email)
@@ -435,11 +440,12 @@ fn fetch_policy_extended<T: Read + Write>(
                                     }
                                     let verified_copy = request.known.select(
                                         Some(account.id), Which::Same(&preview), Parts::Whole,
-                                        |old| old.remote_content_hash == preview.remote_content_hash && cached_content_ready(old),
+                                        |old| old.remote_content_hash == preview.remote_content_hash && offline_copy_ready(old),
                                     ).map_err(|error| error.0)?;
                                     if let Some(previous) = verified_copy.first() {
                                         preview.body = previous.body.clone();
                                         preview.attachments = previous.attachments.clone();
+                                        preview.page = previous.page.clone();
                                         preview.remote_locations =
                                             previous.remote_locations.clone();
                                         add_location(&mut preview, previous);
@@ -479,7 +485,7 @@ fn fetch_policy_extended<T: Read + Write>(
                                                 loaded.date = email.date;
                                                 loaded.date_missing = email.date_missing;
                                             }
-                                            missing_content = !cached_content_ready(&loaded);
+                                            missing_content = !offline_copy_ready(&loaded);
                                             remaining = remaining.saturating_sub(growth);
                                             pass_remaining =
                                                 pass_remaining.saturating_sub(raw.len() as u64);

@@ -551,7 +551,8 @@ impl MailService {
     fn download_next(&self, source: &dyn MailboxSource, account: &Account, seen: &Store) -> AppResult<bool> {
         let mut left: Vec<(i64, u64)> = Vec::new();
         seen.emails.glances(Some(account.id), |row| {
-            if row.has(mark::REMOTE_ONLY) && row.global_id.is_some() {
+            // One downloaded before the pages were kept is downloaded once more (`Email::page`).
+            if (row.has(mark::REMOTE_ONLY) || !row.has(mark::PAGE)) && row.global_id.is_some() {
                 left.push((row.date, row.id));
             }
         })?;
@@ -580,12 +581,12 @@ impl MailService {
                 break;
             }
         }
-        let paths: Vec<String> = came.iter().flat_map(|email| &email.attachments).filter_map(|file| file.path.clone()).collect();
+        let paths: Vec<String> = came.iter().flat_map(Email::saved_files).map(|(path, _)| path.clone()).collect();
         let whole = asked == 0;
         let any = !came.is_empty();
         let written = self.write_mailbox(account, seen, |writing| {
             for email in &came {
-                if let Some(row) = writing.store.emails.by_id_mut(email.id).filter(|row| row.remote_only && !row.remote_deleted) {
+                if let Some(row) = writing.store.emails.by_id_mut(email.id).filter(|row| (row.remote_only || row.page.is_none()) && !row.remote_deleted) {
                     sync_merge::keep(row, email);
                     writing.touched.push(email.id);
                 }

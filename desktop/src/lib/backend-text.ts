@@ -728,6 +728,8 @@ const EXACT = new Map<string, string>([
   ["Offline copy is partial: the account's local storage limit has been reached.", "La copia offline è parziale: è stato raggiunto il limite dell'archivio locale dell'account."],
   ['Gmail did not return a complete message', 'Gmail non ha restituito un messaggio completo.'],
   ['Gmail message could not be read', 'Impossibile leggere il messaggio di Gmail.'],
+  ['The downloaded message could not be read', 'Impossibile leggere il messaggio scaricato su questo computer.'],
+  ['The downloaded message could not be saved on this computer', 'Impossibile salvare su questo computer il messaggio scaricato.'],
   ['Offline copy is partial: a message exceeds the 64 MiB download safety limit. Its content remains available online.', 'La copia offline è parziale: un messaggio supera il limite di sicurezza di 64 MiB per il download. Il contenuto resta disponibile online.'],
   ["Offline copy is partial: increase this account's storage limit to continue.", "La copia offline è parziale: aumenta il limite di archiviazione di questo account per continuare."],
   ['Offline copy is still being prepared. The next sync continues downloading missing content.', 'La copia offline è ancora in preparazione. La prossima sincronizzazione continuerà a scaricare i contenuti mancanti.'],

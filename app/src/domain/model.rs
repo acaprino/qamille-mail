@@ -125,7 +125,7 @@ pub struct Email {
     pub subject: String,
     pub body: String,
     /// Original HTML alternative, kept only in memory for the reader.
-    /// The offline repository strips it before writing.
+    /// The offline repository strips it before writing: a downloaded message has it in its `page`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub body_html: String,
     /// Headers and local task state remain when offline content is evicted.
@@ -163,6 +163,11 @@ pub struct Email {
     /// SQLite remembers these ids separately until a listing or a download settles the question.
     #[serde(skip)]
     pub attachments_unknown: bool,
+    /// The file a downloaded message opens with: the message as it was written, without the bytes of its files, which
+    /// are in `attachments` in the same order. One with no path belongs to a message without HTML, which has nothing
+    /// more to keep; `None` says that nobody looked. SQLite keeps it beside the files.
+    #[serde(skip)]
+    pub page: Option<Attachment>,
     #[serde(default)]
     pub classified: bool,
     /// When a snoozed mail came back: it then sorts as of that moment (inboxOrSnoozeDate, 0x181cdf410).
@@ -194,6 +199,14 @@ pub struct RemoteLocation {
 }
 
 impl Email {
+    /// What the message has on this computer, its page included: each path with the size of the file.
+    pub fn saved_files(&self) -> impl Iterator<Item = (&String, u64)> {
+        self.attachments.iter().chain(&self.page).filter_map(|file| Some((file.path.as_ref()?, file.size)))
+    }
+    /// Its files, and its page.
+    pub fn files_mut(&mut self) -> impl Iterator<Item = &mut Attachment> {
+        self.attachments.iter_mut().chain(&mut self.page)
+    }
     pub fn reply_recipients(&self) -> &[String] {
         if self.reply_to_addresses.is_empty() { std::slice::from_ref(&self.from_addr) } else { &self.reply_to_addresses }
     }
@@ -857,7 +870,7 @@ impl Store {
             other => !other.draft_id().is_some_and(|draft| draft_ids.contains(&draft)),
         });
         let retired = removed.iter()
-            .flat_map(|e| e.attachments.iter().filter_map(|file| file.path.as_ref()))
+            .flat_map(|e| e.saved_files().map(|(path, _)| path))
             .chain(self.drafts.iter().filter(|d| d.account_id == id).flat_map(|d| d.attachments.iter()));
         self.cache_removals.extend(retired.cloned());
         self.accounts.retain(|a| a.id != id);

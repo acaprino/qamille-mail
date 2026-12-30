@@ -55,6 +55,15 @@ gestore e messaggio contenuto. Se la fonte manca, l'eventuale esportazione di
 una copia ricostruita è un comando distinto. La pulizia dei link, il blocco
 delle immagini e la decodifica per il lettore lasciano il sorgente intatto.
 
+## Conservare un messaggio scaricato
+
+Di un messaggio scaricato restano sul computer i file e la pagina (`Email::page`):
+il messaggio com'è stato scritto, senza i byte dei suoi file. Da lì il lettore e la
+stampa riprendono l'HTML e le immagini `cid:` senza chiedere nulla al server
+(`app/src/infrastructure/saved_page.rs`). Se senza i file il messaggio si leggesse in
+un altro modo, la pagina lo conserva intero. Un messaggio senza HTML non ne ha bisogno.
+In SQLite la pagina sta fra gli allegati, prima di loro (`position` -1).
+
 ## Scrivere un messaggio
 
 Prima di accodare un invio dal desktop, Qamille controlla la revisione salvata

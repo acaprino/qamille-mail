@@ -84,6 +84,40 @@ fn a_cid_picture_has_the_same_name_and_contents_for_display_forwarding_and_index
 }
 
 #[test]
+fn the_page_of_a_downloaded_message_reads_like_the_whole_one_without_its_files() {
+    let whole = concat!(
+        "From: Ada <ada@example.invalid>\r\nSubject: Listino\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=a\r\n\r\n",
+        "--a\r\nContent-Type: multipart/related; boundary=b\r\n\r\n",
+        "--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Il <b>listino</b>.</p><img src=\"cid:logo\">\r\n",
+        "--b\r\nContent-Type: image/gif\r\nContent-ID: <logo>\r\nContent-Disposition: inline; filename=logo.gif\r\n",
+        "Content-Transfer-Encoding: base64\r\n\r\nR0lGODlhIGlsIGxvZ28=\r\n--b--\r\n",
+        "--a\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=prezzi.txt\r\n\r\nDieci euro\r\n",
+        "--a\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment; filename=ordine.eml\r\n\r\n",
+        "From: Carla <carla@example.invalid>\r\nSubject: Ordine\r\nContent-Type: text/plain\r\n\r\nVenti pezzi.\r\n--a--\r\n",
+    );
+    let dir = Scratch::new("page");
+    let files = |email: &Email| email.attachments.iter().map(|file| (file.name.clone(), file.mime.clone())).collect::<Vec<_>>();
+    // Its page, `None` for a message without HTML.
+    let page = |raw: &[u8]| -> Option<String> {
+        let saved = mail::parse_message(raw, 7, 2, &dir.0).unwrap();
+        let page = saved.page.clone().unwrap();
+        assert_eq!(page.path.is_none(), saved.body_html.is_empty(), "{}", saved.subject);
+        let bytes = std::fs::read(page.path?).unwrap();
+        assert_eq!(bytes.len() as u64, page.size);
+        let read = Message::parse(&bytes).unwrap().email(7, 2);
+        assert_eq!((&read.body_html, files(&read)), (&saved.body_html, files(&saved)));
+        Some(String::from_utf8(bytes).unwrap())
+    };
+    let kept = page(whole.as_bytes()).unwrap();
+    assert!(["R0lGOD", "Dieci euro", "Venti pezzi"].iter().all(|bytes| whole.contains(bytes) && !kept.contains(bytes)), "{kept}");
+    assert!(page(PICTURE).is_some_and(|kept| !kept.contains("R0lGOD")));
+    assert!(page(PAGE).is_some_and(|kept| kept.as_bytes() == PAGE), "a page with a name is a text too");
+    for raw in [DUPLICATES, INVOICE, TEXT, NAMES, INVITATION, FAILURE, SIGNED, TNEF] {
+        page(raw);
+    }
+}
+
+#[test]
 fn a_signed_invoice_is_found_by_words_only_in_the_xml_after_the_source_is_evicted() {
     let root = Scratch::new("invoice");
     let mut email = indexed(INVOICE);

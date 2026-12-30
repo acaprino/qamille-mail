@@ -40,6 +40,12 @@ Per avere la posta disponibile senza rete attiva **Tieni tutta la posta offline*
 per la casella e controlla che il recupero sia completo. Se la copia si ferma
 per mancanza di spazio, verifica il limite dell'account e lo spazio libero.
 
+Un messaggio scaricato si apre senza rete come con la rete: ha la sua grafica, le
+immagini che contiene e i suoi allegati. Le immagini che il mittente tiene su un sito
+hanno sempre bisogno della rete. I messaggi scaricati prima della 0.0.14 si aprono come
+testo semplice finché Qamille non li scarica un'altra volta. Lo fa in secondo piano
+all'arrivo di nuova posta.
+
 Il [precaricamento intelligente](posta-uso-quotidiano.md#1-passare-da-un-messaggio-allaltro)
 usa soltanto i vicini già presenti sul dispositivo. Scorrere la lista non avvia
 il download di email o allegati vicini. Una notifica di Windows scarica invece il

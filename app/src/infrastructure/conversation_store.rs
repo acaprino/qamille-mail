@@ -216,7 +216,7 @@ fn gather(connection: &Connection, account: u32, wanted: Wanted, mail: &mut BTre
     )?;
     let files = all(
         connection,
-        &format!("SELECT x.email_id, x.name, x.mime FROM {} ORDER BY x.email_id, x.position", children("attachments")),
+        &format!("SELECT x.email_id, x.name, x.mime FROM {} AND x.position >= 0 ORDER BY x.email_id, x.position", children("attachments")),
         (account, key),
         |c| Ok((c.big()?, Attachment { id: 0, name: c.get()?, size: 0, mime: c.get()?, path: None, inline_text: None })),
     )?;

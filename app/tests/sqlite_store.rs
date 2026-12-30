@@ -809,6 +809,35 @@ fn managed_file_references_are_portable_on_disk() {
 }
 
 #[test]
+fn the_page_of_a_message_is_kept_beside_its_files() {
+    let scratch = Scratch::new();
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let mut store = full_store(&scratch.data());
+    let path = resolve_path("workspace:/attachments/gmail-page-1-abc", &scratch.data()).unwrap();
+    store.email_mut(101).unwrap().page = Some(Attachment { size: 640, path: Some(path.clone()), ..Default::default() });
+    store.email_mut(102).unwrap().page = Some(Attachment::default()); // a message without HTML
+    save(&repo, &store);
+    let read = repo.read().unwrap();
+    for id in [101, 102, 103] {
+        let (written, read) = (store.email(id).unwrap(), read.email(id).unwrap());
+        assert_eq!((&read.page, &read.attachments), (&written.page, &written.attachments));
+    }
+    let page = SavedFile { account_id: 1, email_id: 101, path, size: 640 };
+    assert!(read.emails.files(Some(1)).unwrap().contains(&page), "it is one of the files to keep");
+
+    repo.transaction(&mut |s| {
+        s.email_mut(101).unwrap().page = None;
+        s.email_mut(102).unwrap().page = None;
+        Ok(())
+    })
+    .unwrap();
+    let read = repo.read().unwrap();
+    assert!([101, 102].iter().all(|id| read.email(*id).unwrap().page.is_none()));
+    assert_eq!(read.email(101).unwrap().attachments, store.email(101).unwrap().attachments);
+    assert!(!read.emails.files(Some(1)).unwrap().contains(&page));
+}
+
+#[test]
 fn records_keep_their_order_across_edits() {
     let scratch = Scratch::new();
     let repo = SqliteStoreRepository::open(scratch.db()).unwrap();

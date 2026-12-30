@@ -17,14 +17,14 @@ fn visit_paths(
     store: &mut Store,
     mut visit: impl FnMut(&mut String) -> AppResult<()>,
 ) -> AppResult<()> {
-    for attachment in store
+    for file in store
         .emails
         .iter_mut()
         // The others stay shared with the copies of the store.
-        .filter(|email| email.attachments.iter().any(|attachment| attachment.path.is_some()))
-        .flat_map(|email| &mut email.attachments)
+        .filter(|email| email.saved_files().next().is_some())
+        .flat_map(|email| email.files_mut())
     {
-        if let Some(path) = &mut attachment.path {
+        if let Some(path) = &mut file.path {
             visit(path)?;
         }
     }

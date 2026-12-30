@@ -1,13 +1,15 @@
 // The trouble behind a notice. When Google cannot be reached the mail, the reminders, the calendar and the contacts each
-// say so in their own words: of one topic a single notice is on screen, and the others wait for it to close.
-// Each service remembers what it has already said, so a notice that is held is shown when the person closes the one on
-// screen. It is dropped only when the service that spoke takes its own notice back: that trouble is over, or told again.
+// say so in their own words: of one topic a single notice is on screen (ui/Toaster.tsx), and it goes by itself. Each service
+// tries again on its own, the strip under the title bar keeps saying that the mail is not up to date, and the activity log
+// keeps every failure.
 
-export type NoticeTopic = 'google-offline';
+export type NoticeTopic = 'google-offline' | 'mailbox-offline';
 
 // How the sign-in, the Gmail API, the calendar and the contacts write that a request never reached Google.
 // tests/notice-topic.mjs checks each one where Rust writes it: a sentence reworded there would lose its topic here.
 const UNREACHABLE = ["Couldn't reach Google", 'connection error: ', 'Calendar request did not complete: ', 'Google Contacts request did not complete: '];
+// A mailbox on another server, or a connection that broke while it was open: Google may well answer the others.
+const BROKEN = /^(?:IMAP connect: |io: .+ \(os error 1[01]0\d\d\)$)/;
 // What Rust puts before the error: the worker's job, the account, the watch on new mail.
 const SOURCE = /^(?:Account \d+: (?:sync|history) failed: )?(?:[^\s:@]+@[^\s:@]+: )?(?:Live mail sync interrupted; reconnecting automatically\. )?/;
 
@@ -15,30 +17,18 @@ const SOURCE = /^(?:Account \d+: (?:sync|history) failed: )?(?:[^\s:@]+@[^\s:@]+
  *  leaves the whole notice without a topic. */
 export function noticeTopic(error: unknown): NoticeTopic | undefined {
   const text = typeof error === 'string' ? error : String((error as { message?: unknown } | null | undefined)?.message ?? '');
-  const lines = text.split('\n').filter((line) => line.trim());
-  const offline = lines.length > 0 && lines.every((line) => {
-    const said = line.replace(SOURCE, '');
-    return UNREACHABLE.some((words) => said.startsWith(words));
-  });
-  return offline ? 'google-offline' : undefined;
+  const lines = text.split('\n').filter((line) => line.trim()).map((line) => line.replace(SOURCE, ''));
+  const unreachable = (line: string) => UNREACHABLE.some((words) => line.startsWith(words));
+  if (!lines.length || !lines.every((line) => unreachable(line) || BROKEN.test(line))) return undefined;
+  return lines.every(unreachable) ? 'google-offline' : 'mailbox-offline';
 }
 
-/** The notices on screen and those still held, after each held one whose topic is free took its place, oldest first. */
-export function settleNotices<T extends { topic?: NoticeTopic }>(shown: T[], held: T[]): { shown: T[]; held: T[] } {
-  const screen = [...shown];
-  const waiting = held.filter((notice) => {
-    if (notice.topic && screen.some((other) => other.topic === notice.topic)) return true;
-    screen.push(notice);
-    return false;
-  });
-  return { shown: screen, held: waiting };
-}
+type Said = { text: string; kind?: 'error'; topic?: NoticeTopic };
 
-/** What stays when a service takes its notice back: with the one on screen go those that were waiting for it to close. */
-export function retireNotice<T extends { id: string; topic?: NoticeTopic }>(shown: T[], held: T[], id: string): { shown: T[]; held: T[] } {
-  const topic = shown.find((notice) => notice.id === id)?.topic;
-  return {
-    shown: shown.filter((notice) => notice.id !== id),
-    held: held.filter((notice) => notice.id !== id && (!topic || notice.topic !== topic)),
-  };
+/** What a new notice becomes beside those on screen: nothing when one has its words or its topic. An error with a topic goes
+ *  by itself: nothing is asked of the person, and without the network one that stayed would cover the page for hours. */
+export function newNotice(shown: Said[], text: string, error: boolean, topic?: NoticeTopic): Said | undefined {
+  const kind = error && !topic ? 'error' : undefined;
+  if (shown.some((one) => (one.text === text && one.kind === kind) || (topic && one.topic === topic))) return undefined;
+  return { text, topic, ...(kind ? { kind } : {}) };
 }

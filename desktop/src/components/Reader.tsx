@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { FOLLOW_UP_DAYS } from '../lib/waiting';
 import { WAITING_DAYS, offered, presetName, presetWhen, waitingName, waitingValue, waitingWhen, type SchedulePreset } from '../lib/schedule';
 import { useMedia } from '../ui/AppShell';
@@ -433,6 +433,12 @@ export default function Reader({
       nextShortcut="↓"
     />
   );
+  // The same bar with and without a message: the arrows stay where they are.
+  const bar = (toolbar: ReactNode) => (
+    <div className="reader-toolbar">
+      {toolbar}
+    </div>
+  );
 
   return (
     <section
@@ -440,8 +446,8 @@ export default function Reader({
       aria-label={tr('Pannello di lettura', 'Reading pane')}
       aria-busy={busy || opening}
     >
-      {!email && (back || (failure && pager)) && (
-        <Cluster wrap={false}>
+      {!email && (back || (failure && pager)) &&
+        bar(
           <Toolbar aria-label={tr('Navigazione dei messaggi', 'Message navigation')}>
             {back && (
               <ToolbarButton label={tr('Torna ai messaggi', 'Back to messages')} icon={<Icon name="back" />} keepWord onClick={back}>
@@ -454,9 +460,8 @@ export default function Reader({
                 {pager}
               </>
             )}
-          </Toolbar>
-        </Cluster>
-      )}
+          </Toolbar>,
+        )}
       {opening && !email ? (
         // Nothing to keep on screen yet: the first message of a view.
         <Loading label={tr('Apertura del messaggio…', 'Opening message…')}>
@@ -472,7 +477,7 @@ export default function Reader({
         </Loading>
       ) : email ? (
         <>
-          <div className="reader-toolbar">
+          {bar(
             <Toolbar aria-label={tr('Azioni sul messaggio', 'Message actions')} size={folded ? 'sm' : 'md'}>
               {back && <ToolbarButton label={tr('Torna ai messaggi', 'Back to messages')} icon={<Icon name="back" size={16} />} onClick={back} />}
               <ToolbarGroup aria-label={tr('Risposte', 'Replies')}>
@@ -563,8 +568,8 @@ export default function Reader({
                   {pager}
                 </>
               )}
-            </Toolbar>
-          </div>
+            </Toolbar>,
+          )}
           <div className="reader-scroll" ref={scroller}>
             {outputBusy && (
               <p className="output-status" role="status">

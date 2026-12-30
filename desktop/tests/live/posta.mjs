@@ -1194,6 +1194,12 @@ const steps = [
       await until('the arrow leaves the message that did not open', async () => !(await chosen()));
       await app.page.keyboard.press('ArrowUp');
       await asksToConnect();
+      // The strip says that the mail is not up to date for as long as it lasts, the notice over the page goes by itself.
+      await app.button('Sincronizza posta').click();
+      const strip = app.page.getByText('Sincronizzazione non riuscita', { exact: true });
+      await strip.waitFor({ timeout: 60000 });
+      await until('no notice of the sync stays over the page', async () => !(await app.page.locator('[data-toast-id]').filter({ hasText: 'Sincronizzazione non completata' }).count()), { timeout: 60000 });
+      await strip.waitFor();
     } finally { await app.google.goOnline(); }
     await app.button('Riprova', app.reader).click();
     await app.reader.getByText('Testo di «Mai aperto».').waitFor({ timeout: 60000 });

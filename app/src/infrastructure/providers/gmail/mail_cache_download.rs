@@ -6,7 +6,7 @@ use crate::domain::message::joined_words;
 use super::mail::extension::GmailExtensions;
 use crate::application::ports::{PolicySyncBatch, SyncBatch, SyncRequest};
 use crate::domain::{emails::{Emails, Parts, SharedEmail, Which}, glance::mark, mail_identity::known as known_message};
-use crate::model::{Account, Email};
+use crate::model::{Account, Attachment, Email};
 use std::{
     collections::{HashMap, HashSet},
     io::{Read, Write},
@@ -108,19 +108,20 @@ fn folder_plan<T: Read + Write>(
     Ok((folders, archive, trash, notice))
 }
 
+fn on_this_computer(file: &Attachment) -> bool {
+    file.path.as_ref().is_some_and(|path| {
+        std::fs::metadata(path)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == file.size)
+    })
+}
+
 fn cached_content_ready(email: &Email) -> bool {
-    !email.remote_only
-        && email.attachments.iter().all(|attachment| {
-            attachment.path.as_ref().is_some_and(|path| {
-                std::fs::metadata(path)
-                    .is_ok_and(|metadata| metadata.is_file() && metadata.len() == attachment.size)
-            })
-        })
+    !email.remote_only && email.attachments.iter().all(on_this_computer)
 }
 
 /// Whether the offline copy has nothing more to ask for. One made before the pages were kept is downloaded once more.
 fn offline_copy_ready(email: &Email) -> bool {
-    cached_content_ready(email) && email.page.is_some()
+    cached_content_ready(email) && email.page.as_ref().is_some_and(|page| page.path.is_none() || on_this_computer(page))
 }
 
 fn file_name(common: &syntax::BodyContentCommon<'_>) -> Option<String> {
@@ -328,8 +329,12 @@ fn fetch_policy_extended<T: Read + Write>(
                         Some(id) => request.known.pick(&[id], Parts::Heads).map_err(|error| error.0)?.pop(),
                         None => None,
                     };
+                    let ready = offline && known.as_deref().is_some_and(offline_copy_ready);
+                    // Nothing to verify: only the page of its copy is missing, and it waits for room like a new message.
+                    let page_alone = offline && !ready
+                        && known.as_deref().is_some_and(|old| cached_content_ready(old) && confirmed_location(old, &email));
                     // Only an offline copy asks.
-                    let possible_label_copy = offline && !email.message_id.is_empty() && {
+                    let possible_label_copy = offline && !page_alone && !email.message_id.is_empty() && {
                         let is_copy = |old: &Email| old.account_id == account.id
                             && old.message_id == email.message_id
                             && !old.remote_content_hash.is_empty();
@@ -348,9 +353,7 @@ fn fetch_policy_extended<T: Read + Write>(
                         email.remote_locations = old.remote_locations.clone();
                     }
                     let mut missing_content = offline
-                        && known.as_ref().is_none_or(|old| {
-                            !offline_copy_ready(old) || !confirmed_location(old, &email)
-                        });
+                        && !(ready && known.as_deref().is_some_and(|old| confirmed_location(old, &email)));
                     let new_metadata = if known.is_none() {
                         serde_json::to_vec_pretty(&email)
                             .map_err(|e| e.to_string())?
@@ -438,9 +441,11 @@ fn fetch_policy_extended<T: Read + Write>(
                                             pass_remaining.saturating_sub(raw.len() as u64);
                                         continue 'rows;
                                     }
+                                    // Without room for a page, a copy that lacks only that is still one.
+                                    let whole = if estimated <= remaining { offline_copy_ready } else { cached_content_ready };
                                     let verified_copy = request.known.select(
                                         Some(account.id), Which::Same(&preview), Parts::Whole,
-                                        |old| old.remote_content_hash == preview.remote_content_hash && offline_copy_ready(old),
+                                        |old| old.remote_content_hash == preview.remote_content_hash && whole(old),
                                     ).map_err(|error| error.0)?;
                                     if let Some(previous) = verified_copy.first() {
                                         preview.body = previous.body.clone();
@@ -490,6 +495,9 @@ fn fetch_policy_extended<T: Read + Write>(
                                             pass_remaining =
                                                 pass_remaining.saturating_sub(raw.len() as u64);
                                             email = loaded;
+                                        } else {
+                                            pass_remaining =
+                                                pass_remaining.saturating_sub(raw.len() as u64);
                                         }
                                     }
                                 }
@@ -1339,33 +1347,40 @@ mod tests {
     #[test]
     fn exhausted_account_allowance_does_not_request_an_offline_body() {
         let header = "From: sender@example.com\r\nSubject: Too large\r\nMessage-ID: <large@example.com>\r\nDate: Sun, 01 Nov 2026 10:00:00 +0000\r\n\r\n";
-        let (mut session, commands) = policy_session(format!(
-            "a2 OK listed\r\n* OK [UIDVALIDITY 7] stable\r\n* 1 EXISTS\r\na3 OK examined\r\n* SEARCH 9\r\na4 OK searched\r\n* 1 FETCH (UID 9 FLAGS () RFC822.SIZE 20000000 BODY[HEADER] {{{}}}\r\n{header})\r\na5 OK fetched\r\n",
-            header.len()
-        ));
-        let mut account = Account {
-            id: 3,
-            ..Default::default()
+        // One downloaded before the pages were kept: it is all here but its page.
+        let without_page = Email {
+            id: 1, uid: Some(9), remote_folder: Some("INBOX".into()), remote_uid_validity: Some(7), remote_content_hash: "hash".into(),
+            ..mail::listing(header.as_bytes(), 3)
         };
-        account.storage_policy.keep_all_offline = true;
-        let result = fetch_policy(
-            &mut session,
-            &account,
-            &std::env::temp_dir(),
-            &SyncRequest {
-                max_bytes: Some(10_000),
-                known: &Default::default(),
-            },
-        )
-        .unwrap();
-        assert_eq!(result.batch.emails.len(), 1);
-        assert!(result.batch.emails[0].remote_only);
-        assert!(!result.offline_complete);
-        assert!(
-            !String::from_utf8(commands.lock().unwrap().clone())
-                .unwrap()
-                .contains("BODY.PEEK[]")
-        );
+        for known in [Emails::default(), vec![without_page].into()] {
+            let (mut session, commands) = policy_session(format!(
+                "a2 OK listed\r\n* OK [UIDVALIDITY 7] stable\r\n* 1 EXISTS\r\na3 OK examined\r\n* SEARCH 9\r\na4 OK searched\r\n* 1 FETCH (UID 9 FLAGS () RFC822.SIZE 20000000 BODY[HEADER] {{{}}}\r\n{header})\r\na5 OK fetched\r\n",
+                header.len()
+            ));
+            let mut account = Account {
+                id: 3,
+                ..Default::default()
+            };
+            account.storage_policy.keep_all_offline = true;
+            let result = fetch_policy(
+                &mut session,
+                &account,
+                &std::env::temp_dir(),
+                &SyncRequest {
+                    max_bytes: Some(10_000),
+                    known: &known,
+                },
+            )
+            .unwrap();
+            assert_eq!(result.batch.emails.len(), 1);
+            assert!(result.batch.emails[0].remote_only);
+            assert!(!result.offline_complete);
+            assert!(
+                !String::from_utf8(commands.lock().unwrap().clone())
+                    .unwrap()
+                    .contains("BODY.PEEK[]")
+            );
+        }
     }
 
     #[test]

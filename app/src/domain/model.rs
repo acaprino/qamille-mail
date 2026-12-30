@@ -166,7 +166,7 @@ pub struct Email {
     /// The file a downloaded message opens with: the message as it was written, without the bytes of its files, which
     /// are in `attachments` in the same order. One with no path belongs to a message without HTML, which has nothing
     /// more to keep; `None` says that nobody looked. SQLite keeps it beside the files.
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<Attachment>,
     #[serde(default)]
     pub classified: bool,

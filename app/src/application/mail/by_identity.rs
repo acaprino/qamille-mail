@@ -587,7 +587,10 @@ impl MailService {
         let written = self.write_mailbox(account, seen, |writing| {
             for email in &came {
                 if let Some(row) = writing.store.emails.by_id_mut(email.id).filter(|row| (row.remote_only || row.page.is_none()) && !row.remote_deleted) {
+                    let before = row.clone();
                     sync_merge::keep(row, email);
+                    let left = sync_merge::left_behind(&before, row);
+                    writing.store.cache_removals.extend(left);
                     writing.touched.push(email.id);
                 }
             }
@@ -605,8 +608,11 @@ impl MailService {
                 }
                 Ok(())
             })?;
+            // The next try writes the same names: none of them can still wait to be deleted.
+            let cleaned = self.context.cleanup_mail_cache();
+            written?;
+            cleaned?;
         }
-        written?;
         match error {
             Some(error) if !any => Err(error),
             _ => Ok(any),

@@ -232,3 +232,7 @@ pub fn keep(old: &mut Email, email: &Email) -> bool {
     }
     changed
 }
+/// The files `old` names and `new` does not: a content that comes again can have other names for them.
+pub fn left_behind(old: &Email, new: &Email) -> Vec<String> {
+    old.saved_files().map(|(path, _)| path).filter(|path| new.saved_files().all(|(kept, _)| kept != *path)).cloned().collect()
+}

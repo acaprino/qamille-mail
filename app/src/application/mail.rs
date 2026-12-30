@@ -2500,6 +2500,8 @@ impl MailService {
                                             if sync_merge::merge(row, &email, seen) {
                                                 touched.push(id);
                                             }
+                                            let left = sync_merge::left_behind(&old, row);
+                                            current.cache_removals.extend(left);
                                             written.add(row);
                                             old = row.clone();
                                         }

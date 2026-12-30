@@ -792,9 +792,13 @@ mod tests {
     #[test]
     fn the_page_of_a_message_counts_as_a_file_and_leaves_with_its_content() {
         let mut store = mailbox();
-        let before = usage(&store, 1).unwrap().used_bytes;
-        store.email_mut(1).unwrap().page = Some(Attachment { path: Some("cache/page".into()), size: 8_000, ..Default::default() });
-        assert_eq!(usage(&store, 1).unwrap().used_bytes, before + 8_000);
+        // The person's own state keeps the row.
+        store.email_mut(1).unwrap().pinned = true;
+        let mut with_page_of = |size: u64| {
+            store.email_mut(1).unwrap().page = Some(Attachment { path: Some("cache/page".into()), size, ..Default::default() });
+            usage(&store, 1).unwrap().used_bytes
+        };
+        assert_eq!(with_page_of(1_000) + 8_000, with_page_of(9_000));
         require_reclaim(&mut store, 1, 1_000, &HashMap::new());
         assert_eq!(enforce_account(&mut store, 1).evicted_ids, vec![1]);
         assert_eq!(store.email(1).unwrap().page, None);

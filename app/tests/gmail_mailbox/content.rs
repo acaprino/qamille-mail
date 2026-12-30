@@ -457,14 +457,20 @@ fn a_downloaded_message_opens_as_it_was_written_without_its_server() {
     opens();
     assert_eq!(app.row(&account, "Nota").page.unwrap().path, None, "a message without HTML has nothing more to keep");
 
-    // One downloaded before the pages were kept.
+    // One downloaded before the pages were kept, when a file could have another name.
+    let old = bench.root.join("attachments").join("gmail-prezzi");
+    std::fs::write(&old, "Dieci euro").unwrap();
     app.change(|store| {
-        store.email_mut(id).unwrap().page = None;
+        let row = store.email_mut(id).unwrap();
+        row.page = None;
+        row.attachments[1].path = Some(old.to_string_lossy().into_owned());
         store.accounts.iter_mut().find(|own| own.id == account.id).unwrap().offline_sync_complete = false;
     });
     while app.mail.backfill(account.id).unwrap() {}
     assert_eq!(asked(&bench), ["messages.get raw"], "that one alone");
     assert!(app.account(&account).offline_sync_complete);
+    app.context.cleanup_mail_cache().unwrap();
+    assert!(!old.exists(), "no message names it any more");
     opens();
 }
 

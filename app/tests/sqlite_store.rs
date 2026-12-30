@@ -382,6 +382,14 @@ fn full_store(data: &Path) -> Store {
                 // Never stored: the round trip gives it back empty.
                 received_at: None,
                 attachments_unknown: false,
+                page: Some(Attachment {
+                    id: 9_003,
+                    name: "page".into(),
+                    size: 640,
+                    mime: "message/rfc822".into(),
+                    path: Some(managed("attachments/gmail-page-1-abc")),
+                    inline_text: Some("page text".into()),
+                }),
                 read: true,
                 starred: true,
                 pinned: true,
@@ -814,7 +822,6 @@ fn the_page_of_a_message_is_kept_beside_its_files() {
     let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
     let mut store = full_store(&scratch.data());
     let path = resolve_path("workspace:/attachments/gmail-page-1-abc", &scratch.data()).unwrap();
-    store.email_mut(101).unwrap().page = Some(Attachment { size: 640, path: Some(path.clone()), ..Default::default() });
     store.email_mut(102).unwrap().page = Some(Attachment::default()); // a message without HTML
     save(&repo, &store);
     let read = repo.read().unwrap();

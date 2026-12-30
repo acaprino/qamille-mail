@@ -150,6 +150,8 @@ const steps = [
   ['«Mostra altri messaggi» arriva alla posta più vecchia, anche se intanto arriva posta', async (app) => {
     const more = app.button('Mostra altri messaggi');
     const rows = () => app.page.locator('.mail-row').count();
+    // The old mail has a share of each minute's requests, and goes on a minute later when the steps before used it up.
+    await until('the old mail is here', async () => (await app.invoke('workspace_snapshot')).accounts.find((a) => a.email === ME).history.complete, { timeout: 150_000 });
     arrives(app, 'Mentre si carica');
     await more.waitFor();
     for (let i = 0; i < 5 && await more.isVisible(); i++) {

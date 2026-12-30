@@ -38,8 +38,12 @@ fn refused_gmail_moves_never_fall_back_to_copy_or_deletion() {
 struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
+        // Tests run in parallel in one process, and the clock of a Windows runner can give the same nanosecond twice:
+        // a counter keeps every folder's name its own.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
-        let path = std::env::temp_dir().join(format!("qamille-budget-{}-{}", std::process::id(), stamp.as_nanos()));
+        let path = std::env::temp_dir().join(format!("qamille-budget-{}-{}-{n}", std::process::id(), stamp.as_nanos()));
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }

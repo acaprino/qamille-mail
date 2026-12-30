@@ -106,6 +106,8 @@ const steps = [
     // At once, as a person does: the read mark is still on its way.
     await app.command('Completa');
     await within('it leaves the list', 2, async () => !(await shown(app, 'Aperto e completato')()));
+    // The list is still closing over it: until then the row under the mouse changes, and its buttons with it.
+    await app.page.locator('[data-slot="item-exit"]').first().waitFor({ state: 'detached' });
     const other = app.row('Completato senza aprirlo');
     await other.hover();
     await app.button('Completa messaggio · Completato senza aprirlo', other).click();

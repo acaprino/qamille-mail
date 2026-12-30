@@ -129,8 +129,12 @@ fn editable_html_and_certified_mail_keep_data_urls_both_delivery_paths_use_one_c
 struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
+        // Tests run in parallel in one process, and the clock of a Windows runner can give the same nanosecond twice:
+        // a counter keeps every folder's name its own.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
-        let path = std::env::temp_dir().join(format!("qamille-writer-{}-{}", std::process::id(), stamp.as_nanos()));
+        let path = std::env::temp_dir().join(format!("qamille-writer-{}-{}-{n}", std::process::id(), stamp.as_nanos()));
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }

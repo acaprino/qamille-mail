@@ -12,7 +12,7 @@ fs.mkdirSync(path.join(desktop, '.cache'), { recursive: true });
 const outDir = fs.mkdtempSync(path.join(desktop, '.cache', 'first-paint-'));
 
 // Ashfall's page colour in each scheme: the --color-paper of src/theme/compatto.css (Sigrid's paper).
-const GROUND = { light: 'rgb(255, 255, 255)', dark: 'rgb(17, 18, 20)' };
+const GROUND = { light: 'rgb(255, 255, 255)', dark: 'rgb(19, 21, 24)' };
 
 let server;
 let browser;

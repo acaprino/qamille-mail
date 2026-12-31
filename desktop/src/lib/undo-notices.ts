@@ -91,6 +91,27 @@ export function visibleUndoActions(actions: UndoAction[], now: number): UndoActi
   );
 }
 
+/** A notice of the stack: `key` stays the same while actions join the notice and leave it. */
+export type UndoNotice = { key: string; actions: UndoAction[] };
+
+/**
+ * The notices of the stack, oldest first as the actions come. Mail actions of one kind that can still be undone share
+ * one notice, in the place of the newest: forty archived messages are one row with one Undo, not forty rows over the
+ * page. Whatever else is shown (a send, a discarded draft) keeps a notice of its own.
+ */
+export function undoNoticeGroups(actions: UndoAction[], now: number): UndoNotice[] {
+  const groups = new Map<string, UndoAction[]>();
+  for (const action of actions) {
+    const { operation } = action;
+    const key = operation.kind === 'mail' && canUndo(action, now) ? `mail:${operation.action}` : `one:${action.id}`;
+    const group = [...(groups.get(key) ?? []), action];
+    // Put back at the end: a group stands where its newest action would.
+    groups.delete(key);
+    groups.set(key, group);
+  }
+  return [...groups].map(([key, group]) => ({ key, actions: group }));
+}
+
 /** Closed actions still being confirmed: closing the app now would interrupt them. */
 export function confirmingUndoActions(actions: UndoAction[], now: number): UndoAction[] {
   const visible = new Set(visibleUndoActions(actions, now));

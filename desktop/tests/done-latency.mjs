@@ -165,7 +165,9 @@ try {
     await expect(heading(subjects.b)).toBeVisible();
     await done.click({ timeout: 300 });
     await expect(heading(subjects.c)).toBeVisible();
-    await expect(undos).toHaveCount(2);
+    // The two messages share one notice.
+    await expect(undos).toHaveCount(1);
+    await expect(undos).toHaveAccessibleName(/2 messages$/);
     await expect(row(subjects.a)).toHaveCount(0);
     await expect(row(subjects.b)).toHaveCount(0);
     await expect(row(subjects.c)).toHaveClass(/(^|\s)selected(\s|$)/);
@@ -217,7 +219,7 @@ try {
     await expect(undos).toHaveCount(1);
     await expect(heading(subjects.b)).toBeVisible();
     await page.keyboard.press('e');
-    await expect(undos).toHaveCount(2, { timeout: 500 });
+    await expect(undos).toHaveAccessibleName(/2 messages$/, { timeout: 500 });
   });
   await step('A refused action says why, frees its buttons and reloads the list', async () => {
     await ready();

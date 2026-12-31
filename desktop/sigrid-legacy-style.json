@@ -15,7 +15,7 @@
   "components/SearchPanel.tsx": ["0b24e2e09fb067e807b27112"],
   "components/Settings.tsx": ["0a166b53a4efe170d820f663", "1cc1df825956bf281213a3c4", "2ef7211e6f73952b09f7acbe", "65342911ffb885becf2c4c13", "f5519d708a138b48ad4080e5"],
   "components/Sidebar.tsx": ["0527879f761bf1bf1993ee86"],
-  "components/UndoStack.tsx": ["40ad46882432372cd9ab77d8", "4271ea271bcacd8d1e9a9f3e", "6440bb5b3e7fdfd64c1958d9", "87d7644d4317825d4a4e133a", "b262fa8bd0385937caca3197", "bef5eac8d7259dc8a97abfa1", "c01519b8f44eda4e3f650c23", "d0fb64c1281dad7c4ff356f6"],
+  "components/UndoStack.tsx": ["40ad46882432372cd9ab77d8", "4271ea271bcacd8d1e9a9f3e", "6440bb5b3e7fdfd64c1958d9", "87d7644d4317825d4a4e133a", "f2fbdd878bbc4b2eb25d2193", "bef5eac8d7259dc8a97abfa1", "c01519b8f44eda4e3f650c23", "d0fb64c1281dad7c4ff356f6"],
   "components/UnsavedDialog.tsx": ["d67e7ff2a4ae3da23953543d"],
   "components/meetings/MeetingList.tsx": ["40d401c41db93ff5232090e7"],
   "print.css": ["2caf70b8a5c8610ebb8847b1"],

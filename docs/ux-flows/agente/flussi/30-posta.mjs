@@ -509,25 +509,21 @@ flowchart TD
       },
       {
         user: 'Preme «Archivia» nella barra',
-        see: 'La selezione torna a zero. In basso ci sono due avvisi «Archiviato», ognuno con il suo «Annulla». Il riepilogo conferma solo la coda locale. Il server può ancora restituire un errore.',
+        see: 'La selezione torna a zero. In basso c’è un solo avviso «Archiviato» che dice «2 messaggi», con un «Annulla» per entrambi.',
         shot: 'archiviati',
         recapture: true,
         run: async (page) => {
           await page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).getByRole('button', { name: 'Archivia' }).click();
           const stack = page.getByRole('region', { name: 'Azioni recenti sulle email' });
-          for (const subject of [/Design review moved/, /Dinner on Saturday/]) {
-            await stack.getByRole('button', { name: subject }).click({ trial: true, timeout: 1500 });
-          }
+          await stack.getByRole('button', { name: /^Annulla: Archiviato — 2 messaggi$/ }).click({ trial: true, timeout: 1500 });
         },
       },
       {
-        user: 'Preme subito i due «Annulla», cominciando da quello più in basso.',
-        see: 'Tornano entrambe le righe. Nessun avviso intercetta il clic e la pila si svuota.',
+        user: 'Preme «Annulla» nell’avviso.',
+        see: 'Tornano entrambe le righe e l’avviso se ne va.',
         run: async (page) => {
           const stack = page.getByRole('region', { name: 'Azioni recenti sulle email' });
-          const undo = stack.getByRole('button', { name: /^Annulla:/ });
-          await undo.nth(1).click({ timeout: 1500 });
-          await undo.first().click({ timeout: 1500 });
+          await stack.getByRole('button', { name: /^Annulla:/ }).click({ timeout: 1500 });
           await row(page, 'Design review moved').waitFor();
           await row(page, 'Dinner on Saturday').waitFor();
           await stack.waitFor({ state: 'hidden' });

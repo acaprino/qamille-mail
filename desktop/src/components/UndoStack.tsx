@@ -3,17 +3,17 @@ import { useEffect, useState, type RefCallback } from 'react';
 import Button from '../ui/Button';
 import Count from '../ui/Count';
 import Icon from '../ui/Icon';
-import Note from '../ui/Note';
 import Progress from '../ui/Progress';
 import { reportBottomRoom } from '../lib/bottom-room';
 import { undoLabel } from '../lib/undo';
-import { canUndo, hasOpenUndoWindow, isRetryNotice, visibleUndoActions } from '../lib/undo-notices';
+import { canUndo, hasOpenUndoWindow, isRetryNotice, undoNoticeGroups, visibleUndoActions } from '../lib/undo-notices';
 import { failureText, tr } from '../lib/i18n';
 import type { UndoAction } from '../lib/types';
 
 export type UndoStackProps = {
   actions: UndoAction[];
-  undo: (action: UndoAction) => Promise<void>;
+  /** Takes back what it is given, oldest first: the action of a notice, or every action its notice stands for. */
+  undo: (actions: UndoAction[]) => Promise<void>;
 };
 
 /** The space under the stack (`.undo-stack` in styles.css). */
@@ -32,6 +32,7 @@ const keepRoom: RefCallback<HTMLElement> = (stack) => {
 export default function UndoStack({ actions, undo }: UndoStackProps) {
   const [now, setNow] = useState(() => Date.now());
   const [working, setWorking] = useState<number[]>([]);
+  const isWorking = (group: UndoAction[]) => group.some((action) => working.includes(action.id));
   // What failed or waits for another attempt can stay for long, so it does not float: it is in the page (`UnfinishedActions`).
   const visible = visibleUndoActions(actions, now).filter((action) => action.status !== 'failed' && !isRetryNotice(action, now));
   // The tick exists only while a countdown is on screen (INV-005): it starts with the first open undo window and stops
@@ -45,19 +46,20 @@ export default function UndoStack({ actions, undo }: UndoStackProps) {
     return () => clearInterval(timer);
   }, [counting]);
 
-  async function cancel(action: UndoAction) {
-    setWorking((list) => [...list, action.id]);
+  async function cancel(group: UndoAction[]) {
+    // A window that closed since the last tick is no longer the notice's to take back.
+    const open = group.filter((action) => canUndo(action, Date.now()));
+    if (!open.length) return;
+    const ids = open.map((action) => action.id);
+    setWorking((list) => [...list, ...ids]);
     try {
-      await undo(action);
+      await undo(open);
     } finally {
-      setWorking((list) => list.filter((other) => other !== action.id));
+      setWorking((list) => list.filter((id) => !ids.includes(id)));
     }
   }
 
   if (!visible.length) return null;
-  const pendingMessages = new Set(visible.flatMap((action) =>
-    action.operation.kind === 'mail' && canUndo(action, now) ? [action.operation.email_id] : [],
-  )).size;
   return (
     <section
       ref={keepRoom}
@@ -66,40 +68,42 @@ export default function UndoStack({ actions, undo }: UndoStackProps) {
       aria-label={tr('Azioni recenti sulle email', 'Recent email actions')}
     >
       <Presence>
-        {[...visible].reverse().map((action) => (
+        {undoNoticeGroups(visible, now).reverse().map(({ key, actions: group }) => (
           <Notice
-            key={action.id}
-            action={action}
+            key={key}
+            group={group}
             now={now}
-            working={working.includes(action.id)}
-            onUndo={() => void cancel(action)}
+            working={isWorking(group)}
+            onUndo={() => void cancel(group)}
           />
         ))}
       </Presence>
-      {pendingMessages > 1 && (
-        <Note title={tr(
-          `${pendingMessages} messaggi accodati in locale. L’esito sul server è separato.`,
-          `${pendingMessages} messages queued locally. Server processing is separate.`,
-        )} />
-      )}
     </section>
   );
 }
 
 function Notice({
-  action,
+  group,
   now,
   working,
   onUndo,
 }: {
-  action: UndoAction;
+  /** The actions the notice stands for, oldest first: one, or the messages that had the same action. */
+  group: UndoAction[];
   now: number;
   working: boolean;
   onUndo: () => void;
 }) {
+  // The newest closes last: its time is the time left to press Undo, and the count falls as the older ones close.
+  const action = group.at(-1)!;
   const remaining = Math.max(0, action.expires_at_ms - now);
   const available = canUndo(action, now);
-  const subject = action.subject || tr('Messaggio senza oggetto', 'Untitled message');
+  const subject =
+    group.length > 1
+      ? tr(`${group.length} messaggi`, `${group.length} messages`)
+      : action.subject || tr('Messaggio senza oggetto', 'Untitled message');
+  const title = group.length > 1 ? undefined : action.subject;
+  const error = group.find((member) => member.error)?.error;
   return (
     <Item className="undo-notice" data-action-id={action.id}>
       <span className="undo-icon">
@@ -107,10 +111,10 @@ function Notice({
       </span>
       <div className="undo-copy">
         <strong role="status">{undoLabel(action)}</strong>
-        <span className="undo-subject" title={action.subject}>
+        <span className="undo-subject" title={title}>
           {subject}
         </span>
-        {action.error && <p role="alert">{failureText(action.error)}</p>}
+        {error && <p role="alert">{failureText(error)}</p>}
       </div>
       <span className="undo-seconds" aria-hidden="true">
         {available ? (

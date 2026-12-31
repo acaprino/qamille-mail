@@ -8,6 +8,7 @@ import {
   mayHaveLeft,
   queueSelection,
   retrySeconds,
+  undoNoticeGroups,
   visibleUndoActions,
 } from '../src/lib/undo-notices.ts';
 
@@ -169,4 +170,42 @@ test('a send that nobody confirmed is told from one that was refused', () => {
   ]) assert.equal(mayHaveLeft(failed(error)), true, error);
   for (const error of [null, 'permanent error (550): 5.1.1 No such user', 'Gmail has not verified this sender address.']) assert.equal(mayHaveLeft(failed(error)), false, error);
   assert.equal(mayHaveLeft(retrying(2, { error: 'Delivery result is uncertain; x' })), false);
+});
+
+const kind = (id, name) => action(id, { operation: { kind: 'mail', email_id: id, action: name, value: null } });
+const groups = (actions, now = 0) => undoNoticeGroups(actions, now).map((notice) => [notice.key, ids(notice.actions)]);
+
+test('messages that had the same action share one notice', () => {
+  assert.deepEqual(groups([action(1), action(2), action(3), action(4)]), [['mail:markAsDone', [1, 2, 3, 4]]]);
+});
+
+test('one action is a notice of its own, under the key it keeps when others join it', () => {
+  assert.deepEqual(groups([action(1)]), [['mail:markAsDone', [1]]]);
+  assert.deepEqual(groups([]), []);
+});
+
+test('different actions keep separate notices, each where its newest action stands', () => {
+  // Done, archived, done again: the notice of the done messages is the newest, so it comes last.
+  assert.deepEqual(groups([action(1), kind(2, 'archive'), action(3)]), [
+    ['mail:archive', [2]],
+    ['mail:markAsDone', [1, 3]],
+  ]);
+});
+
+test('a send and a discarded draft never join the notice of a mail action', () => {
+  const discard = action(9, { operation: { kind: 'discard_draft', draft_id: 9 } });
+  assert.deepEqual(groups([action(1), send(2), discard, send(3), action(4)]), [
+    ['one:2', [2]],
+    ['one:9', [9]],
+    ['one:3', [3]],
+    ['mail:markAsDone', [1, 4]],
+  ]);
+});
+
+test('an action whose window closed leaves the notice of the others', () => {
+  const early = action(1, { expires_at_ms: 2000 });
+  assert.deepEqual(groups([early, action(2)], 1999), [['mail:markAsDone', [1, 2]]]);
+  // Once closed it is no longer something Undo takes back: it stands alone until the stack drops it.
+  assert.deepEqual(groups([early, action(2)], 2000), [['one:1', [1]], ['mail:markAsDone', [2]]]);
+  assert.deepEqual(groups(visibleUndoActions([early, action(2)], 2000), 2000), [['mail:markAsDone', [2]]]);
 });

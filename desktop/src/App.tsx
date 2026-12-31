@@ -1505,7 +1505,7 @@ function MainWindow() {
         void refresh();
         return;
       }
-      // UndoStack shows the local queue count alongside the actions. A second toast here
+      // UndoStack shows the messages as one notice with their count. A second toast here
       // would cover the very Undo button the user has only a few seconds to press.
     } finally {
       setBusy(ids, false);
@@ -1646,11 +1646,25 @@ function MainWindow() {
         undo_actions: [...workspace.undo_actions.filter((a) => a.id !== pending.id), pending],
       };
   }
-  async function undoPending(pending: UndoAction) {
+  /** Takes back the actions of a notice: one, or the messages that share it. */
+  async function undoPending(actions: UndoAction[]) {
     try {
-      await call('undo_action', { id: pending.id });
+      // Newest first, as steps are taken back, and each is tried: one that can no longer be taken back does not keep
+      // the others. What follows (the message opened again, the draft) is for the newest that came back.
+      let restored: UndoAction | undefined;
+      const failures: unknown[] = [];
+      for (const action of [...actions].reverse()) {
+        try {
+          await call('undo_action', { id: action.id });
+          restored ??= action;
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length) notify(errorText(failures[0]), true);
       await refresh();
-      const op = pending.operation;
+      if (!restored) return;
+      const op = restored.operation;
       if (op.kind === 'mail') {
         // A message put away from its row without being opened comes back as it was: opening it would mark it read.
         if (s.page.items.some((e) => e.read && e.message_ids.includes(op.email_id))) await open(op.email_id);
@@ -1879,7 +1893,7 @@ function MainWindow() {
         [...workspace.undo_actions].reverse().find((a) => a.status === 'pending' && a.expires_at_ms > Date.now());
       if (latest) {
         e.preventDefault();
-        void undoPending(latest);
+        void undoPending([latest]);
       }
       return;
     }

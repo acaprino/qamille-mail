@@ -152,7 +152,8 @@ try {
   assert.deepEqual(errors, []);
   console.log('PASS folder selection reset and zero browser errors');
 
-  // A separate toast used to hide the bottom Undo until its countdown expired.
+  // A separate toast used to hide the bottom Undo until its countdown expired, and a notice for each message used to
+  // pile up over the page: the messages of one action share a notice, and its Undo brings them all back.
   await page.reload();
   await expect(page.locator('.message-title')).toHaveText(anchor.subject);
   await select.click();
@@ -160,15 +161,13 @@ try {
   await checkboxes.nth(1).press('Space');
   await bar.getByRole('button', { name: 'Archive', exact: true }).click();
   const recent = page.getByRole('region', { name: 'Recent email actions' });
-  await expect(recent.getByText(/2 messages queued locally/)).toBeVisible();
   const buttons = recent.getByRole('button', { name: /^Undo:/ });
-  await expect(buttons).toHaveCount(2);
-  for (const button of await buttons.all()) await button.click({ trial: true, timeout: 1500 });
-  await buttons.first().click();
   await expect(buttons).toHaveCount(1);
-  await expect(recent.getByText(/messages queued locally/)).toHaveCount(0);
-  await buttons.first().click();
-  await expect(recent).toHaveCount(0);
+  await expect(buttons).toHaveAccessibleName('Undo: Archived — 2 messages');
+  await expect(recent.getByText(/queued locally/)).toHaveCount(0);
+  await buttons.click({ timeout: 1500 });
+  // A message left behind would keep a notice of its own until its time ran out.
+  await expect(recent).toHaveCount(0, { timeout: 1500 });
   assert.deepEqual(errors, []);
 
   // The desktop answers an export with a token for the saved file, and the notice offers Open and Show in

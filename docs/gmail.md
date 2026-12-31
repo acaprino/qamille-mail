@@ -19,7 +19,7 @@ rimangono validi anche dopo il riavvio.
 
 Se la tua casella è già collegata, durante il passaggio mantieni lo stesso
 account. Qamille riusa la posta che hai sul computer. Se serve un nuovo consenso,
-scegli **Riconnetti** per quella casella. Rimuovere e ricreare l'account può
+scegli **Ricollega** per quella casella. Rimuovere e ricreare l'account può
 interrompere i riferimenti alle ricerche salvate e alle regole.
 
 ## Dove si trova la posta
@@ -87,13 +87,16 @@ l'anteprima prima di estenderla ai messaggi precedenti.
 | «Gmail limita le richieste di tutte le caselle di questo progetto Google» | La pausa vale per ogni account collegato con lo stesso progetto. Riprova dopo i minuti indicati. |
 | Permesso mancante, Gmail API disattivata o divieto del dominio | Segui il rimedio nella [tabella degli accessi](oauth-google.md#scegliere-i-permessi-della-posta). Riprovare senza cambiare nulla dà lo stesso esito. |
 | Spazio locale insufficiente | Controlla lo spazio libero e la quota della casella. Liberare spazio locale lascia gli originali in Gmail. |
-| Accesso da rinnovare | Usa **Riconnetti** per la casella indicata. Se il dominio blocca il servizio, consulta l'amministratore. |
+| Accesso da rinnovare | Usa **Ricollega** per la casella indicata. Se il dominio blocca il servizio, consulta l'amministratore. |
 | Senza connessione | Consulta i dati disponibili sul dispositivo. Un messaggio che non hai mai aperto mostra «Connettiti per leggere il messaggio»: quando la rete torna premi **Riprova**. Al ritorno della rete Qamille recupera le modifiche. |
 
 Il limite di **2 GB in 24 ore** riguarda i download IMAP automatici di Gmail.
 Le API hanno [quote e limiti di banda propri](provider/gmail.md#quote-e-banda-delle-api).
-Durante il pilota Qamille tiene anche un contatore separato per i download API
-automatici, con un tetto iniziale di 2 GB per casella in 24 ore. Lo spazio
+Qamille tiene anche un contatore separato per i download API automatici, con un
+tetto di 2 GB per casella in 24 ore. L'indice dei messaggi più vecchi di un giorno
+si ferma a 1,8 GB: gli altri 200 MB restano alla posta che arriva dopo, così la
+trovi con la ricerca anche mentre Qamille indicizza lo storico. Con **Tieni tutta
+la posta offline** la copia dei messaggi può usare l'intero tetto. Lo spazio
 locale, inizialmente 2 GB per account, determina quanti dati puoi conservare
 sul disco. Aumentare lo spazio locale lascia invariate le quote Google.
 
@@ -104,7 +107,9 @@ Se la modifichi anche in Gmail e cambia la versione sul server, controlla le due
 copie prima di procedere. Quando Gmail accetta l'invio, la copia compare in Inviati.
 
 Se la connessione non si apre, perché manca la rete o perché un firewall o una VPN
-la bloccano, il messaggio resta in coda e parte da solo quando torna. Un invio
+la bloccano, il messaggio resta in coda e parte da solo quando torna. Se lo hai inviato tu,
+intanto sta in cima alla pagina con il motivo e il prossimo tentativo: **Rinuncia**
+ferma i tentativi. Un invio
 chiesto da un assistente aspetta al massimo un quarto d'ora: poi un avviso ti
 chiede di decidere.
 

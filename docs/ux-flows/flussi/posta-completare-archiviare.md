@@ -87,7 +87,7 @@ await finish(page, false, 300);
 
 ### 2. Preme «Annulla» nell’avviso
 
-Il messaggio torna in Posta in arrivo, nella sua sezione.
+Il messaggio torna in Posta in arrivo, al posto della sua data.
 
 ![Preme «Annulla» nell’avviso](../screenshot/posta-completare-archiviare/02-annullato.png)
 

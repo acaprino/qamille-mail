@@ -5,7 +5,7 @@ Apri il [registro dei 60 flussi](flussi.md). Ogni riga rimanda a una ricetta, ag
 | Parte dell’app | Prove complete e controlli singoli |
 |---|---|
 | [Visualizzazione posta e collegamento account](visualizzazione-posta.md) | V01–V12 elenco, lettore HTML e testo, tastiera e touch. A01–A08 colori, tempi, salvataggio e conferma di uscita. |
-| [Posta, ricerca e allegati](posta.md) | P-E1 ricezione e risposta, P-E2 composizione con file, riavvio e invio, P-E3 ricerca e azioni multiple, P-E4 anteprima e inoltro. Matrici P, Q e C. |
+| [Posta, ricerca e allegati](posta.md) | P-E1 ricezione e risposta, P-E2 composizione con file, riavvio e invio, P-E3 ricerca e azioni multiple, P-E4 anteprima e inoltro, P-E5 casella PEC. Matrici P, Q e C. |
 | [Uso quotidiano della posta](posta-uso-quotidiano.md) | PU01–PU24 precaricamento, avvisi prima dell'invio, ricerche salvate, regole, immagini remote, pulizia dei link e sorgente originale. |
 | [Migrazione Gmail OAuth](gmail-api.md) | G01–G24 confronto IMAP e API, quote, storico, variazioni, contenuti, etichette, invio e ritorno al percorso precedente. |
 | [Calendario e account](calendario.md) | CAL-E1–4 creazione, inviti, modifiche, cancellazione e conflitti. ACC-E1–3 registrazione, riconnessione e rimozione. |
@@ -35,7 +35,7 @@ Le righe **Verifica subito** indicano un avviso sopra il centro di un pulsante e
 
 ## Prova automatica sul programma vero
 
-`npm run test:live` (da `desktop`) apre il `Qamille.exe` pubblico su Windows, preme i suoi pulsanti e controlla che cosa resta in un Google simulato sullo stesso computer: posta IMAP e SMTP, Calendar, Contatti e accesso. Gira solo in GitHub Actions, perché dà a quel computer i nomi di Google, e fa parte della [release](../../.github/workflows/release.yml), in quattro parti su quattro macchine: se una prova fallisce non si pubblica nulla. Con il nome di una o più aree esegue solo quelle, ad esempio `npm run test:live calendario scrittura`. Per ogni prova fallita lascia l’immagine della finestra in `checks/live`, che la release conserva per sette giorni.
+`npm run test:live` (da `desktop`) apre il `Qamille.exe` pubblico su Windows, preme i suoi pulsanti e controlla che cosa resta in un Google simulato sullo stesso computer: posta con Gmail API, IMAP e SMTP, Calendar, Contatti e accesso. Gira solo in GitHub Actions, perché dà a quel computer i nomi di Google, e fa parte della [release](../../.github/workflows/release.yml), in quattro parti su quattro macchine: se una prova fallisce non si pubblica nulla. Con il nome di una o più aree esegue solo quelle, ad esempio `npm run test:live calendario scrittura`. Per ogni prova fallita lascia l’immagine della finestra in `checks/live`, che la release conserva per sette giorni.
 
 Ogni prova ha per titolo ciò che fa e i pulsanti che preme. L’elenco è nel file dell’area. Una nuova funzione riceve la sua prova lì. L’area `lento` ripete i gesti più comuni con un Google che risponde in ritardo, come quello vero, e una casella di 4.000 messaggi: ogni sua prova dice quanti secondi si può aspettare al massimo. Le sue ultime prove portano l’archivio a 60.000 messaggi, com’era prima del database, e misurano il primo avvio, la memoria a finestra chiusa e l’uscita di ogni processo.
 

@@ -74,7 +74,8 @@ flowchart LR
   activity -->|barra estesa| panel[Pannello Attività] -->|«Vedi tutta l’attività»| activitypage
   activity -->|barra compressa o a cassetto| activitypage
   settings --> settingspage
-  user --> activitypage & settingspage
+  user -->|«Cronologia delle attività»| activity
+  user -->|«Account di posta» o «Impostazioni»| settingspage
 ```
 
 | Elemento | Flussi |
@@ -113,6 +114,9 @@ flowchart TD
   pending -->|tempo scaduto| sending{Invio riuscito?}
   sending -->|sì| sent[Inviati]
   sending -->|no, anche nell’anteprima| unsent[Errore e bozza disponibile]
+  sending -->|la connessione non si apre| queued[In attesa, in cima alla pagina]
+  queued -->|nuovo tentativo| sending
+  queued -->|«Rinuncia»| drafts[Bozza di nuovo in Bozze]
 ```
 
 | Schermata | Flussi |

@@ -128,8 +128,8 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 - Per una risposta vera controlla la configurazione in Impostazioni → Assistente e la disponibilità del servizio di calcolo.
 - La conversazione resta mentre si visitano le altre pagine; riparte da capo se cambia il server o l’elenco degli account.
-- «Fonti» separa i messaggi trovati da quelli della stessa conversazione e da quelli che l’assistente non ha letto per limiti di spazio.
 - Una fonte aperta è una scheda con oggetto, mittente, data, testo e allegati del messaggio; un allegato aperto ha «Email di origine».
+- «Fonti» separa i messaggi trovati da quelli della stessa conversazione e da quelli che l’assistente non ha letto, per limiti di spazio o perché non si sono potuti scaricare.
 
 ## Nell’app installata
 

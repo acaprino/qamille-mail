@@ -47,6 +47,8 @@ version. Qamille upgrades the mail archive automatically. You will need the back
   service changes models, you can still search by word while you rebuild the index.
 - Searches by file type, file name or `has:attachment` say how many messages still have attachments to read, instead of
   leaving them out without a word. **Search server** finds them for the filters Gmail knows.
+- In a large mailbox connected with Google sign-in you can search new mail by its text and files the same day, also
+  while Qamille is still indexing the older mail.
 - The assistant distinguishes matching messages from replies included for context and can cite specific
   passages in meeting transcripts. Images quoted from mail stay as text.
 - Conversation summaries are off by default. You can enable them per account after checking which service

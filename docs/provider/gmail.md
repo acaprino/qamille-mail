@@ -252,9 +252,10 @@ I Contatti fanno lo stesso in `map_error` (`google_people.rs`). Una risposta del
 proprio resta `http status: N` nel nucleo, che la legge per decidere, e diventa una frase nel catalogo dell'interfaccia
 (`backend-text.ts`). Il simulatore rifiuta a comando con le parole di Google (`fail` in `calendar.mjs` e `people.mjs`).
 
-Quando Google non è raggiungibile, posta, calendario e contatti lo scoprono insieme. L'interfaccia mostra un avviso alla
-volta su questo guasto: gli altri aspettano e compaiono quando si chiude quello visibile. Se invece è il servizio a
-ritirare il suo, perché il guasto è finito o le parole cambiano, quelli in attesa decadono (`notice-topic.ts`).
+Quando Google non è raggiungibile, posta, calendario e contatti lo scoprono insieme. L'interfaccia mostra un solo
+avviso su questo guasto, che va via da sé dopo dieci secondi. Quelli che arrivano mentre è visibile non si aggiungono
+e non compaiono dopo (`notice-topic.ts`). Finché la posta non è aggiornata, sotto la barra del titolo restano
+**Sincronizzazione non riuscita** e **Riprova**. La **Cronologia delle attività** conserva i guasti di posta e contatti, non quelli del calendario.
 
 ## Identità, cartelle e azioni
 

@@ -5,8 +5,10 @@
 3. [x] Connect inbox, drafts, settings and the existing Rust capabilities.
 4. [x] Test service behavior, verify both interfaces and inspect the new UI.
 
-The existing native interface stays available during migration. User data keeps its
-existing format and location. Development and UI checks use isolated sample data.
+The previous native interface stayed available during this migration. The repository no
+longer contains it: the only interface is the Tauri app in `desktop/`, written in
+React. The migration kept the format and location of user data. Development and UI checks
+used isolated sample data.
 
 ## Verified first increment
 
@@ -18,6 +20,7 @@ existing format and location. Development and UI checks use isolated sample data
 - `Preview-Qamille.cmd` opens a separate sample workspace.
 - `Start-Qamille.cmd` opens the existing user workspace.
 
-This is the first working migration increment, not full feature parity. Remaining
-native-only features and compatibility limits are listed in `desktop/README.md`.
-Release-mode performance comparisons and installer packaging are not completed.
+This was the first working migration increment, not full feature parity. Release-mode
+performance comparisons and installer packaging were not completed in it. The current
+app and its builds are described in [desktop/README.md](desktop/README.md), its open
+limits in [docs/known-limits.md](docs/known-limits.md).

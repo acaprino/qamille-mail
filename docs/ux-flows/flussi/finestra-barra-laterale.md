@@ -9,7 +9,7 @@
 | Id | `finestra-barra-laterale` |
 | Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs finestra-barra-laterale` |
 
-La barra laterale della posta sceglie di quale account si vede la posta, porta alle cartelle e alle etichette e, in fondo, ad attività, impostazioni e al menu dell’utente. Compressa lascia solo le icone.
+La barra laterale della posta sceglie di quale account si vede la posta, porta alle cartelle e alle etichette e, in fondo, nella riga dell’utente, a cronologia e impostazioni. Compressa lascia solo le icone.
 
 ## Punto di partenza
 
@@ -50,7 +50,7 @@ const init = undefined;
 const initArg = undefined;
 await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
 const place = (page, name) => page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('button', { name });
-const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
+const sidebar = (page) => page.locator('[data-slot="sidebar"]');
 const palette = (page) => page.getByRole('dialog', { name: 'Palette comandi' });
 ```
 
@@ -62,23 +62,23 @@ flowchart TD
   B -->|sceglie un account| C[Elenco solo di quell’account, «Seleziona un messaggio»]
   A -->|«Comprimi la barra laterale»| D[Solo icone]
   D -->|«Espandi la barra laterale»| A
-  A -->|nome dell’utente in fondo| E[Menu: Impostazioni, Cronologia delle attività]
+  A -->|nome dell’utente in fondo| E[Menu: Account di posta, Cronologia delle attività, Impostazioni]
 ```
 
 ## Passi
 
-### 1. Apre «Account» in cima alla barra laterale
+### 1. Apre il selettore degli account in cima alla barra laterale
 
 L’elenco: «Tutti gli account» e ogni account con il suo indirizzo.
 
-![Apre «Account» in cima alla barra laterale](../screenshot/finestra-barra-laterale/01-account.png)
+![Apre il selettore degli account in cima alla barra laterale](../screenshot/finestra-barra-laterale/01-account.png)
 
 Per un agente
 
 ```js
 await (async (page) => {
-          await page.getByRole('combobox', { name: 'Account' }).click();
-          await page.getByRole('option', { name: /^Work/ }).waitFor();
+          await sidebar(page).getByRole('button', { name: /^Account · / }).click();
+          await page.getByRole('menuitemradio', { name: /^Work/ }).waitFor();
         })(page);
 await finish(page, false, 300);
 ```
@@ -93,8 +93,8 @@ Per un agente
 
 ```js
 await (async (page) => {
-          await page.getByRole('option', { name: /^Work/ }).click();
-          await page.getByRole('combobox', { name: 'Account' }).filter({ hasText: 'Work' }).waitFor();
+          await page.getByRole('menuitemradio', { name: /^Work/ }).click();
+          await sidebar(page).getByRole('button', { name: 'Account · Work', exact: true }).waitFor();
         })(page);
 await finish(page, false, 300);
 ```
@@ -115,18 +115,17 @@ await (async (page) => {
 await finish(page, false, 300);
 ```
 
-### 4. La espande di nuovo e apre «Etichette»
+### 4. La espande di nuovo
 
-Sotto le cartelle si aprono le etichette, ognuna con il suo colore: un clic mostra i messaggi che la portano.
+Sotto le cartelle ci sono le etichette, ognuna con il suo colore: un clic mostra i messaggi che la portano. Il titolo «Etichette» chiude il gruppo, che parte già chiuso quando sono più di sei.
 
-![La espande di nuovo e apre «Etichette»](../screenshot/finestra-barra-laterale/04-etichette.png)
+![La espande di nuovo](../screenshot/finestra-barra-laterale/04-etichette.png)
 
 Per un agente
 
 ```js
 await (async (page) => {
           await page.getByRole('button', { name: 'Espandi la barra laterale' }).click();
-          await sidebar(page).getByRole('button', { name: 'Etichette' }).click();
           await sidebar(page).getByRole('button', { name: 'Projects' }).waitFor();
         })(page);
 await finish(page, false, 300);
@@ -134,7 +133,7 @@ await finish(page, false, 300);
 
 ### 5. Preme il proprio nome in fondo alla barra
 
-Il menu dell’utente: «Impostazioni» e «Cronologia delle attività».
+Il menu dell’utente: «Account di posta», «Cronologia delle attività» e «Impostazioni».
 
 ![Preme il proprio nome in fondo alla barra](../screenshot/finestra-barra-laterale/05-menu-utente.png)
 

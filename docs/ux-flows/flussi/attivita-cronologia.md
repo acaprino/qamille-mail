@@ -104,7 +104,7 @@ await finish(page, false, 700);
 
 ### 3. Sceglie il filtro «Errori»
 
-Resta un errore delle 06:30 per Work. Sotto «Invio non riuscito» si legge «Server unreachable».
+Resta un errore delle 06:30 per Work. Sotto «Invio non riuscito» si legge «Operazione non riuscita (Server unreachable).».
 
 ![Sceglie il filtro «Errori»](../screenshot/attivita-cronologia/03-errori.png)
 

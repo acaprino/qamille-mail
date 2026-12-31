@@ -1,8 +1,8 @@
 # Le due edizioni di Qamille: open source e Professional
 
-> **Stato:** la divisione del server è fatta (wave 1 della [specifica core ed enterprise](specs/2026-11-17-core-enterprise-design.md)): `server/` è il core (utenti creati dall'amministratore, accesso con username e password, dispositivi, calcolo, pagina `/admin`), `enterprise/server/` è il crate enterprise (registrazione da sé, recupero per posta, «Continua con Google», abbonamenti). Sono due binari e due immagini dello stesso repository: `qamille-server` e `qamille-server-enterprise`. L'app non avvia più un server locale né installa modelli (wave 2): senza server è un client di posta completo con la ricerca per parole; chi vuole tutto sul proprio PC usa il server core in Docker ([guida](server-sul-pc.md), `server/compose.local.yaml`). Il passaggio dell'enterprise a un repository privato, il gateway LLM e la sincronizzazione delle caselle dopo il login sono nelle wave seguenti.
+> **Stato:** la divisione del server è fatta (wave 1 della specifica core ed enterprise, nel repository privato `qamille-enterprise`): `server/` è il core (utenti creati dall'amministratore, accesso con username e password, dispositivi, calcolo, pagina `/admin`), `enterprise/server/` di `qamille-enterprise` è il crate enterprise (registrazione da sé, recupero per posta, «Continua con Google», abbonamenti). Sono due binari e due immagini, uno per repository: `qamille-server` e `qamille-server-enterprise`. L'app non avvia più un server locale né installa modelli (wave 2): senza server è un client di posta completo con la ricerca per parole; chi vuole tutto sul proprio PC usa il server core in Docker ([guida](server-sul-pc.md), `server/compose.local.yaml`). Il gateway LLM e la sincronizzazione delle caselle dopo il login sono nel core ([server/README.md](../server/README.md)).
 
-Una sola app e un solo server, dallo stesso commit. Le edizioni differiscono per **configurazione**, non per codice: l'app sa a quale server parlare (si decide alla build), il server sa che cosa vende (si decide all'avvio). Decisioni e motivi: [specifica «Vendita Professional»](specs/2026-11-16-vendita-professional-design.md) e [ADR-0013](adr/ADR-0013-vendita-professional.md), dopo [ADR-0012](adr/ADR-0012-accesso-password-edizioni.md).
+Una sola app e un solo core del server. Le due app differiscono per **configurazione**, non per codice: la Professional ha già l'indirizzo del suo server (si decide alla build), nell'altra lo scrive la persona. Il server Professional è il core con rotte e regole in più, che entrano dai punti di estensione di `server/src/ext.rs`, e sa che cosa vende (si decide all'avvio). Decisioni e motivi: la specifica «Vendita Professional» e ADR-0013, nel repository privato `qamille-enterprise`, dopo [ADR-0012](adr/ADR-0012-accesso-password-edizioni.md).
 
 ## In breve
 
@@ -13,7 +13,7 @@ Una sola app e un solo server, dallo stesso commit. Le edizioni differiscono per
 | Account | li crea l'amministratore | registrazione dall'app, per posta o con Google |
 | Accesso con Google | facoltativo (client dell'organizzazione) | acceso |
 | Abbonamenti | spenti: il calcolo è per tutti gli utenti attivi | prova, piani, `402` senza abbonamento |
-| Che cosa si paga | niente | il calcolo sul server (e domani la sincronizzazione) |
+| Che cosa si paga | niente | il calcolo sul server e la sincronizzazione delle caselle |
 
 L'edizione open source funziona anche senza account e senza server: posta, ricerca, riunioni in locale. La Professional chiede sempre l'accesso (decisione del proprietario, 2026-11-19: è il servizio che si vende; chi vuole l'app senza account ha l'open source); con l'account ma senza abbonamento la posta resta in locale e il calcolo sul server chiede l'abbonamento.
 
@@ -28,7 +28,7 @@ L'edizione open source funziona anche senza account e senza server: posta, ricer
 
 L'app **non** ha bisogno di nulla per «Continua con Google»: l'accesso passa dal server.
 
-**Server, all'avvio** (`server.toml` e variabili `QAMILLE_*`, dettagli in [server/README.md](../server/README.md) per il core e in [enterprise/server/README.md](../enterprise/server/README.md) per l'enterprise). La colonna «Di» dice chi legge la chiave: un core che trova una chiave dell'enterprise la ignora e lo scrive nel log all'avvio.
+**Server, all'avvio** (`server.toml` e variabili `QAMILLE_*`, dettagli in [server/README.md](../server/README.md) per il core e nel README di `enterprise/server`, nel repository `qamille-enterprise`, per l'enterprise). La colonna «Di» dice chi legge la chiave: un core che trova una chiave dell'enterprise la ignora e lo scrive nel log all'avvio.
 
 | Chiave | Di | Open source | Professional |
 | --- | --- | --- | --- |
@@ -55,7 +55,7 @@ $env:QAMILLE_SERVER = "https://qamille.example.com"
 .\build-release.bat
 ```
 
-Le due build scrivono in cartelle diverse e non si toccano. Un valore non valido di `/server` ferma la build: un Professional non esce mai per sbaglio come self-hosted. In una pipeline di rilascio le due credenziali della posta e il certificato di firma vengono dai segreti della pipeline, mai dal repository.
+Le due build scrivono in cartelle diverse e non si toccano. Un valore non valido di `QAMILLE_SERVER` ferma la build: un Professional non esce mai per sbaglio come self-hosted. In una pipeline di rilascio le due credenziali della posta e il certificato di firma vengono dai segreti della pipeline, mai dal repository.
 
 ### Disinstallare la Professional
 
@@ -71,7 +71,7 @@ La prova con l'installatore vero (installare, accendere l'avvio all'accesso, dis
 
 ## Firma e aggiornamenti
 
-**Stato:** preparati nell'app e nel workflow di release di `qamille-enterprise`, spenti finché il proprietario non dà le chiavi e un indirizzo pubblico (elenco in fondo). Nessun effetto sull'open source né sulle copie portatili.
+**Stato:** preparati nell'app e nella sua build, spenti finché il proprietario non dà le chiavi e un indirizzo pubblico e il workflow di release di `qamille-enterprise` non li usa (elenco in fondo). Nessun effetto sull'open source né sulle copie portatili.
 
 **Aggiornamenti nell'app** (`desktop/src-tauri/src/updates.rs`, `desktop/src/components/UpdateNotice.tsx`). Il plugin ufficiale `tauri-plugin-updater` si registra solo se valgono tutte e quattro: l'exe è costruito con le due variabili qui sotto, l'edizione è la Professional e Qamille è installato dal suo installatore (accanto all'exe c'è `uninstall.exe`). Se ne manca una il plugin non si registra e niente controlla aggiornamenti.
 
@@ -80,7 +80,7 @@ La prova con l'installatore vero (installare, accendere l'avvio all'accesso, dis
 | `QAMILLE_UPDATER_PUBKEY` | la chiave pubblica dell'updater (minisign), quella che stampa `npx tauri signer generate` |
 | `QAMILLE_UPDATER_ENDPOINT` | l'indirizzo `https://` di `latest.json` (un indirizzo `http://` spegne l'updater) |
 
-La chiave e l'indirizzo arrivano al plugin da Rust, mai da `tauri.conf.json`; la pagina non ha permessi del plugin (`capabilities/main.json` non cambia), solo i comandi `update_status` e `update_install`. Un minuto dopo l'avvio, poi ogni 24 ore (un'ora dopo un controllo non riuscito, che va in `native.log`), Qamille legge `latest.json`: una versione più nuova si scarica subito, in background, solo da un indirizzo `https://`, con al massimo dieci minuti per il controllo e per lo scaricamento; se ne verifica la firma con la chiave, e la firma deve nominare la versione per cui è stata fatta (`requireSignedVersion`: la build di Tauri la scrive da sé), così un pacchetto vecchio firmato non passa per uno nuovo. A pacchetto pronto compare in basso a destra un avviso che resta finché non si sceglie, con «Riavvia e aggiorna». Il clic chiude Qamille come Esci, attraverso le guardie (bozze non salvate, registrazione, coda di Annulla invio): se una guardia tiene aperta la finestra non succede niente e l'avviso resta; altrimenti, all'uscita, parte l'installatore (modalità passiva, nessuna domanda), che riapre Qamille aggiornato e sullo schermo, senza gli argomenti del primo avvio (né `--autostart` né un link `mailto:` già aperto).
+La chiave e l'indirizzo arrivano al plugin da Rust, mai da `tauri.conf.json`; la pagina non ha permessi del plugin (`capabilities/main.json` non cambia), solo i comandi `update_status` e `update_install`. Un minuto dopo l'avvio, poi ogni 24 ore (un'ora dopo un controllo non riuscito, che va in `native.log`), Qamille legge `latest.json`: una versione più nuova si scarica subito, in background, solo da un indirizzo `https://`, con al massimo dieci minuti per il controllo e per lo scaricamento; se ne verifica la firma con la chiave, e la firma deve nominare la versione per cui è stata fatta (`requireSignedVersion`: la build di Tauri la scrive da sé), così un pacchetto vecchio firmato non passa per uno nuovo. A pacchetto pronto la fascia di stato sotto la barra del titolo mostra un avviso che resta finché non si sceglie, «È pronta la versione … di Qamille», con «Novità» (se la release ha note) e «Riavvia e aggiorna». Il clic chiude Qamille come Esci, attraverso le guardie (bozze non salvate, registrazione, coda di Annulla invio): se una guardia tiene aperta la finestra non succede niente e l'avviso resta; altrimenti, all'uscita, parte l'installatore (modalità passiva, nessuna domanda), che riapre Qamille aggiornato e sullo schermo, senza gli argomenti del primo avvio (né `--autostart` né un link `mailto:` già aperto).
 
 **Artefatti dell'updater.** `tauri.professional.conf.json` non li chiede. `build-release.bat`, con `QAMILLE_SERVER` e `TAURI_SIGNING_PRIVATE_KEY` impostate (più `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` se la chiave ne ha una), aggiunge `--config src-tauri/tauri.updater.conf.json` (`bundle.createUpdaterArtifacts: true`) e Tauri scrive accanto all'installatore la sua firma per l'updater, `app\target\release\bundle\nsis\<installatore>.exe.sig`. Senza la chiave il comando dell'installatore è quello di prima, byte per byte (controllo 27 di `desktop/tests/native-feel.mjs`).
 
@@ -94,23 +94,23 @@ La chiave e l'indirizzo arrivano al plugin da Rust, mai da `tauri.conf.json`; la
 
 Con `QAMILLE_SIGNING_PFX` impostata, `build-release.bat` aggiunge `--config src-tauri/tauri.signing.conf.json` (`bundle.windows.signCommand`). Così Tauri firma, con `desktop/src-tauri/windows/sign.ps1` (`signtool sign /fd SHA256 /tr <timestamp> /td SHA256`), il programma che mette nell'installatore, il disinstallatore e l'installatore, prima di scriverne la firma per l'updater: il `.sig` vale per l'installatore firmato. Tauri rimette poi il programma che ha costruito com'era, non firmato; per questo `build-release.bat` firma anche il `Qamille.exe` portatile in `release\`, con lo stesso script. La password resta nell'ambiente: lo script mette il PFX in un archivio certificati suo, dell'utente corrente, firma per impronta e poi toglie l'archivio, il certificato e la sua chiave privata, così la password non arriva mai su una riga di comando né in un log. Senza `QAMILLE_SIGNING_PFX` il comando dell'installatore è quello di prima, byte per byte (controllo 27).
 
-Nel workflow di release di `qamille-enterprise` (`.github/workflows/release.yml`) il certificato viene dai segreti `WINDOWS_CERTIFICATE` (il PFX in base64, scritto in un file temporaneo del runner e cancellato alla fine del job anche se fallisce) e `WINDOWS_CERTIFICATE_PASSWORD`. Senza i segreti uno step scrive un avviso e la release esce come prima, non firmata; il certificato senza la sua password ferma subito il job. Con i segreti, dopo la build, uno step controlla che lo zip portatile e l'installatore abbiano una firma valida; con un nucleo di prima di questa firma (senza `tauri.signing.conf.json`) scrive invece un avviso e la release esce non firmata. Lo script di firma toglie anche gli archivi di certificati lasciati da una firma interrotta a metà.
+Il workflow di release di `qamille-enterprise` (`.github/workflows/release.yml`) non firma: alla build passa solo i segreti nominati in `secrets` di `.github/release.json`, oggi il client Google della posta, e nessuno step scrive il certificato in un file. La release esce non firmata. Lo script di firma toglie anche gli archivi di certificati lasciati da una firma interrotta a metà.
 
 **Che cosa manca al proprietario:**
 
-1. I segreti di GitHub di `qamille-enterprise`: `WINDOWS_CERTIFICATE` e `WINDOWS_CERTIFICATE_PASSWORD` per la firma del codice, che si possono aggiungere in qualsiasi momento (una release costruita su un nucleo di prima di questa firma scrive solo un avviso); `TAURI_SIGNING_PRIVATE_KEY` e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` per l'updater, con la chiave pubblica della stessa coppia come `QAMILLE_UPDATER_PUBKEY`. La coppia si genera una volta sola: una chiave privata nuova fa rifiutare ogni aggiornamento alle copie già installate.
+1. I segreti di GitHub di `qamille-enterprise`, e il workflow che li porta alla build: per la firma del codice il certificato e la sua password, con uno step che scrive il PFX in un file e imposta `QAMILLE_SIGNING_PFX` e `QAMILLE_SIGNING_PFX_PASSWORD`; per l'updater `TAURI_SIGNING_PRIVATE_KEY` e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, con la chiave pubblica della stessa coppia come `QAMILLE_UPDATER_PUBKEY`. La coppia si genera una volta sola: una chiave privata nuova fa rifiutare ogni aggiornamento alle copie già installate.
 2. Un indirizzo **pubblico** per `latest.json` e per l'installatore (`QAMILLE_UPDATER_ENDPOINT`): gli asset delle release di un repository privato non si scaricano senza token.
 3. Pubblicare di nuovo l'installatore: l'updater di Windows installa l'installatore NSIS, mentre oggi la release pubblica solo lo zip, per scelta del proprietario.
 
-Finché 2 e 3 non sono decisi, lo step che scrive `latest.json` nel workflow resta commentato, con la spiegazione di che cosa farà.
+Il workflow non ha uno step che scrive `latest.json`: va aggiunto quando 2 e 3 sono decisi.
 
-**Prove fatte e prove da fare.** Fatte, su un PC con un certificato di prova fatto apposta (mai uno vero): la firma dentro la build di Tauri (`tauri bundle` con `tauri.signing.conf.json`: installatore, programma che contiene e disinstallatore firmati, nessuna password nel log né nello script NSIS, nessun archivio o chiave rimasti), la firma del `Qamille.exe` portatile, il comando dell'installatore identico senza le variabili. Restano al proprietario, o al Task 9 della fase 3: una prova del workflow con «Run workflow» (`workflow_dispatch`) senza «publish», prima senza i segreti (compare l'avviso e la build passa) e poi con il certificato vero; una build vera con `build-release.bat` e il certificato; un aggiornamento vero da una versione installata alla successiva.
+**Prove fatte e prove da fare.** Fatte, su un PC con un certificato di prova fatto apposta (mai uno vero): la firma dentro la build di Tauri (`tauri bundle` con `tauri.signing.conf.json`: installatore, programma che contiene e disinstallatore firmati, nessuna password nel log né nello script NSIS, nessun archivio o chiave rimasti), la firma del `Qamille.exe` portatile, il comando dell'installatore identico senza le variabili. Restano al proprietario, o al Task 9 della fase 3: una prova del workflow con il certificato vero, quando lo porta alla build; una build vera con `build-release.bat` e il certificato; un aggiornamento vero da una versione installata alla successiva.
 
 ## Avviare i due server
 
 **Open source self-hosted** (core): `server/compose.yaml`, come in [server/README.md](../server/README.md), «Distribuzione con Docker Compose»; immagine `qamille-server:local`. Gli utenti li crea l'amministratore: `docker compose exec server qamille-server user create <nome>`.
 
-**Professional** (enterprise): `enterprise/server/compose.yaml` (immagine `qamille-server-enterprise:local`, vedi [enterprise/server/README.md](../enterprise/server/README.md)), con in `.env` (parte da `enterprise/server/.env.example`):
+**Professional** (enterprise): `enterprise/server/compose.yaml` del repository `qamille-enterprise` (immagine `qamille-server-enterprise:local`, vedi il README della stessa cartella), con in `.env` (parte da `.env.example`, lì accanto):
 
 ```sh
 QAMILLE_EDITION=professional
@@ -129,7 +129,7 @@ e i piani in `server.toml` nel volume dei dati (esempio nel README dell'enterpri
 
 Senza Google e senza posta, con il processore finto:
 
-1. Server enterprise (dalla cartella `enterprise/server/`):
+1. Server enterprise (dalla cartella `enterprise/server/` di `qamille-enterprise`):
 
    ```sh
    export QAMILLE_DATA_DIR=./prova QAMILLE_BIND=127.0.0.1:8787 QAMILLE_ADMIN_BIND=127.0.0.1:8788
@@ -153,7 +153,7 @@ Segreti della pipeline o un repository privato del venditore: client Google dell
 
 ## Prima di vendere
 
-Stato al 18 novembre 2026 (wave 9, Task 8). L'elenco con i motivi è nella specifica, «Prima di vendere davvero».
+Stato al 18 novembre 2026 (wave 9, Task 8). L'elenco con i motivi è nella specifica «Vendita Professional», «Prima di vendere davvero». `site/` e `deploy/` sono cartelle del repository `qamille-enterprise`.
 
 **Fatto (impianto, senza testo legale):**
 

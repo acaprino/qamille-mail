@@ -52,7 +52,7 @@ integrazioni con altri programmi riapplica la relativa configurazione dopo lo
 spostamento. Su un altro computer o con un altro utente di Windows le credenziali
 seguono «Spostare la cartella su un altro computer o utente», più sotto.
 
-**Avvio all'accesso** (Impostazioni → Generali → Windows, spento per default):
+**Avvia Qamille all'accesso a Windows, nell'area di notifica** (Impostazioni → Generali → Windows, spento per default):
 Windows avvia questa copia nell'area di notifica. Ogni copia ha la sua voce, con
 il nome della cartella e un codice della sua cartella data, che si vede e si
 spegne anche in Gestione attività → App di avvio. La voce nomina l'eseguibile di

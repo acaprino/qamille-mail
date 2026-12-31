@@ -152,6 +152,9 @@ const steps = [
     const rows = () => app.page.locator('.mail-row').count();
     // The old mail has a share of each minute's requests, and goes on a minute later when the steps before used it up.
     await until('the old mail is here', async () => (await app.invoke('workspace_snapshot')).accounts.find((a) => a.email === ME).history.complete, { timeout: 150_000 });
+    // A list that was whole when the old mail came has grown with it, to the last message: opened again, it has one page.
+    await app.folder('Archivio');
+    await app.folder('Posta in arrivo');
     arrives(app, 'Mentre si carica');
     await more.waitFor();
     for (let i = 0; i < 5 && await more.isVisible(); i++) {

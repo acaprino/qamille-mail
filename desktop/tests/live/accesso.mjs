@@ -234,15 +234,18 @@ export default [
   }],
   ['Una sincronizzazione non riuscita si legge, l’avviso si chiude e «Riprova» porta la posta', async (app) => {
     const failed = app.page.getByText('Sincronizzazione non riuscita', { exact: true });
-    await answering(app, 'sync_mail', { code: 'mail', message: 'Prova di errore' }, async () => {
+    const fail = () => answering(app, 'sync_mail', { code: 'mail', message: 'Prova di errore' }, async () => {
       await app.button('Sincronizza posta').click();
       await failed.waitFor();
     }, { error: true });
+    await fail();
     const notice = app.button(/^Chiudi la notifica: .*Prova di errore/);
     await notice.click();
     await notice.waitFor({ state: 'hidden' });
     await silently(app, async () => {
       arrives(app, 'Con «Riprova»');
+      // The mailboxes connected again above take up their watch within a minute: that pass clears the failure.
+      if (!(await failed.isVisible())) await fail();
       await app.button('Riprova', failed.locator('xpath=..')).click();
       await app.row('Con «Riprova»').waitFor();
     });

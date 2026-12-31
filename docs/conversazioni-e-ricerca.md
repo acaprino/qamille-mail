@@ -34,8 +34,8 @@ La lista carica una pagina per volta. Aprendo una conversazione, Qamille legge i
 messaggi necessari e può preparare le due righe vicine dai dati già sul dispositivo.
 Il [precaricamento](posta-uso-quotidiano.md#1-passare-da-un-messaggio-allaltro)
 lascia invariato lo stato di lettura e non consuma la quota di download IMAP.
-Per mantenere la posta sul dispositivo usa **Archivio locale** nelle impostazioni
-dell’account.
+Per mantenere la posta sul dispositivo attiva **Tieni tutta la posta offline** in
+**Impostazioni → Posta → Archivio locale**.
 
 ## Cercare e controllare le fonti
 

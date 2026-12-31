@@ -70,6 +70,7 @@ flowchart TD
       'Un account Google senza il permesso per il calendario mostra «Collega Google Calendar»: il consenso si dà nella finestra del browser.',
       'Quando il permesso scade, la riga dell’account dice «Ricollega Google Calendar» e il calendario mostra gli appuntamenti dell’ultima sincronizzazione, in sola lettura, sotto l’avviso «Manca l’accesso a Google Calendar».',
       'I calendari in sola lettura portano l’etichetta «Sola lettura» e i loro eventi non si modificano.',
+      'Un invito che non hai accettato porta un segno accanto al titolo: una clessidra se non hai risposto, un punto di domanda per «Forse», una croce e il titolo barrato se hai rifiutato. Le parole «Da confermare», «Forse» o «Rifiutato» si leggono dove c’è spazio e passando sul titolo.',
     ],
     sources,
   },

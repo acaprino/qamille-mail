@@ -104,6 +104,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 ## Varianti e casi limite
 
 - Se la copertura è incompleta o non verificata compare «Parziali» (nome accessibile «Risultati parziali»). «Cerca sul server» appare solo se la ricerca remota è disponibile. Vedi [Risultati parziali](cerca-risultati-parziali.md).
+- Se cerchi per allegato, nome o tipo di file, «Parziali» compare anche finché Qamille non ha letto gli allegati di tutti i messaggi, e dice in quanti mancano: «Allegati ancora da leggere in 12 messaggi.»
 - Durante la ricerca sul server il riquadro offre «Annulla ricerca sul server»; se ce ne sono altri, «Altri risultati dal server».
 
 ## Codice

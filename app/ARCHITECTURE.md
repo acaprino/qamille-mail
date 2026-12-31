@@ -45,6 +45,8 @@ is invalid, the saved file retains its original bytes. `files.rs` resolves
 attachment names, while `metadata.rs` calculates section paths and sizes.
 `domain/pec.rs` interprets the envelope and receipts, `infrastructure/attach.rs`
 writes files, and `infrastructure/mail_cache.rs` owns the shared cache prefix.
+`infrastructure/saved_page.rs` keeps the page of a downloaded message (`Email::page`).
+The reader takes the HTML and the embedded pictures from it, without the server.
 See [ADR-0017](../docs/adr/ADR-0017-formato-dei-messaggi.md) and the
 [synthetic mail cases](../docs/formato-email.md).
 
@@ -243,10 +245,12 @@ evicts an opened text, because that one may have cost a download.
    the one before, also when the new list is empty. An explicit opening goes first.
    When it asks for a text that is being prepared, it waits for that one, which is
    kept whatever generation asked for it.
-3. The provider port `load_local_body` returns a text only from local files. Its
-   default is «nothing here»: Gmail and plain IMAP never open a connection for a
-   neighbour. The certified adapter reads originals up to a quarter of the entry
-   limit, since the envelope, its parts and the text are in memory together.
+3. The provider port `load_local_body` returns a text only from local files.
+   `ProviderRegistry` first reads the saved page of a downloaded message
+   (`infrastructure/saved_page.rs`), for every provider. Without one the default is
+   «nothing here»: Gmail and plain IMAP never open a connection for a neighbour. The
+   certified adapter reads originals. Pages and originals are read up to a quarter of
+   the entry limit, since the file, its parts and the text are in memory together.
 4. Access, account and revision are checked before reading and again before the
    text is kept. A missing, oversized or changed entry is skipped in silence, and so
    is one that makes its reader panic. Each gives its reserved bytes back.
@@ -468,8 +472,10 @@ the initial inventory from incremental changes. An OAuth account that moved uses
 the Gmail API for reads, label changes and delivery. A previously authorized
 IMAP IDLE connection may trigger a history check. App passwords keep the
 IMAP and SMTP path. API bandwidth, API rate limits and background IMAP bytes
-are tracked separately from local disk usage. **No real mailbox has moved**: only
-the tests call the move.
+are tracked separately from local disk usage. The first sync
+after a start or a sign-in moves an OAuth mailbox to the API by itself, once Google
+confirms its address and permissions (`MailService::sync_connected`). A mailbox that
+was suspended, or returned to IMAP by hand, stays as it is.
 
 `infrastructure/providers/gmail/api/` is the only client of the Gmail API. Drafts,
 aliases and labels of every OAuth account already use it, and so does everything a
@@ -490,8 +496,10 @@ write is asked once.
 | `gateway.rs` | `ApiGateway`, a mailbox that lives on the API alone. |
 
 The bytes of background API answers go through the same `Budget` and `Meter` as
-IMAP, in the file of the API: each path has its own allowance. When the count is
-unavailable, background work stops and interactive requests go on.
+IMAP, in the file of the API: each path has its own allowance. On the API path the
+index of mail older than a day stops 200 MB before the limit. That part stays for
+the mail that arrives later. The offline copy of an account that keeps all its mail
+can use the whole allowance. When the count is unavailable, background work stops and interactive requests go on.
 
 The Gmail adapter chooses the way for each account. `MailGateway::transport`
 returns another adapter for that mailbox, or none for the registered one, and

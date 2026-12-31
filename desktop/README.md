@@ -12,8 +12,9 @@ the UI keeps incomplete-audio warnings visible. See the [crash recovery report](
 
 Finished AI results have separate recovery checkpoints: reopening a meeting or
 restarting the app can confirm a previously finished result without calling the
-provider again. Run `pwsh -NoProfile -File checks/meetings/verify-durability.ps1`
-from the project root; add `-Endurance` for the synthetic two-hour audio test.
+provider again. Run `cargo test --manifest-path app/Cargo.toml --lib meeting_ -- --test-threads=1`
+from the project root. The synthetic two-hour audio test, which writes about 350 MB,
+runs only on request: `cargo test --manifest-path app/Cargo.toml --lib two_hour -- --ignored`.
 
 The [online mail and local index specification](../docs/posta-online-specifica.md) describes the storage roadmap. Per-account limits, explicit offline downloads and a text-free semantic index are implemented.
 
@@ -46,7 +47,7 @@ Shortly before an online meeting, a chip appears at the top centre of the screen
 above other windows, with the meeting title, its time and **Join**, **Join and
 record** and **×**. **Join and record** opens the link and starts a recording with
 the default microphone and system audio. Turn reminders off or choose 1, 2, 5 or
-10 minutes ahead in **Settings → General**. Qamille must be running, even
+10 minutes ahead in **Settings → Meetings**. Qamille must be running, even
 minimized.
 
 Local events and the primary Google calendar of each account with calendar access
@@ -60,8 +61,7 @@ which `src-tauri/build.rs` regenerates in `src-tauri/permissions/main-window.tom
 from `generate_handler!` in `src-tauri/src/main.rs`. A new command therefore
 needs no permission edit, unless only the chip should call it.
 
-Behaviour and limits: [specification](../docs/specs/2026-11-03-promemoria-riunioni-design.md),
-[ADR-0004](../docs/adr/ADR-0004-promemoria-riunioni.md).
+Behaviour and limits: [ADR-0004, version 2](../docs/adr/ADR-0004-v2-promemoria-riunioni.md).
 
 ## Storage for each account
 
@@ -71,15 +71,15 @@ without a per-account policy keep Unlimited until the user chooses a limit, so
 installing the update does not silently remove their local mail.
 
 The quota counts serialized mail/account data, drafts, referenced attachments and
-semantic index records. The shared model is separate. Ten percent of a limited
-account's budget is reserved for pending commits. Actual disk use also includes
-shared storage overhead and temporary files. Windows disk-space checks protect
-writes, including Unlimited accounts.
+semantic index records. Ten percent of a limited account's budget is reserved for
+pending commits. Actual disk use also includes shared storage overhead and temporary
+files. Windows disk-space checks protect writes, including Unlimited accounts.
 
 When space is required, the oldest replaceable mail in that account is removed
 locally. Other accounts and Gmail originals stay unchanged. Task references, local
 messages without a verified remote locator, drafts and pending actions are protected.
-Reducing a limit previews cleanup and requires an explicit **Apply limit** action.
+Reducing a limit previews cleanup and requires an explicit **Apply limit and clear
+local copies** action.
 
 The [Gmail API migration](../docs/superpowers/plans/2026-12-27-gmail-api.md)
 keeps the existing local archive. Migrated OAuth accounts retrieve IDs, labels
@@ -95,9 +95,10 @@ the Gmail API or IMAP download allowances. The session cache holds up to 20 mess
 and 16 MiB. Prefetch uses up to 4 MiB per neighbor within that budget. It stops
 and frees its memory in the tray or when Windows runs low on memory.
 
-**Send** checks the saved draft for a promised file that is missing, an empty subject
-and the limits of a certified provider. One dialog lists what it finds. The core
-queues the message only for the revision and the warnings that were accepted.
+**Send** checks the saved draft for a promised file that is missing, an attached file
+of 0 bytes, an empty subject and the limits of a certified provider. One dialog lists
+what it finds. The core queues the message only for the revision and the warnings that
+were accepted.
 
 New profiles block remote images until the reader grants access for that opening.
 Upgrades retain the prior loading preference. **Settings → General → Reading**
@@ -108,9 +109,11 @@ pre-send checks, saved searches and rules with a preview.
 
 The clicked row and reading pane show the pending selection immediately.
 Conversation details load after the message. **Keep all mail offline** requests
-resumable content downloads. The IMAP path allows 64 MiB of new MIME data
-per pass. Missing sources, oversized messages or insufficient
-quota leave a visible partial state. Protected offline contents stay in place.
+resumable content downloads. Downloaded messages open with their formatting and the
+pictures they contain, also without a network. Pictures a sender keeps on a website
+still need it. The IMAP path allows 64 MiB of new MIME data per pass. Missing sources,
+oversized messages or insufficient quota leave a visible partial state. Protected
+offline contents stay in place.
 Use **Sync mail** and **Refresh storage status** to check progress.
 
 The [indexing service](../docs/indicizzazione-completa.md) works through accessible
@@ -126,7 +129,7 @@ Settings → Compute chooses where indexing, semantic search and transcription r
 Two builds of the same app (`app/src/edition.rs`):
 
 - **Self-hosted**: `build-release.bat` → `release\`, installed into `D:\Software\Qamille`; the server address is written by hand.
-- **Professional**: `set QAMILLE_SERVER=https://…` then `build-release.bat` → `release\`, installed into `D:\Software\Qamille-Professional`, plus the per-user NSIS installer in `release\installer\` (`src-tauri/tauri.professional.conf.json`). `QAMILLE_PRESET_SERVER` is validated by `app/build.rs`: an invalid value fails the build. The first start shows «Sign in to Qamille» with «Continue without an account», which opens the app as a mail client.
+- **Professional**: `set QAMILLE_SERVER=https://…` then `build-release.bat` → `release\`, installed into `D:\Software\Qamille-Professional`, plus the per-user NSIS installer in `release\installer\` (`src-tauri/tauri.professional.conf.json`). `QAMILLE_PRESET_SERVER` is validated by `app/build.rs`: an invalid value fails the build. This edition needs an account: every start without a session shows «Sign in to Qamille», with «Create account» where the server allows it.
 
 Preview scenarios: set `window.__previewServer = { edition: 'professional' | 'self-hosted', probe: 'found' | 'unreachable' | 'not_qamille' | 'incompatible', login: 'ok' | 'wrong' | 'temporary' | 'limit', offline: true, unlinked: true, mismatch: true }` before the app loads (`unlinked`: the server answers `401` after the sign-in until «Sign in again»; `mismatch`: it serves another model than the index until «Reindex», compute wave 3). Tests: `node --test tests/server-connect-logic.mjs`, and against the preview `tests/server-connect.mjs`, `tests/compute-settings.mjs`, `tests/onboarding-professional.mjs`.
 
@@ -134,9 +137,12 @@ Preview scenarios: set `window.__previewServer = { edition: 'professional' | 'se
 
 The main desktop window is borderless. Drag the header or Qamille logo to move
 it; double-click the header to maximize or restore. The header's minimize,
-maximize and close buttons follow the selected theme. Close still checks unsaved
-settings and saves open drafts and meeting notes. Run `node tests/window-native.mjs`
-after a standalone debug build to verify the controls with isolated sample data.
+maximize and close buttons follow the selected theme. Close keeps Qamille in the
+notification area, unless you turn that off in **Settings → General**. **Quit** in the
+icon's menu, or Close with that setting off, checks unsaved settings, saves open
+drafts and asks before it stops a recording. Run `node tests/window-native.mjs` with Qamille closed to verify
+the controls of `release/Qamille.exe` (or of the program in `QAMILLE_NATIVE_EXE`) with
+isolated sample data.
 
 On Windows, double-click **build-release.bat** in the project root to install
 the locked frontend dependencies (when `node_modules` is missing), build the interface
@@ -152,7 +158,7 @@ build. Double-click `Preview-Qamille.cmd` for a separate sample workspace.
 
 Qamille is portable by default. All app-owned data lives in **data/** beside
 the executable: mail, drafts and copied attachments, meetings, search indexes,
-downloaded models, credentials and WebView preferences. Keep the entire **data/**
+credentials and WebView preferences. Keep the entire **data/**
 folder when upgrading to preserve mail history. Follow the [portable storage
 guide](../docs/portable.md) when moving to another PC or Windows account. The
 folder must be writable. Keep it private and include it in backups.
@@ -190,7 +196,7 @@ cargo build --locked --features custom-protocol
 ```
 
 The executable is `app/target/debug/qamille-desktop.exe`. The first build needs
-Rust, Microsoft's C++ build tools, WebView2, and the existing ONNX runtime download.
+Rust, Microsoft's C++ build tools and WebView2.
 This is a debug build, not a performance or installer release.
 
 ## Mail in the desktop app
@@ -203,20 +209,18 @@ sync. The IMAP notification connection renews after 50 minutes, with a
 five-minute recovery sync and retry delays from 1 to 60 seconds.
 See [Gmail and local storage](../docs/gmail.md).
 
-After connecting an account or requesting a manual sync, a small overlay shows
-preparation and completion for three seconds, then closes automatically. It does
-not move the page or require dismissal. Routine background sync shows only the
-single activity indicator; the Sync mail button stays clickable and carries no
-spinner of its own. Errors appear for six seconds with **Try again**;
-afterwards the toolbar retains the error details and remains available to retry.
-The empty inbox no longer repeats the sync phase: the indicator is the only
-persistent representation while a download runs. First
+While a sync runs, manual or in the background, only the single activity indicator
+shows it: the empty inbox does not repeat the sync phase. The **Sync mail** button
+waits for the sync to end and carries no spinner of its own. When a sync fails, a
+notice says why, and **Sync failed** with **Retry** stays under the title bar until
+mail is up to date. When Google cannot be reached there is one notice at a time, and
+it goes by itself after ten seconds; the same holds for the server of another mailbox.
+Other errors stay until you close them or the problem changes. First
 sync starts when the account is discovered (within five seconds), even if the
 IDLE notification connection is unavailable. Status is restored from the running
 service when the interface opens; no estimated percentage is shown.
-Regression checks: `npm run test:sync` against the local preview server (set
-`QAMILLE_PREVIEW_URL` for a port other than 5187), plus the `sync_feedback`
-service tests and `application::mail_sync` unit tests in `app`.
+Regression checks: the `sync_feedback` service tests and the `application::mail_sync`
+unit tests in `app`.
 `npm run test:sync:native` verifies the packaged background worker and retry UI
 using a disposable account without credentials; it never connects to Google.
 
@@ -245,17 +249,18 @@ them open normally, evict nothing and drop the fields on the next save.
 - Archive, trash, read/unread, pins, done, snooze and local task views. Gmail
   actions use the account's active transport. Provider failures remain visible.
 - Rich-text drafts with autosave, explicit save on close, signatures, attachments,
-  reply/forward, sending and scheduling while the app is running.
+  reply/forward and immediate sending. Deliveries scheduled through MCP and older
+  scheduled drafts leave while the app is running.
 - Multiple draft tabs at the foot of the window, shown only while a draft is open. Open several messages with
   **New message**; click a tab to switch, and use **−** or **Esc** to collapse
   its editor. The inbox remains usable. **×** saves and closes just that tab.
-  Each draft keeps its own text, formatting and autosave while collapsed. Closing
-  the desktop waits for every open draft to save; a failed save keeps it open.
-- Settings, Google sign-in, app passwords, local calendar, existing meeting notes,
-  assistant questions and local search-model management.
+  Each draft keeps its own text, formatting and autosave while collapsed. Quitting
+  Qamille waits for every open draft to save; a failed save keeps it open.
+- Settings, Google sign-in, app passwords, local calendar, existing meeting notes
+  and assistant questions.
 - Light/dark/automatic appearance and keyboard shortcuts: Ctrl+K, N, R, E, arrows. **Settings → General → Appearance** selects Light, Dark or Automatic; Automatic follows the operating-system theme immediately. The choice is stored on this device, also applies to the meeting reminder window and adapts sandboxed HTML email content without changing the saved message. The toolbar button switches between explicit Light and Dark.
-- Email actions (including Done, Send, scheduling and discarding drafts) show an
-  Undo notification at the bottom left with a countdown and progress bar. The
+- Email actions (including Done, Send and discarding drafts) show an
+  Undo notification at the bottom right with a countdown and progress bar. The
   default is 5 seconds; Settings → General → Undo time offers 5–30 seconds.
   Ctrl+Z outside the editor undoes the latest available action.
 
@@ -265,10 +270,11 @@ Several changes to one message are applied together after their deadlines, so a
 sequence of moves uses only the final destination. Keep the app open to apply
 pending actions; they are saved and resume on reopening. An interrupted operation
 whose server result is unknown is shown for review and never automatically retried.
+Actions that failed, and those that wait for the network, stand at the top of the
+page in every section, with their reason. A waiting action shows the seconds to its
+next attempt and **Give up**. A failed one stays until **Dismiss**.
 Done messages appear in Archive as well as being archived on the original account.
-- IBM Plex Sans is the interface font, bundled locally for offline use, including
-  its variable weights. Font files and the SIL Open Font License are in
-  `public/fonts/ibm-plex-sans/`.
+- The interface uses the Windows interface font (Segoe UI), taken from the system.
 
 ## Attachment previews
 
@@ -301,23 +307,23 @@ match the synced package. Qamille always takes the latest release of artcraft-we
 The vendor folder is generated and ignored by git. The app CSP allows `'wasm-unsafe-eval'` and
 `connect-src 'self'` for this; `'unsafe-eval'` stays off.
 
-Checks: `npm run test:attachment-preview`, `npm run test:attachment-panel`,
-`npm run test:embedded-preview` (real engines under the app CSP), and in `app`:
+Checks: `npm run test:attachment-preview` (with the real PDF engine),
+`npm run test:attachment-panel`, and in `app`:
 
 ```powershell
 cargo test --offline --test services document_preview
 ```
 ## Print and export email
 
-Open a message, choose **More actions** in the toolbar, then **Print email**,
+Open a message, choose **More message actions** in the toolbar, then **Print email**,
 **Print thread**, or **Download .eml**.
 Printing opens a preview with sender, recipients, full date, plain-text body and
 attachment names. **Print / Save PDF** opens the system print dialog. Each message
 starts on a new page; attachment contents are included in downloads, not printed.
 
-Select messages with the checkboxes in the message list. **Print selected** and
-**Download .mbox** then appear above the list.
-**Select loaded** selects the messages currently loaded in the active list/filter;
+Choose **Select messages** at the top of the message list to show the checkboxes.
+**Print selected** and **Download .mbox** then appear above the list.
+**Select loaded messages** selects the messages currently loaded in the active list/filter;
 use **Load more messages** to include older mail. Selection resets when changing
 folder, account, search or inbox tab.
 
@@ -348,7 +354,7 @@ to the desktop's data directory to share mail and permission profiles.
 Windows captures the selected microphone and output device separately.
 Recording requires an explicit click. Remote transcription uses
 **Settings → Assistant → OpenAI-compatible**,
-its endpoint and API key, plus the transcription model selected in Meeting.
+its endpoint and API key, plus the **Remote model** of **Settings → Meetings**.
 The endpoint must expose `/audio/transcriptions`. Transcription with the Qamille server's Whisper engine
 runs on the server; without a server the recording is saved and waits.
 Both modes process saved audio after recording ends. Summary generation uses the
@@ -376,7 +382,6 @@ npm test
 npm run test:undo
 npm run test:composers
 npm run test:attachment-preview
-npm run test:document-preview
 ```
 
 Native test scripts select English labels: start them on sample data whose regional
@@ -390,5 +395,6 @@ directory for this test: its send check uses a Sample account. The script refuse
 to proceed if any connected account is not a sample. Set `QAMILLE_TEST_DATA_DIR`
 to that same directory to also verify draft persistence after closing the window.
 
-`npm audit` reports no vulnerabilities for the current dependency set (React 19, Ark UI for
-React, Tailwind CSS v4, Motion).
+`npm audit` covers the dependencies of `package.json` (React 19, DOMPurify, Tailwind CSS v4 and
+the build tools). The libraries Sigrid is built on, such as Ark UI and Motion, are installed in
+`vendor/sigrid/node_modules` by `npm run sigrid:sync`, outside that check.

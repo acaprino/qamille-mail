@@ -49,7 +49,7 @@ const finish = async function finish(page, keepPointer, settle) {
 const init = undefined;
 const initArg = undefined;
 await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
-const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
+const sidebar = (page) => page.locator('[data-slot="sidebar"]');
 const settings = async (page, section) => {
   await sidebar(page).getByRole('button', { name: 'Impostazioni' }).click();
   await page.getByRole('heading', { name: 'Impostazioni', level: 1 }).waitFor();

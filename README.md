@@ -110,7 +110,7 @@ Ideas, bug reports and pull requests are welcome. Describe the problem, include 
 
 ## License
 
-Qamille's license is **not yet specified**. Available source does not automatically grant reuse rights. Third-party components retain their [own licenses](app/src/infrastructure/meeting_processing/THIRD_PARTY.md).
+Qamille is released under the [MIT license](LICENSE). The name and the logo are not part of it: see [TRADEMARKS.md](TRADEMARKS.md). Third-party components retain their [own licenses](app/src/infrastructure/meeting_processing/THIRD_PARTY.md).
 
 ---
 

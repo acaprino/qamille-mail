@@ -7,7 +7,7 @@ documenta buste, ricevute e dati di certificazione. Le regole di Qamille sono in
 
 ## Scelta del gestore
 
-Il [catalogo di Qamille](../../desktop/src/lib/pec.ts) in `21cff8e` riconosce il server IMAP
+Il [catalogo di Qamille](../../app/src/infrastructure/providers/pec/catalog.rs) riconosce il server IMAP
 salvato. Un dominio personalizzato può usare un gestore diverso da quello suggerito dall'indirizzo.
 Con un server sconosciuto mantenere la configurazione manuale e la PEC generica. Tutti usano
 `provider_id = "pec"`. Cambiarlo renderebbe inaccessibili le credenziali esistenti.

@@ -7,8 +7,8 @@ Percorsi in Qamille con i passi, le immagini disponibili e le istruzioni per rip
 - [Playbook dei test](../playbook/README.md) con controlli per pulsante, casi di errore e prove complete fino alla persistenza.
 - [Come riprodurre i flussi](riprodurre.md): avviare l’anteprima, lanciare un flusso, scriverne uno nuovo.
 - [Mappa delle schermate](mappa-schermate.md): le pagine dell’app e come si passa dall’una all’altra.
-- 60 flussi, 176 screenshot pubblicati dall’anteprima con i dati di esempio (`desktop/src/lib/sample.json`).
-- Restano da acquisire 31 immagini. I passi interessati lo indicano. Le richieste al backend verranno rilevate alla prossima acquisizione.
+- 60 flussi, 172 screenshot pubblicati dall’anteprima con i dati di esempio (`desktop/src/lib/sample.json`).
+- Restano da acquisire 35 immagini. I passi interessati lo indicano. Le richieste al backend verranno rilevate alla prossima acquisizione.
 
 ## Per categoria
 
@@ -48,7 +48,7 @@ L’elenco, il pannello di lettura e le azioni sui messaggi.
 | [Scegliere la vista di Posta in arrivo](flussi/posta-viste.md) | Posta in arrivo | Restringe l’elenco a Urgenti, Notifiche o Newsletter, torna a Tutte, raggruppa per conversazione. | 4 |
 | [Leggere un messaggio](flussi/posta-leggere.md) | Posta in arrivo | Apre un messaggio, ne guarda i dettagli e passa al successivo. | 4 |
 | [Completare, archiviare o cestinare un messaggio](flussi/posta-completare-archiviare.md) | Posta in arrivo | Toglie un messaggio da Posta in arrivo e, se ha sbagliato, lo riporta con «Annulla». | 5 |
-| [Fissare un messaggio e segnarlo come non letto](flussi/posta-fissare-non-letto.md) | Posta in arrivo | Fissa un messaggio in cima e rimette il pallino del non letto. | 3 |
+| [Fissare un messaggio e segnarlo come non letto](flussi/posta-fissare-non-letto.md) | Posta in arrivo | Fissa un messaggio, che resta al suo posto con la puntina accesa, e rimette il pallino del non letto. | 3 |
 | [Posticipare, dare una scadenza, aspettare una risposta](flussi/posta-posticipare.md) | Posta in arrivo | Manda un messaggio in Posticipati, in Da fare o in In attesa con una data. | 6 |
 | [Selezionare anche i messaggi in un gruppo chiuso](flussi/posta-selezione-gruppi.md) | Da fare | Chiude «Un giorno», seleziona tutto e controlla quante righe non vede. | 3 |
 | [Agire su più messaggi insieme](flussi/posta-selezione-multipla.md) | Posta in arrivo | Entra nella selezione, spunta più righe e le archivia, completa, stampa o esporta. | 4 |
@@ -138,7 +138,7 @@ Preferenze dell’app, account, servizi e moduli.
 |---|---|---|---|
 | [Impostazioni generali: nome, lingua, posta e interfaccia](flussi/impostazioni-generali.md) | Impostazioni › Generali | Cambia il nome, salva uscendo dalla pagina e consulta i tempi per annullare. | 5 |
 | [Impostazioni: colori e densità](flussi/impostazioni-colori.md) | Impostazioni › Colori e densità | Sceglie l’accento «Smeraldo» e la densità «Ampia». | 3 |
-| [Impostazioni: collegare un account di posta](flussi/impostazioni-account.md) | Impostazioni › Account | Consulta la guida Google, apre il modulo per la password per le app e quello per la frase di trasferimento. | 4 |
+| [Impostazioni: collegare un account di posta](flussi/impostazioni-account.md) | Impostazioni › Account | Vede gli account collegati, sceglie il tipo di quello da aggiungere, consulta la guida Google e apre la frase di trasferimento. | 4 |
 | [Impostazioni: firme e alias](flussi/impostazioni-firme.md) | Impostazioni › Firme e alias | Apre la firma «Work» e consulta la firma e la posizione dell’indirizzo principale. | 3 |
 | [Impostazioni: archivio locale](flussi/impostazioni-archivio.md) | Impostazioni › Archivio locale | Consulta lo spazio usato e apre le opzioni del limite per account. | 2 |
 | [Impostazioni: indice della ricerca](flussi/impostazioni-ricerca.md) | Impostazioni › Ricerca | Legge lo stato dell’indice e individua «Pausa» per ciascuna casella. | 1 |

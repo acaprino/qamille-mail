@@ -40,6 +40,8 @@ In `server/` copia `.env.local.example` in `.env` e scrivi dopo `QAMILLE_ADMIN_K
 
 ## 4. Avviare il server
 
+Prima del primo avvio apri `compose.local.yaml` e sostituisci il digest dell'immagine: nel file è un segnaposto di soli zeri, con cui `up` fallisce. Quello vero è nelle note dell'[ultima release](https://github.com/acaprino/qamille-mail/releases), alla voce «Images».
+
 ```
 docker compose -f compose.local.yaml up -d
 ```

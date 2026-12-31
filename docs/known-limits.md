@@ -1,9 +1,8 @@
 # Limiti noti della posta quotidiana
 
-Aggiornato il 28 dicembre 2026 per la pre-release Windows
-[`dev-6169e10`](https://github.com/acaprino/qamille-mail/releases/tag/dev-6169e10).
-Le [299 prove sul programma](playbook/2026-12-28-collaudo-posta-quotidiana.md)
-sono passate con un servizio Google simulato.
+Aggiornato il 31 dicembre 2026 per la versione 0.0.14.
+Le [299 prove sul programma](playbook/2026-12-28-collaudo-posta-quotidiana.md) del
+28 dicembre sono passate con un servizio Google simulato.
 
 ## Regole e archivio
 
@@ -14,8 +13,9 @@ per cui mancava ancora l'elenco dei file. Finché il gestore non fornisce di
 nuovo questi dati, l'anteprima di una regola sugli allegati può escludere
 un messaggio che dovrebbe comparire tra quelli **Da verificare**.
 
-**Ripeti l'anteprima quando la sincronizzazione ha acquisito l'elenco degli
-allegati.** La sola apertura del messaggio può lasciare la verifica in sospeso.
+**Ripeti l'anteprima quando Qamille ha acquisito l'elenco degli allegati.** In una
+casella collegata con Google lo legge l'indice di ricerca: controlla l'avanzamento
+in **Impostazioni → Ricerca**. Con IMAP arriva con la sincronizzazione. La sola apertura del messaggio può lasciare la verifica in sospeso.
 Da questa versione Qamille ricorda anche dopo il riavvio quali elenchi mancano.
 
 ### Una regola appena attivata salta i primi arrivi

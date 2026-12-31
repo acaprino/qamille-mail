@@ -99,20 +99,22 @@ flowchart TD
     category,
     page: 'Impostazioni › Colori e densità',
     summary: 'Sceglie l’accento «Smeraldo» e la densità «Ampia».',
-    goal: 'L’aspetto è di Sigrid; di Qamille si scelgono l’accento, il tono dei colori e la densità. Ogni scelta si applica subito a tutta l’app, senza salvare.',
+    goal: 'L’aspetto è di Sigrid; di Qamille si scelgono l’accento, il tono dei colori, la densità e il movimento. Ogni scelta si applica subito a tutta l’app, senza salvare.',
     diagram: `
 flowchart TD
   A[Impostazioni → «Colori e densità»] --> B[Colore di accento: 18 colori]
   A --> C[Tono: Tenue, Equilibrato, Vivace]
   A --> D[Densità: Compatta, Normale, Ampia]
+  A --> G[Movimento]
   B --> E[Tutta l’interfaccia cambia subito]
   C --> E
   D --> E
+  G --> E
   B -->|«Blu oceano di Qamille»| F[Torna all’accento predefinito]`,
     steps: [
       {
         user: 'Apre Impostazioni → «Colori e densità»',
-        see: 'Tre gruppi di scelte: Colore di accento, Tono, Densità. Il pulsante «Blu oceano di Qamille» è spento finché l’accento è quello predefinito.',
+        see: 'Quattro gruppi di scelte: Colore di accento, Tono, Densità e Movimento. Il pulsante «Blu oceano di Qamille» è spento finché l’accento è quello predefinito.',
         shot: 'colori',
         settle: 600,
         run: async (page) => {
@@ -314,6 +316,7 @@ flowchart TD
     variants: [
       'Abbassare il limite sotto lo spazio già usato chiede conferma prima di togliere posta dal computer: la posta resta sul server di posta.',
       'I componenti condivisi (il modello di ricerca) non contano nel limite.',
+      'Con «Tieni tutta la posta offline» i messaggi scaricati si aprono anche senza rete, con la loro grafica, le immagini che contengono e gli allegati. Le immagini che il mittente tiene su un sito hanno sempre bisogno della rete.',
     ],
     sources: [...base, 'desktop/src/components/AccountStorage.tsx', 'desktop/tests/account-storage.mjs'],
   },

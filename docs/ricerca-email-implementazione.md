@@ -14,7 +14,7 @@ Riferimento: [specifica funzionale aggiornata](ricerca-email-specifica.md). Stat
 
 Il motore in `app/src/domain/search.rs` e le regole dei fusi in `app/src/domain/regional.rs` non accedono a file, rete o interfacce. Sistema operativo e allegati sono gestiti nei moduli infrastrutturali e attraverso le porte dei servizi. Desktop, ricerca semantica, interfaccia nativa e strumenti MCP condividono la grammatica.
 
-L’interfaccia desktop è in `desktop/src/components/SearchBar.svelte`; la rappresentazione e il recupero dei criteri sono in `desktop/src/lib/search.ts`. L’anteprima browser usa dati di esempio e un adattatore dedicato; il prodotto desktop usa il motore Rust.
+L’interfaccia desktop è in `desktop/src/components/SearchBar.tsx`; la rappresentazione e il recupero dei criteri sono in `desktop/src/lib/search.ts`. L’anteprima browser usa dati di esempio e un adattatore dedicato; il prodotto desktop usa il motore Rust.
 
 ## Verifiche automatiche
 

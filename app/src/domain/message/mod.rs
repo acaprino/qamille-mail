@@ -99,6 +99,20 @@ impl<'a> Message<'a> {
         })
     }
 
+    /// The message as it was written, without the bytes of its files: its texts, and what tells its files apart.
+    pub(crate) fn without_files(&self) -> Vec<u8> {
+        let source = self.inner.root().source_bytes();
+        // A named page is a text of the message and a file of it.
+        let shown = self.shown();
+        let (mut page, mut from) = (Vec::new(), 0);
+        for file in self.files().filter(|file| !shown.contains(&file.section())) {
+            page.extend_from_slice(source.get(from..file.part.offset_body() as usize).unwrap_or_default());
+            from = file.part.offset_end() as usize;
+        }
+        page.extend_from_slice(source.get(from..).unwrap_or_default());
+        page
+    }
+
     /// The certification of an attached email never belongs to its envelope.
     pub(crate) fn named(&self, names: &[&str]) -> Option<Part<'_>> {
         self.parts().find(|item| {

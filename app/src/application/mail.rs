@@ -155,9 +155,11 @@ impl ConversationReply {
         }
     }
 }
-/// A certified message, whose formatted text is read back from its original on this computer.
+/// Whether the formatted text is read back from a file on this computer: the original of a certified message, or the
+/// page of a downloaded one.
 fn reads_original(email: &Email) -> bool {
-    !email.remote_only && email.pec.is_some() && email.body_html.is_empty()
+    let kept = email.pec.is_some() || email.page.as_ref().is_some_and(|page| page.path.is_some());
+    !email.remote_only && email.body_html.is_empty() && kept
 }
 fn empty_file() -> AppError {
     AppError::new("empty_file", "The file is empty.")
@@ -1253,8 +1255,7 @@ impl MailService {
             return Err(AppError::missing("Message"));
         };
         if !email.remote_only {
-            // The original of a certified message is on this computer: its formatted text, which
-            // the store never keeps, is read back from there.
+            // The store never keeps the formatted text.
             if let Some(account) = store.account(email.account_id).filter(|_| reads_original(&email)) {
                 if self.context.mail.authorize_read(account).is_err() {
                     self.reader_cache().forget(|cached| cached.id == id);
@@ -1423,6 +1424,11 @@ impl MailService {
             email.body_html = loaded.body_html;
             email.attachments = loaded.attachments;
             email.remote_only = false;
+        } else if reads_original(&email)
+            && let Some(account) = store.account(email.account_id)
+            && let Ok(loaded) = self.context.mail.load_body_preview(account, &email)
+        {
+            email.body_html = loaded.body_html;
         }
         Ok(email)
     }
@@ -1844,7 +1850,7 @@ impl MailService {
             let account = if email.remote_only {
                 self.context.account(&store, email.account_id)?
             } else {
-                // A certified message is read from this computer, with no sign-in.
+                // It is read from this computer, with no sign-in.
                 store.account(email.account_id).cloned().ok_or_else(|| AppError::missing("Account"))?
             };
             self.context.mail.inline_pictures(&account, &email, cids)?
@@ -2390,12 +2396,7 @@ impl MailService {
                         let downloaded_paths: Vec<_> = batch
                             .emails
                             .iter()
-                            .flat_map(|email| {
-                                email
-                                    .attachments
-                                    .iter()
-                                    .filter_map(|attachment| attachment.path.clone())
-                            })
+                            .flat_map(|email| email.saved_files().map(|(path, _)| path.clone()))
                             .collect();
                         let result = self.context.update_with_events(|current| {
                             if current.account(account.id).is_none_or(|a| a.storage_policy != account.storage_policy) {
@@ -2499,6 +2500,8 @@ impl MailService {
                                             if sync_merge::merge(row, &email, seen) {
                                                 touched.push(id);
                                             }
+                                            let left = sync_merge::left_behind(&old, row);
+                                            current.cache_removals.extend(left);
                                             written.add(row);
                                             old = row.clone();
                                         }

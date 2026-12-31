@@ -31,6 +31,9 @@ version. Qamille upgrades the mail archive automatically. You will need the back
   arrow keys go on from it.
 - A calendar invitation shows its calendar file once. The original message and forwarded copies keep both parts.
 - Empty attachments can be opened and saved.
+- With **Keep all mail offline**, downloaded messages open with their formatting and the pictures they contain, also
+  without a network. They used to open as plain text. Messages an earlier version downloaded are downloaded once more in
+  the background. Pictures a sender keeps on a website still need the network.
 - Before sending, review a missing subject, a possible missing attachment and any PEC warnings together.
   The attachment reminder recognises more English and Italian phrases. Each prompt appears over its own draft.
 - An empty attached file (0 bytes) is part of that review, because Gmail does not deliver it.

@@ -6,7 +6,7 @@ use qamille::{
         outbox::{Delivery, DeliveryStatus, SendWarning},
         undo::UndoStatus,
     },
-    model::{Draft, SenderAlias},
+    model::{BodyFormat, Draft, SenderAlias},
 };
 
 /// An account over the API with everything it has already read.
@@ -404,6 +404,41 @@ fn a_qamille_that_closed_while_it_was_sending_finds_its_message_among_the_sent()
     app.sync(&account);
     assert_eq!((delivery(&app, &draft).status, notices(&app).len(), left(&bench, &account, "Verbale")), (DeliveryStatus::Sent, 0, 1));
     assert_eq!(app.named(&account, "Verbale").len(), 1);
+}
+
+/// The offline copy can bring a sent message before Qamille knows that it left.
+#[test]
+fn a_message_downloaded_while_it_was_being_sent_keeps_its_own_pictures() {
+    let bench = Bench::new();
+    let mut account = over_api(bench.person("alba", &["modify"]));
+    account.storage_policy.keep_all_offline = true;
+    let app = ready(&bench, &account);
+    bench.fail(&account, "messages.send", json!({"lost": true}));
+    let pasted = "data:image/gif;base64,R0lGODlhIGlsIGxvZ28=";
+    let photo = bench.root.join("foto.gif");
+    std::fs::write(&photo, "GIF89a la foto").unwrap();
+    let draft = write(&app, &account, None, |draft| {
+        to_bruno("Verbale")(draft);
+        (draft.format, draft.body) = (BodyFormat::Html, format!("<p>Ecco il logo</p><img src=\"{pasted}\">"));
+        draft.attachments = vec![photo.to_string_lossy().into_owned()];
+    });
+    send(&app, &bench, &draft);
+    app.change(|store| {
+        store.outbox[0].status = DeliveryStatus::Sending;
+        store.undo_actions[0].status = UndoStatus::Committing;
+    });
+    drop(app);
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    while app.mail.backfill(account.id).unwrap() {}
+    assert!(app.row(&account, "Verbale").page.is_some(), "it is here before anyone knows that it left");
+    everything_that_sends(&app, &bench);
+    app.sync(&account);
+    assert_eq!(delivery(&app, &draft).status, DeliveryStatus::Sent);
+
+    let read = app.mail.read(app.row(&account, "Verbale").id).unwrap();
+    let cid = read.body_html.split("cid:").nth(1).unwrap().split('"').next().unwrap().to_owned();
+    assert_eq!(app.mail.pictures(read.id, None, &[cid]).unwrap()[0].src.as_deref(), Some(pasted));
 }
 
 #[test]

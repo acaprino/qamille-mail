@@ -341,7 +341,9 @@ impl ApiGateway {
     pub(super) fn saved(&self, account: &Account, email: &Email) -> AppResult<Email> {
         refused_sign_in::attempt(account, || {
             let raw = self.api.original(&Call::spare(account), identity(email)?)?;
-            parse_message(&raw, email.id, email.account_id, &self.attachments).ok_or_else(unreadable)
+            let saved = parse_message(&raw, email.id, email.account_id, &self.attachments).ok_or_else(unreadable)?;
+            // Without its page the message would be downloaded again and again.
+            if saved.page.is_none() { Err(AppError::storage("The downloaded message could not be saved on this computer")) } else { Ok(saved) }
         })
     }
     pub(super) fn conversation(&self, account: &Account, email: &Email) -> AppResult<Vec<Email>> {

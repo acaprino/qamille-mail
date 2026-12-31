@@ -227,5 +227,12 @@ pub fn keep(old: &mut Email, email: &Email) -> bool {
     changed |= put(&mut old.remote_only, &false);
     changed |= put(&mut old.attachments_unknown, &false);
     changed |= put(&mut old.storage_evicted, &false);
+    if email.page.is_some() {
+        changed |= put(&mut old.page, &email.page);
+    }
     changed
+}
+/// The files `old` names and `new` does not: a content that comes again can have other names for them.
+pub fn left_behind(old: &Email, new: &Email) -> Vec<String> {
+    old.saved_files().map(|(path, _)| path).filter(|path| new.saved_files().all(|(kept, _)| kept != *path)).cloned().collect()
 }

@@ -583,9 +583,7 @@ impl Emails {
     /// The files on disk that the messages of `account` (`None`: of all) name.
     pub fn files(&self, account: Option<u32>) -> Result<Vec<SavedFile>, Unreadable> {
         fn named(email: &SharedEmail) -> impl Iterator<Item = SavedFile> + '_ {
-            email.attachments.iter().filter_map(|file| {
-                Some(SavedFile { account_id: email.account_id, email_id: email.id, path: file.path.clone()?, size: file.size })
-            })
+            email.saved_files().map(|(path, size)| SavedFile { account_id: email.account_id, email_id: email.id, path: path.clone(), size })
         }
         let Some(archive) = self.in_archive() else {
             let these = self.list().iter().filter(|email| account.is_none_or(|id| id == email.account_id));

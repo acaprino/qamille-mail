@@ -4,7 +4,7 @@
 use super::{model::Email, rules::Section};
 
 /// What is either true or false of a message, one bit each in `Glance::marks`. The bits are stored:
-/// a new meaning takes a new bit and a new `RULES`.
+/// a new meaning takes a new bit and a new `RULES`, unless no message written before can have it.
 pub mod mark {
     pub const READ: u32 = 1;
     pub const DONE: u32 = 1 << 1;
@@ -33,6 +33,8 @@ pub mod mark {
     pub const LOCAL_SENT: u32 = 1 << 14;
     /// Listed in Sent, whatever its folder (`Email::is_sent`), unless it is in the Trash or among the spam.
     pub const SENT: u32 = 1 << 15;
+    /// The page it opens with is known (`Email::page`). It came without new `RULES`: no message had one before.
+    pub const PAGE: u32 = 1 << 16;
 }
 /// The place of the section (`rules::section_of`) in `marks`: its rank, above the bits.
 pub const SECTION: u32 = 24;
@@ -93,6 +95,7 @@ impl<'a> Glance<'a> {
             (RECEIPT, email.pec.as_ref().is_some_and(|pec| pec.kind.is_receipt())),
             (LOCAL_SENT, email.local_sent),
             (SENT, email.is_sent() && !matches!(email.folder.as_str(), "Trash" | "Spam")),
+            (PAGE, email.page.is_some()),
         ]
         .into_iter()
         .filter(|(_, holds)| *holds)

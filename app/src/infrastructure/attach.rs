@@ -278,6 +278,7 @@ pub fn parse_message(raw: &[u8], id: u64, account_id: u32, attach_dir: &std::pat
     let mut email = parse_message_inner(raw, id, account_id, Some(attach_dir))?;
     use sha2::{Digest, Sha256};
     email.remote_content_hash = format!("{:x}", Sha256::digest(raw));
+    email.page = super::saved_page::save(raw, &email, attach_dir);
     Some(email)
 }
 

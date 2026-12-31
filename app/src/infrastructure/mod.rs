@@ -36,6 +36,7 @@ pub mod gateways;
 pub mod providers;
 pub use providers::imap::idle;
 pub mod mail_cache;
+mod saved_page;
 pub mod timezone;
 pub mod search_support;
 pub mod meeting_repository;

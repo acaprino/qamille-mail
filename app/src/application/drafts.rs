@@ -201,7 +201,10 @@ pub(super) fn has_left(store: &mut Store, draft: &Draft, mut sent: Email, by_ass
             row.local_sent = true;
             row.outgoing_fingerprint = sent.outgoing_fingerprint;
             row.body = sent.body;
-            row.attachments = sent.attachments;
+            // The page of a message already downloaded goes with its own files, in their order.
+            if row.page.is_none() {
+                row.attachments = sent.attachments;
+            }
             (row.remote_only, row.storage_evicted, row.attachments_unknown) = (false, false, false);
         }
         Some(row) => {

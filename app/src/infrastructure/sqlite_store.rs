@@ -1355,7 +1355,7 @@ fn account_from(c: &mut Cur) -> rusqlite::Result<Account> {
     })
 }
 
-/// Scalar columns of an email. Labels, remote locations and attachments live in
+/// Scalar columns of an email. Labels, remote locations, attachments and the page live in
 /// their own tables; the reader-only HTML is deliberately not stored.
 fn email_row(email: &Email) -> AppResult<Vec<Value>> {
     let Email {
@@ -1364,7 +1364,7 @@ fn email_row(email: &Email) -> AppResult<Vec<Value>> {
         remote_global_id, remote_locations: _, from_name, from_addr, to, cc, subject, body,
         body_html: _, remote_only, storage_evicted, date, date_missing, received_at: _, read, starred, pinned,
         done, muted, set_aside, replied, priority_thread, category, labels: _, snoozed_until,
-        reminder_at, due, assigned_to, attachments: _, attachments_unknown: _, classified, returned_at, bulk,
+        reminder_at, due, assigned_to, attachments: _, attachments_unknown: _, page: _, classified, returned_at, bulk,
         auto_submitted, calendar, in_reply_to, reply_to_addresses, pec, references, remote_thread,
         remote_labels, remote_generation,
     } = email;
@@ -1478,6 +1478,7 @@ pub(super) fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
         remote_labels: c.json()?,
         remote_generation: c.get()?,
         attachments_unknown: c.get()?,
+        page: None,
     })
 }
 
@@ -2015,8 +2016,8 @@ fn write_children(
                 .map_err(db)?;
         }
     }
-    let rows = |list: &[Attachment]| list.iter().map(attachment_row).collect::<Vec<_>>();
-    if previous.is_none_or(|old| rows(&old.attachments) != rows(&email.attachments)) {
+    let rows = |email: &Email| email.page.iter().chain(&email.attachments).map(attachment_row).collect::<Vec<_>>();
+    if previous.is_none_or(|old| old.page.is_some() != email.page.is_some() || rows(old) != rows(email)) {
         written = true;
         if existing {
             connection
@@ -2027,12 +2028,10 @@ fn write_children(
         let mut insert = connection
             .prepare_cached("INSERT INTO attachments (email_id, position, id, name, size, mime, path, inline_text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
             .map_err(db)?;
-        for (position, attachment) in email.attachments.iter().enumerate() {
-            let values = attachment_row(attachment);
+        // The files count from 0, and the page is before them.
+        for (position, values) in (-i64::from(email.page.is_some())..).zip(rows(email)) {
             insert
-                .execute(params_from_iter(
-                    [int(id), int(position as i64)].iter().chain(values.iter()),
-                ))
+                .execute(params_from_iter([int(id), int(position)].iter().chain(values.iter())))
                 .map_err(db)?;
         }
     }

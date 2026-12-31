@@ -924,8 +924,9 @@ fn search_mail(
     Ok(result)
 }
 fn read_email(mail: &MailService, a: &Value) -> AppResult<Value> {
-    let e = mail.read(number(a, "id")?)?;
+    let mut e = mail.read(number(a, "id")?)?;
     check_email_account(&e, a)?;
+    e.page = None; // a file of this computer, not of the message
     let format = arg(a, "format").unwrap_or("text");
     let mut v = encode(&e)?;
     if format == "headers" || format == "html" {

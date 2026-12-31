@@ -80,6 +80,8 @@ version. Qamille upgrades the mail archive automatically. You will need the back
 
 **Everywhere**
 
+- Text uses the Windows interface font instead of Inter. The sidebar and dividers stand out more, secondary text is
+  easier to read and icon lines follow the icon size. The dark theme has new shades of grey.
 - In the Italian interface, errors are no longer shown in English alone.
 - In the address book settings, shared addresses typed right after opening the page are no longer lost.
 - The sign-in card stands at the centre of the window.

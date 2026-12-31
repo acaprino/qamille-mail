@@ -231,7 +231,7 @@ try {
   await page.evaluate(() => document.fonts.ready);
   assert.deepEqual(await page.evaluate(() => window.__cspViolations), [], 'no CSP violation on a fresh load');
   assert.deepEqual(app.consoleProblems.filter((m) => /font|content security|refused|csp/i.test(m)), [], 'no font or CSP message in the console');
-  assert.ok(app.fontResponses.length >= 2 && app.fontResponses.every((r) => r.status === 200), `font responses: ${JSON.stringify(app.fontResponses)}`);
+  assert.ok(app.fontResponses.every((r) => r.status === 200), `font responses: ${JSON.stringify(app.fontResponses)}`);
   console.log('PASS A fresh load: no CSP violation and no font message in the console; every font file answered 200');
   assert.deepEqual(app.pageErrors, [], 'no page error');
   console.log(`Artifacts: ${app.data}`);

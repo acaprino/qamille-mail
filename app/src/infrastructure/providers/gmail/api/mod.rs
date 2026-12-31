@@ -33,6 +33,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::{ConnectionDetails, Connector, DefaultConnector, Transport};
 
 const HOST: &str = "https://gmail.googleapis.com";
 const MAILBOX: &str = "/gmail/v1/users/me";
@@ -77,23 +79,28 @@ pub struct Call<'a> {
     urgency: Urgency,
     cancel: Option<&'a AtomicBool>,
     patience: Duration,
+    history: bool,
 }
 impl<'a> Call<'a> {
     /// Somebody is waiting: no single pause may be longer than ten seconds.
     pub fn interactive(account: &'a Account) -> Self {
-        Self { account, urgency: Urgency::Interactive, cancel: None, patience: Duration::from_secs(10) }
+        Self { account, urgency: Urgency::Interactive, cancel: None, patience: Duration::from_secs(10), history: false }
     }
     /// Work that can wait for the next minute of the quota, and leaves half of it to who opens a message.
     pub fn background(account: &'a Account, cancel: &'a AtomicBool) -> Self {
-        Self { account, urgency: Urgency::Background, cancel: Some(cancel), patience: Duration::from_secs(65) }
+        Self { account, urgency: Urgency::Background, cancel: Some(cancel), patience: Duration::from_secs(65), history: false }
     }
     /// The same, for who has other work behind it: rather than wait for the quota it ends with `gmail_api_paused`.
     pub fn spare(account: &'a Account) -> Self {
-        Self { account, urgency: Urgency::Background, cancel: None, patience: Duration::from_secs(5) }
+        Self { account, urgency: Urgency::Background, cancel: None, patience: Duration::from_secs(5), history: false }
     }
     /// The same request, that `cancel` stops.
     pub fn unless(self, cancel: &'a AtomicBool) -> Self {
         Self { cancel: Some(cancel), ..self }
+    }
+    /// The same request, for the mail of the past: it leaves a part of the bytes of a day to the new one.
+    pub fn of_history(self, history: bool) -> Self {
+        Self { history, ..self }
     }
     /// A person asked for something long: it can wait for the next minute of the quota.
     pub fn long(account: &'a Account) -> Self {
@@ -185,15 +192,15 @@ pub struct GmailApi {
 
 impl Default for GmailApi {
     fn default() -> Self {
+        let config = ureq::Agent::config_builder()
+            .tls_config(crate::infrastructure::tls::system())
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .timeout_resolve(Some(OPENING))
+            .timeout_connect(Some(OPENING))
+            .build();
         Self {
-            agent: ureq::Agent::config_builder()
-                .tls_config(crate::infrastructure::tls::system())
-                .http_status_as_error(false)
-                .max_redirects(0)
-                .timeout_resolve(Some(OPENING))
-                .timeout_connect(Some(OPENING))
-                .build()
-                .into(),
+            agent: ureq::Agent::with_parts(config, Opening(DefaultConnector::default()), DefaultResolver::default()),
             clock: Arc::new(SystemClock),
             root: None,
             batches: Mutex::default(),
@@ -430,7 +437,7 @@ impl GmailApi {
     fn send(&self, call: &Call, access: &Access, request: &Request) -> Result<Answer, Refusal> {
         let paused = |text: String| Refusal::Own(AppError::new("gmail_api_paused", text));
         let unasked = |_| Refusal::Own(AppError::external("Invalid Gmail request"));
-        let budget = Budget::for_api(self.file(), &call.account.email);
+        let budget = Budget::for_api(self.file(), &call.account.email, call.history);
         let background = call.urgency == Urgency::Background;
         if background {
             budget.reserve(1).map_err(paused)?;
@@ -528,7 +535,7 @@ impl GmailApi {
             "transport": account.transport(),
             "asked": asked,
             "pauses": pauses,
-            "bytes_of_a_day": Budget::for_api(self.file(), &account.email).used().map_err(|_| AppError::storage("The count of the bytes is unavailable"))?,
+            "bytes_of_a_day": Budget::for_api(self.file(), &account.email, false).used().map_err(|_| AppError::storage("The count of the bytes is unavailable"))?,
             "generation": remote.generation,
             "looked_at": remote.looked_at,
             "waiting": remote.waiting.len(),
@@ -549,6 +556,7 @@ fn unanswered(error: &ureq::Error) -> Refusal {
     match error {
         ureq::Error::BadUri(_) => Refusal::Own(AppError::external("Invalid Gmail request")),
         ureq::Error::BodyExceedsLimit(_) => Refusal::Own(AppError::external("Gmail sent an answer that is too large")),
+        ureq::Error::Other(opening) if opening.is::<NeverOpened>() => Refusal::Passing { until: None, reason: format!("{NEVER_OPENED}{opening}") },
         error if never_opened(error) => Refusal::Passing { until: None, reason: format!("{NEVER_OPENED}{error}") },
         error => Refusal::Passing { until: None, reason: error.to_string() },
     }
@@ -556,7 +564,8 @@ fn unanswered(error: &ureq::Error) -> Refusal {
 
 /// How the text of a request that never left begins: `connectivity` knows it, and the queue asks again.
 const NEVER_OPENED: &str = "connection error: ";
-/// Whether there was no connection yet: Google has seen nothing. What can also happen later is not here.
+/// Whether the error alone says that there was no connection yet: the name is looked for before `Opening` begins.
+/// Google has seen nothing. What can also happen later is not here.
 fn never_opened(error: &ureq::Error) -> bool {
     match error {
         ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => true,
@@ -569,6 +578,28 @@ fn never_opened(error: &ureq::Error) -> bool {
         }
         _ => false,
     }
+}
+
+/// The connector of ureq, which marks what goes wrong before the connection is open (TCP, proxy and TLS). The request is
+/// written only after that: Google has seen nothing, whatever code a firewall or a VPN gives the refusal.
+#[derive(Debug)]
+struct Opening(DefaultConnector);
+impl Connector for Opening {
+    type Out = Box<dyn Transport>;
+    fn connect(&self, details: &ConnectionDetails, chained: Option<()>) -> Result<Option<Self::Out>, ureq::Error> {
+        self.0.connect(details, chained).map_err(never_open)
+    }
+}
+#[derive(Debug)]
+struct NeverOpened(ureq::Error);
+impl std::fmt::Display for NeverOpened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+impl std::error::Error for NeverOpened {}
+fn never_open(error: ureq::Error) -> ureq::Error {
+    ureq::Error::Other(Box::new(NeverOpened(error)))
 }
 
 #[cfg(test)]
@@ -598,6 +629,14 @@ mod tests {
         for error in [ureq::Error::Timeout(ureq::Timeout::Global), Error::from(ErrorKind::ConnectionReset).into(), Error::from(ErrorKind::UnexpectedEof).into()] {
             let text = text(error);
             assert!(!is_retryable_connect_error(&text), "{text}");
+        }
+        // Refused by a firewall, no address, no route to the network or to the host, cut in the handshake: the phase
+        // decides, because the same codes can come after the message was written.
+        for code in [10013, 10049, 10051, 10065, 10054] {
+            let refused = || ureq::Error::from(Error::from_raw_os_error(code));
+            let (opening, later) = (text(never_open(refused())), text(refused()));
+            assert!(is_retryable_connect_error(&opening), "{opening}");
+            assert!(!later.starts_with(NEVER_OPENED), "{later}");
         }
     }
 }

@@ -9,7 +9,7 @@
 | Id | `impostazioni-account` |
 | Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs impostazioni-account` |
 
-La sezione «Account» elenca le caselle collegate e collega quelle nuove. La via normale è «Accedi con Google», che passa dal browser; in alternativa una password per le app. In fondo, la frase di trasferimento che permette di portare le credenziali su un altro computer.
+La sezione «Account» elenca le caselle collegate; sotto, «Aggiungi account» chiede il tipo di quella nuova: Google, che passa dal browser, una casella PEC o una password per le app. In fondo, in «Credenziali», la frase di trasferimento che permette di portare le credenziali su un altro computer.
 
 ## Punto di partenza
 
@@ -49,7 +49,7 @@ const finish = async function finish(page, keepPointer, settle) {
 const init = undefined;
 const initArg = undefined;
 await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
-const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
+const sidebar = (page) => page.locator('[data-slot="sidebar"]');
 const settings = async (page, section) => {
   await sidebar(page).getByRole('button', { name: 'Impostazioni' }).click();
   await page.getByRole('heading', { name: 'Impostazioni', level: 1 }).waitFor();
@@ -63,20 +63,22 @@ const main = (page) => page.getByRole('main', { name: 'Impostazioni' });
 ```mermaid
 flowchart TD
   A[Impostazioni → «Account»] --> B[Elenco «Account configurati»]
-  A -->|«Accedi con Google»| C[Browser: consenso di Google]
+  A -->|«Aggiungi account»| T[Che tipo di casella?]
+  T -->|«Google»| C[Browser: consenso di Google]
   C -->|consenso dato| D[«Account Google collegato», prima sincronizzazione]
   C -->|annullato o scaduto| A
-  A -->|«Come attivare l’accesso Google»| E[Guida passo per passo]
-  A -->|«Usa una password per le app di Google»| F[Indirizzo e password per le app → «Collega account»]
+  T -->|«Posta certificata (PEC)»| P[Gestore, indirizzo e password → «Collega la casella PEC»]
+  T -->|«Come attivare l’accesso Google»| E[Guida passo per passo]
+  T -->|«Password per le app di Google»| F[Indirizzo e password per le app → «Collega account»]
   A -->|«Opzioni sviluppatore»| G[ID client e client secret propri]
-  A -->|«Imposta una frase di trasferimento»| H[Nuova frase, ripetuta → «Salva la frase»]
+  A -->|«Credenziali» → «Imposta una frase di trasferimento»| H[Nuova frase, ripetuta → «Salva la frase»]
 ```
 
 ## Passi
 
 ### 1. Apre Impostazioni → «Account»
 
-«Account configurati» elenca due caselle di esempio. Scorri la pagina per raggiungere le opzioni di accesso e «Credenziali».
+«Account configurati» elenca due caselle di esempio, con «Aggiungi account» sotto. «Credenziali» e «Opzioni sviluppatore» sono in fondo, chiuse.
 
 ![Apre Impostazioni → «Account»](../screenshot/impostazioni-account/01-account.png)
 
@@ -92,48 +94,52 @@ await (async (page) => {
 await finish(page, false, 600);
 ```
 
-### 2. Apre «Come attivare l’accesso Google»
+### 2. Preme «Aggiungi account» e apre «Come attivare l’accesso Google»
 
 Una finestra spiega i passi da fare una volta sola nella console di Google (circa 15 minuti), con i collegamenti alle pagine giuste; «Inserisci credenziali» porta alle opzioni sviluppatore.
 
-![Apre «Come attivare l’accesso Google»](../screenshot/impostazioni-account/02-guida-google.png)
+![Preme «Aggiungi account» e apre «Come attivare l’accesso Google»](../screenshot/impostazioni-account/02-guida-google.png)
 
 Per un agente
 
 ```js
 await (async (page) => {
-          await main(page).getByRole('button', { name: /Come attivare l.accesso Google/ }).click();
+          await main(page).getByRole('button', { name: 'Aggiungi account' }).click();
+          await page.getByRole('button', { name: /Come attivare l.accesso Google/ }).click();
         })(page);
 await finish(page, false, 600);
 ```
 
-### 3. Chiude la guida con Esc e apre «Usa una password per le app di Google»
+### 3. Chiude la guida con Esc, preme di nuovo «Aggiungi account» e sceglie «Password per le app di Google»
 
-Il modulo alternativo: indirizzo, password per le app e «Collega account».
+La stessa finestra con ciò che serve a quel tipo: indirizzo, password per le app, «Indietro» e «Collega account».
 
-![Chiude la guida con Esc e apre «Usa una password per le app di Google»](../screenshot/impostazioni-account/03-password-per-le-app.png)
+![Chiude la guida con Esc, preme di nuovo «Aggiungi account» e sceglie «Password per le app di Google»](../screenshot/impostazioni-account/03-password-per-le-app.png)
 
 Per un agente
 
 ```js
 await (async (page) => {
           await page.keyboard.press('Escape');
-          await main(page).getByRole('button', { name: 'Usa una password per le app di Google' }).click();
-          await main(page).getByRole('button', { name: 'Collega account' }).scrollIntoViewIfNeeded();
+          await main(page).getByRole('button', { name: 'Aggiungi account' }).click();
+          await page.getByRole('dialog').getByRole('button', { name: /^Password per le app di Google/ }).click();
+          await page.getByRole('button', { name: 'Collega account' }).waitFor();
         })(page);
 await finish(page, false, 500);
 ```
 
-### 4. Scorre fino a «Credenziali» e preme «Imposta una frase di trasferimento»
+### 4. Chiude la finestra, apre «Credenziali» e preme «Imposta una frase di trasferimento»
 
 Due campi per la frase e la sua ripetizione, «Salva la frase» e «Annulla».
 
-![Scorre fino a «Credenziali» e preme «Imposta una frase di trasferimento»](../screenshot/impostazioni-account/04-frase-di-trasferimento.png)
+![Chiude la finestra, apre «Credenziali» e preme «Imposta una frase di trasferimento»](../screenshot/impostazioni-account/04-frase-di-trasferimento.png)
 
 Per un agente
 
 ```js
 await (async (page) => {
+          await page.keyboard.press('Escape');
+          await main(page).getByRole('button', { name: 'Credenziali' }).click();
           await main(page).getByRole('button', { name: 'Imposta una frase di trasferimento' }).click();
           await main(page).getByRole('button', { name: 'Salva la frase' }).scrollIntoViewIfNeeded();
         })(page);
@@ -144,22 +150,23 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 
-- «Accedi con Google» mostra l’avanzamento («Mostra avanzamento accesso») mentre aspetta il browser; al ritorno un avviso dice «Account Google collegato».
+- Mentre aspetta il browser, l’accesso con Google mostra l’avanzamento («Mostra avanzamento accesso»); al ritorno un avviso dice «Account Google collegato».
 - Senza account la Posta mostra «Collega un account», che porta qui.
 - Una casella senza credenziali o con accesso scaduto mostra «Ricollega». Premilo e verifica che la pagina Google proponga l’indirizzo della riga anche dopo «Riprova»; per una casella con una password per le app si apre invece la finestra che chiede quella nuova. Un errore di rete da solo indica «Sincronizzazione incompleta».
 - Con un server Qamille collegato, «Sincronizza le caselle tra i miei computer» porta le stesse caselle sugli altri computer; una casella rimossa altrove chiede «Rimuovi anche qui» o «Tienila solo qui».
-- Un accesso revocato da Google lo dice sulla casella: «Accesso revocato: ricollega la casella con Google».
 - [Rimuovere la casella](impostazioni-rimuovere-account.md) elimina la posta scaricata, le azioni annullabili e le bozze locali, comprese quelle programmate. Annulla gli invii in attesa. «Controlla le bozze» compare se ci sono bozze interessate ed è facoltativo. Salva altrove quelle da conservare.
 
 ## Nell’app installata
 
 L’anteprima nel browser non mostra tutto ciò che fa l’app su Windows:
 
-- «Accedi con Google» apre il browser di sistema e aspetta il ritorno: nell’anteprima non si può completare.
+- Scegliere «Google» apre il browser di sistema e aspetta il ritorno: nell’anteprima non si può completare.
 
 ## Codice
 
 - [`desktop/src/components/Settings.tsx`](../../../desktop/src/components/Settings.tsx)
+- [`desktop/src/components/AccountsSettings.tsx`](../../../desktop/src/components/AccountsSettings.tsx)
+- [`desktop/src/components/AddAccount.tsx`](../../../desktop/src/components/AddAccount.tsx)
 - [`desktop/src/components/GoogleSignInDialog.tsx`](../../../desktop/src/components/GoogleSignInDialog.tsx)
 - [`desktop/src/components/GoogleSetupGuide.tsx`](../../../desktop/src/components/GoogleSetupGuide.tsx)
 - [`desktop/src/components/MailboxSync.tsx`](../../../desktop/src/components/MailboxSync.tsx)

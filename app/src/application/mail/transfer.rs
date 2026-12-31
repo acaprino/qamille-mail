@@ -42,12 +42,12 @@ pub(crate) fn check_transfer(store: &Store, id: u32) -> AppResult<()> {
 
 impl MailService {
     /// A refusal before the first sync must still make Reconnect available in account settings.
-    fn migration_failed(&self, account: &Account, error: AppError) -> AppResult<super::SyncReport> {
-        let line = self.sync_failed(account, &error)?;
+    fn migration_failed(&self, account: &Account, error: &AppError) -> AppResult<super::SyncReport> {
+        let errors = vec![self.sync_failed(account, error)?];
         let needs_reconnect = lock_set(&self.sign_in_expired).contains(&account.id);
-        self.sync_progress.update(account.id, SyncPhase::Error, 0, vec![line], needs_reconnect);
+        self.sync_progress.update(account.id, SyncPhase::Error, 0, errors.clone(), needs_reconnect);
         self.context.events.emit(AppEvent::SyncProgress { account_id: account.id, phase: SyncPhase::Error, added: 0 });
-        Err(error)
+        Ok(super::SyncReport { added: 0, errors })
     }
 
     /// The account worker runs this after login and at startup. The final sync of a transfer never re-enters it.
@@ -64,7 +64,7 @@ impl MailService {
             let busy = check_transfer(&store, account_id).is_err();
             let account = match self.context.account(&store, account_id) {
                 Ok(account) => account,
-                Err(error) => return self.migration_failed(account, error),
+                Err(error) => return self.migration_failed(account, &error),
             };
             drop(store);
             let mut there = account.clone();
@@ -84,7 +84,7 @@ impl MailService {
                         }
                         return self.sync_account(account_id);
                     }
-                    return self.migration_failed(&account, error);
+                    return self.migration_failed(&account, &error);
                 }
             };
             let start = if !source.opens_folders(&there)? {

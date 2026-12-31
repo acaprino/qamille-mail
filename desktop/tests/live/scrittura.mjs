@@ -30,15 +30,12 @@ const forget = async (app, subject) => { for (const { id } of await drafts(app, 
 const failures = async (app) => (await app.invoke('workspace_snapshot')).undo_actions.filter((action) => action.status === 'failed').length;
 const noFailure = (app) => until('no failed action is left', async () => {
   if (!(await failures(app))) return true;
-  await app.button(/^Ignora (tutte|l’azione non riuscita)$/, app.notices).first().click({ timeout: 1000 });
+  await app.button(/^Ignora (tutte|l’azione non riuscita)$/, app.unfinished).click({ timeout: 1000 });
 });
 const reopen = async (app, subject) => {
   await app.folder('Bozze');
   await app.page.getByRole('list', { name: 'Bozze' }).getByRole('button', { name: new RegExp(subject) }).click();
-  // The draft opens with the caret in a field; the box of the recipients takes the focus once more a frame after it got
-  // it (Ark's tags input), so nobody writes elsewhere before that frame has passed.
-  await until('the caret is in the draft', () => app.composer.evaluate((panel) => panel.contains(document.activeElement) && document.activeElement.matches('input, textarea, [contenteditable="true"]')));
-  await app.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await app.waitForDraftFocus();
 };
 const arrives = async (app, subject, more = {}) => {
   app.box.add(compose({ from: BRUNO, to: ALBA, subject, body: `Parole di Bruno su ${subject}.`, ...more }));
@@ -645,8 +642,8 @@ export default [
     app.google.refusedRecipients.add('nessuno@example.invalid');
     await app.write({ to: 'nessuno@example.invalid', subject: 'Verso nessuno', body: 'Testo da non perdere' });
     await app.send();
-    await app.notices.getByText(/Impossibile confermare/).waitFor({ timeout: 40000 });
-    await app.button('Ignora l’azione non riuscita', app.notices).first().click();
+    await app.unfinished.getByText(/Impossibile confermare/).waitFor({ timeout: 40000 });
+    await app.button('Ignora l’azione non riuscita', app.unfinished).click();
     await reopen(app, 'Verso nessuno');
     await app.composer.getByText('Testo da non perdere').waitFor();
     await discard(app, 'Verso nessuno');
@@ -659,11 +656,11 @@ export default [
       await app.write({ to: 'nessuno@example.invalid', subject, body: 'Da tenere' });
       await app.send();
     }
-    await app.notices.getByText('2 azioni non confermate').waitFor({ timeout: 40000 });
+    await app.unfinished.getByText('2 azioni non confermate').waitFor({ timeout: 40000 });
     // The notice stays until it is closed, and does not cover the buttons of a draft.
     await app.write({ subject: 'Sotto gli avvisi' });
     await discard(app, 'Sotto gli avvisi');
-    await app.button('Ignora tutte', app.notices).click();
+    await app.button('Ignora tutte', app.unfinished).click();
     await until('one press closes them all', async () => !(await failures(app)));
     for (const subject of subjects) {
       assert.match((await stored(app, subject)).body, /Da tenere/);
@@ -678,13 +675,13 @@ export default [
     google.deliver = (_, raw) => { for (const socket of google.sockets) socket.destroy(); return { id: 1n, thread: 1n, mime: parseMime(raw) }; };
     try {
       await app.send();
-      await app.notices.getByText('Invio da verificare').waitFor({ timeout: 40000 });
+      await app.unfinished.getByText('Invio da verificare').waitFor({ timeout: 40000 });
       assert.equal(times(app, 'Consegna incerta'), 1, 'an uncertain message is not sent again without asking');
     } finally {
       delete google.deliver;
       google.outbox = google.outbox.filter((mail) => words(mail.message.mime.get('subject')) !== 'Consegna incerta');
     }
-    await app.button('Ignora l’azione non riuscita', app.notices).first().click();
+    await app.button('Ignora l’azione non riuscita', app.unfinished).click();
     await reopen(app, 'Consegna incerta');
     await body(app).fill('Rimandato apposta');
     await stored(app, 'Consegna incerta', (d) => d.body.includes('Rimandato apposta'));
@@ -694,25 +691,25 @@ export default [
   }],
   ['Un messaggio inviato senza rete parte quando torna, una volta sola', async (app) => {
     await app.write({ to: FRIEND, subject: 'Dal treno', body: 'Scritto senza rete.' });
-    app.google.goOffline();
+    await app.google.goOffline();
     try {
       await app.send();
       await app.page.waitForTimeout(9000);
       assert.equal(times(app, 'Dal treno'), 0);
-    } finally { app.google.goOnline(); }
+    } finally { await app.google.goOnline(); }
     await app.sent('Dal treno', 120000);
     await app.page.waitForTimeout(5000);
     assert.equal(times(app, 'Dal treno'), 1);
   }],
   ['«Rinuncia» ferma un invio che aspetta la rete: la bozza resta e non parte nulla', async (app) => {
     await app.write({ to: FRIEND, subject: 'Rinunciato', body: 'Meglio di no.' });
-    app.google.goOffline();
+    await app.google.goOffline();
     try {
       await app.send();
-      await app.button(/^Rinuncia: .*Rinunciato/, app.notices).click();
+      await app.button(/^Rinuncia: .*Rinunciato/, app.unfinished).click();
       await stored(app, 'Rinunciato', (d) => d.body.includes('Meglio di no.'));
       assert.ok(!(await app.invoke('workspace_snapshot')).undo_actions.some((action) => action.subject === 'Rinunciato'));
-    } finally { app.google.goOnline(); }
+    } finally { await app.google.goOnline(); }
     await forget(app, 'Rinunciato');
     assert.equal(times(app, 'Rinunciato'), 0);
   }],
@@ -731,7 +728,7 @@ export default [
     // The X, without waiting: the answer comes only after the question.
     const close = () => void app.page.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:window|close', { label: 'main' })).catch(() => {});
     await app.write({ to: FRIEND, subject: 'Rimasto in coda', body: 'Parto al prossimo avvio.' });
-    app.google.goOffline();
+    await app.google.goOffline();
     try {
       await app.send();
       close();
@@ -743,7 +740,7 @@ export default [
       await answer(app, QUESTION, [0x466, 1001]); // «Esci comunque»
       await until('Qamille quits', () => child.exitCode !== null);
       assert.equal(times(app, 'Rimasto in coda'), 0);
-    } finally { app.google.goOnline(); }
+    } finally { await app.google.goOnline(); }
     app.session = await app.session.relaunch();
     await app.sent('Rimasto in coda', 90000);
     assert.equal(times(app, 'Rimasto in coda'), 1);

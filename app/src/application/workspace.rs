@@ -91,10 +91,11 @@ impl WorkspaceService {
         store.emails.glances(None, |e| {
             match e.folder {
                 "Inbox" if counts_as_inbox_unread(e, now) => add("Inbox"),
-                folder @ ("Sent" | "Archive" | "Trash") => add(folder),
+                folder @ ("Archive" | "Trash") => add(folder),
                 _ => {}
             }
-            for (name, view) in [("Tasks", View::Tasks), ("Snoozed", View::Snoozed), ("Waiting", View::Waiting)] {
+            let views = [("Tasks", View::Tasks), ("Snoozed", View::Snoozed), ("Waiting", View::Waiting), ("Sent", View::Folder("Sent"))];
+            for (name, view) in views {
                 if view.shows(e, now) {
                     add(name);
                 }

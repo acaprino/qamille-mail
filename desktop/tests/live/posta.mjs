@@ -150,6 +150,11 @@ const steps = [
   ['«Mostra altri messaggi» arriva alla posta più vecchia, anche se intanto arriva posta', async (app) => {
     const more = app.button('Mostra altri messaggi');
     const rows = () => app.page.locator('.mail-row').count();
+    // The old mail has a share of each minute's requests, and goes on a minute later when the steps before used it up.
+    await until('the old mail is here', async () => (await app.invoke('workspace_snapshot')).accounts.find((a) => a.email === ME).history.complete, { timeout: 150_000 });
+    // A list that was whole when the old mail came has grown with it, to the last message: opened again, it has one page.
+    await app.folder('Archivio');
+    await app.folder('Posta in arrivo');
     arrives(app, 'Mentre si carica');
     await more.waitFor();
     for (let i = 0; i < 5 && await more.isVisible(); i++) {
@@ -178,6 +183,8 @@ const steps = [
   }],
   ['«Completa» toglie da Posta in arrivo; se il messaggio ci torna su Gmail, ricompare', async (app) => {
     await does('Da completare', 'Completa', archived)(app);
+    // Until Qamille has seen the end of its own action, a message back in the inbox is one still to archive.
+    await until('nothing is still to confirm', async () => !(await actions(app)).some((a) => a.subject === 'Da completare'));
     const message = app.box.one('Da completare');
     message.labels.add(inbox);
     app.box.changed();
@@ -892,16 +899,23 @@ const steps = [
     }
   }],
   ['Un’immagine contenuta nel messaggio si vede al suo posto, e si scarica solo lei', async (app) => {
-    const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
-    await fresh(app, ['Con il logo'], { html: '<p>Saluti</p><img src="cid:logo%40studio" alt="Logo">', pictures: [{ id: 'logo@studio', name: 'logo.gif', type: 'image/gif', bytes: gif }], files: [{ name: 'grande.bin', bytes: Buffer.alloc(300_000, 7) }] });
-    await app.open('Con il logo');
-    const logo = app.page.frameLocator('iframe[title="Contenuto del messaggio"]').getByRole('img', { name: 'Logo' });
-    await until('the logo is drawn', () => logo.evaluate((image) => image.naturalWidth === 1));
-    // The search index takes the whole message on its own: what counts is that the picture was asked alone.
-    const message = app.box.one('Con il logo');
-    const part = leaves(message.mime).findIndex((leaf) => leaf.type === 'image/gif');
-    const prefix = `/gmail/v1/users/me/messages/${message.id.toString(16)}/attachments/`;
-    assert.ok(app.google.requests.some((request) => request.path === `${prefix}ANGjdJ_${part}` && request.status === 200));
+    // The index can cache the original before the reader opens it. Measure the reader alone.
+    const index = (await app.invoke('indexing_status')).find((row) => row.account === ME);
+    const configure = (enabled) => app.invoke('configure_indexing', { accountId: index.account_id, enabled, retryPartial: false });
+    if (index.progress.enabled) await configure(false);
+    try {
+      const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+      await fresh(app, ['Con il logo'], { html: '<p>Saluti</p><img src="cid:logo%40studio" alt="Logo">', pictures: [{ id: 'logo@studio', name: 'logo.gif', type: 'image/gif', bytes: gif }], files: [{ name: 'grande.bin', bytes: Buffer.alloc(300_000, 7) }] });
+      await app.open('Con il logo');
+      const logo = app.page.frameLocator('iframe[title="Contenuto del messaggio"]').getByRole('img', { name: 'Logo' });
+      await until('the logo is drawn', () => logo.evaluate((image) => image.naturalWidth === 1));
+      const message = app.box.one('Con il logo');
+      const part = leaves(message.mime).findIndex((leaf) => leaf.type === 'image/gif');
+      const path = `/gmail/v1/users/me/messages/${message.id.toString(16)}`;
+      const files = app.google.requests.filter((r) => r.path.startsWith(`${path}/attachments/`));
+      assert.deepEqual(files.map((r) => [r.path, r.status]), [[`${path}/attachments/ANGjdJ_${part}`, 200]]);
+      assert.ok(!app.google.requests.some((r) => r.path === path && r.query.get('format') === 'raw'));
+    } finally { if (index.progress.enabled) await configure(true); }
   }],
   ['Stampa di un messaggio e di tutta la conversazione', async (app) => {
     const preview = app.page.getByRole('dialog', { name: 'Anteprima di stampa dell’email' });
@@ -1006,6 +1020,7 @@ const steps = [
     await until('no draft', async () => !(await app.invoke('workspace_snapshot')).drafts.length);
     await app.folder('Bozze');
     await app.button('Nuovo messaggio', app.page.locator('.drafts-page')).click();
+    await app.waitForDraftFocus();
     await app.field('Oggetto', app.composer).fill('Dalla pagina delle bozze');
     await app.button('Salva e chiudi la bozza', app.composer).click();
     await app.page.getByRole('list', { name: 'Bozze' }).getByRole('button', { name: /Dalla pagina delle bozze/ }).click();
@@ -1119,14 +1134,14 @@ const steps = [
         await until('Gmail refused', async () => await failed() === to - from, { timeout: 60000 });
       };
       await archive(0, 1);
-      await app.notices.getByText(/^Impossibile confermare/).waitFor();
-      await app.button('Ignora l’azione non riuscita', app.notices).click();
+      await app.unfinished.getByText(/Impossibile confermare/).waitFor();
+      await app.button('Ignora l’azione non riuscita', app.unfinished).click();
       await until('nothing left to say', async () => !(await failed()));
       const before = signIns();
       await archive(1, 3);
-      await app.notices.getByText('2 azioni non confermate').waitFor();
+      await app.unfinished.getByText('2 azioni non confermate').waitFor();
       assert.equal(signIns(), before, 'a refused password is not tried again');
-      await app.button('Ignora tutte', app.notices).click();
+      await app.button('Ignora tutte', app.unfinished).click();
       await until('nothing left again', async () => !(await failed()));
     } finally { app.google.passwords.set(OTHER, password); }
     assert.ok(subjects.every((subject) => box.one(subject).labels.has(inbox)));
@@ -1138,6 +1153,10 @@ const steps = [
     await closeNotices(app);
   }],
   ['Senza rete la posta resta leggibile, si può rinunciare a un’azione e al ritorno tutto riparte', async (app) => {
+    // The index keeps in memory the last two messages it read: that they are these two, and not the one never opened.
+    const indexed = (subject) => until(`the index has read «${subject}»`, () => app.google.requests.some((r) => r.path.endsWith(`/messages/${app.box.one(subject).id.toString(16)}`) && r.query.get('format') === 'raw'), { timeout: 120000 });
+    await fresh(app, ['Mai aperto']);
+    await indexed('Mai aperto');
     await fresh(app, ['Letto senza rete', 'Da rinunciare']);
     // Only what was opened can be read again without the network: the list downloads nothing on its own.
     for (const subject of ['Da rinunciare', 'Letto senza rete']) {
@@ -1149,7 +1168,8 @@ const steps = [
     await on(app, 'Letto senza rete', 'is unread before the network goes', (m) => !seen(m));
     await app.open('Caffè perché no');
     await app.reader.getByText('Però è già città').waitFor();
-    app.google.goOffline();
+    for (const subject of ['Letto senza rete', 'Da rinunciare']) await indexed(subject);
+    await app.google.goOffline();
     try {
       await app.open('Letto senza rete');
       await app.reader.getByText('Testo di «Letto senza rete».').waitFor();
@@ -1159,13 +1179,35 @@ const steps = [
         await gone(app, subject);
       }
       // An attempt that did not reach Gmail is a notice of its own, not one of the confirmations the activity counts.
-      for (const subject of ['Caffè perché no', 'Da rinunciare']) await app.notices.locator('[data-action-id]').filter({ hasText: subject }).getByText(/nuovo tentativo/).waitFor();
-      await app.button(/^Rinuncia: .*Da rinunciare/, app.notices).click();
+      // On Windows a refused TCP connection takes two seconds per attempt, before the API backoff.
+      for (const subject of ['Caffè perché no', 'Da rinunciare']) await app.button(new RegExp(`^Rinuncia: .*${subject}`), app.unfinished).waitFor({ timeout: 60000 });
+      await app.button(/^Rinuncia: .*Da rinunciare/, app.unfinished).click();
       await app.row('Da rinunciare').waitFor();
       assert.ok(app.box.one('Caffè perché no').labels.has(inbox));
       assert.ok(!seen(app.box.one('Letto senza rete')));
-      assert.equal(await app.notices.getByText(/^Impossibile confermare/).count(), 0);
-    } finally { app.google.goOnline(); }
+      assert.equal(await app.unfinished.getByText(/Impossibile confermare/).count(), 0);
+      // A message that was never opened is not on this computer: the reader says so, and the arrows go on from its row.
+      const chosen = async () => await app.page.locator('.mail-row.selected').filter({ hasText: 'Mai aperto' }).count() === 1;
+      const asksToConnect = async () => {
+        await app.reader.getByRole('heading', { name: 'Mai aperto' }).waitFor();
+        await app.reader.getByText('Connettiti per leggere il messaggio').waitFor({ timeout: 60000 });
+        assert.ok(await chosen());
+      };
+      await app.open('Mai aperto');
+      await asksToConnect();
+      await app.page.keyboard.press('ArrowDown');
+      await until('the arrow leaves the message that did not open', async () => !(await chosen()));
+      await app.page.keyboard.press('ArrowUp');
+      await asksToConnect();
+      // The strip says that the mail is not up to date for as long as it lasts, the notice over the page goes by itself.
+      await app.button('Sincronizza posta').click();
+      const strip = app.page.getByText('Sincronizzazione non riuscita', { exact: true });
+      await strip.waitFor({ timeout: 60000 });
+      await until('no notice of the sync stays over the page', async () => !(await app.page.locator('[data-toast-id]').filter({ hasText: 'Sincronizzazione non completata' }).count()), { timeout: 60000 });
+      await strip.waitFor();
+    } finally { await app.google.goOnline(); }
+    await app.button('Riprova', app.reader).click();
+    await app.reader.getByText('Testo di «Mai aperto».').waitFor({ timeout: 60000 });
     await on(app, 'Caffè perché no', 'is archived once the network is back', archived, { timeout: 90000 });
     await on(app, 'Letto senza rete', 'is read once the network is back', seen, { timeout: 90000 });
     assert.ok(app.box.one('Da rinunciare').labels.has(inbox));

@@ -22,13 +22,16 @@ flowchart TD
   A[Qualsiasi pagina] -->|«Nuovo messaggio», o N| B[Compositore vuoto: «Salvato nelle bozze»]
   B -->|scrive destinatari, oggetto, testo| C[Bozza salvata a ogni modifica]
   C -->|«Invia»| D[Compositore chiuso, avviso con «Annulla»]
-  C -->|«Invia» senza oggetto o senza il file promesso| Q[Una domanda: «Allega file», «Aggiungi oggetto», «Torna alla bozza»]
+  C -->|«Invia» senza oggetto, senza il file promesso o con un file vuoto| Q[Una domanda: «Allega file», «Aggiungi oggetto», «Torna alla bozza»]
   Q -->|corregge o torna alla bozza| C
   Q -->|«Invia comunque»| D
   D -->|«Annulla»| C
   D -->|scade il tempo| T[Tentativo di invio]
   T -->|invio riuscito| E[Messaggio in Inviati]
   T -->|l’invio fallisce| H[Avviso con l’errore e «Ignora l’azione non riuscita»]
+  T -->|la connessione non si apre| W[In attesa in cima alla pagina]
+  W -->|nuovo tentativo| T
+  W -->|«Rinuncia»| G
   C -->|«Elimina bozza»| F[Bozza scartata]
   C -->|«Salva e chiudi la bozza»| G[Bozza in Bozze]`,
     steps: [
@@ -76,7 +79,7 @@ flowchart TD
       },
       {
         user: 'Lascia scadere il tempo per annullare',
-        see: 'L’anteprima non invia. L’avviso rosso dice «Impossibile confermare: Invio del messaggio» e spiega in inglese che serve l’app. La X ha il nome «Ignora l’azione non riuscita». La bozza resta disponibile.',
+        see: 'L’anteprima non invia. In cima alla pagina un avviso rosso, che non copre nulla, dice «Impossibile confermare: Invio del messaggio» e «Operazione non riuscita», con il motivo in inglese tra parentesi: serve l’app. «Ignora» ha il nome «Ignora l’azione non riuscita». La bozza resta disponibile.',
         shot: 'invio-non-riuscito',
         run: async (page) => {
           await page.clock.fastForward(15000);
@@ -88,7 +91,8 @@ flowchart TD
       'Tastiera, con «Scorciatoie a un tasto» attive: `N` apre un nuovo messaggio. Palette dei comandi: «Nuovo messaggio».',
       '«Cc» e «Ccn» aggiungono i loro campi. «Da» sceglie la casella o un alias configurato in Impostazioni → Firme e alias.',
       '«Annulla» nell’avviso riapre il compositore con il messaggio com’era.',
-      'Un invio non riuscito resta nell’avviso e in Cronologia delle attività; la bozza non va persa.',
+      'Un invio non riuscito resta in cima alla pagina, finché non lo chiudi, e in Cronologia delle attività; la bozza non va persa.',
+      'Se la connessione non si apre, il messaggio aspetta in cima alla pagina, con i secondi al prossimo tentativo, e parte da solo quando torna. «Rinuncia» lo ferma e la bozza torna in Bozze.',
       'Un collegamento `mailto:` (dal sistema o da «Scrivi» nella Rubrica) apre il compositore già compilato.',
       'La X normalmente nasconde la finestra. «Esci» interrompe il conto alla rovescia e prova subito a inviare. Se non resta nulla in sospeso, Qamille esce senza chiedere conferma. Per fermare il messaggio premi [Annulla](scrivere-annullare-invio.md) prima di uscire.',
     ],

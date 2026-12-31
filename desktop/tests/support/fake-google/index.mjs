@@ -9,6 +9,7 @@
 // What the program asks and the fake does not know is refused and written in `problems`: a test
 // reads the list at the end, so that a new request cannot pass unnoticed.
 import crypto from 'node:crypto';
+import { once } from 'node:events';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
@@ -115,6 +116,7 @@ export class FakeGoogle {
     this.shownAddress = new Map(); // the address the profile shows, when it is not the one of the sign-in
     this.held = []; // answers that wait for release()
     this.denyMail = false; // the ports of IMAP and SMTP are closed
+    this.cutOpening = false; // a firewall: every new HTTPS connection is cut before the TLS handshake ends
     this.holdMail = null; // the next IMAP command like this waits for release(), with those after it on its connection
     this.connections = { imap: 0, smtp: 0 };
     this.calendars = new Calendars(this);
@@ -131,7 +133,6 @@ export class FakeGoogle {
     this.refusedRecipients = new Set();
     this.uidValidity = 10;
     this.latency = 0; // ms before every IMAP and HTTPS answer
-    this.offline = false;
     this.sockets = new Set();
   }
   addPerson(email, name, { password } = {}) {
@@ -152,7 +153,7 @@ export class FakeGoogle {
   passwordOf(email) { return this.passwords.get(email?.toLowerCase()); }
 
   /** Keeps the sender's copy and puts the message in the inbox of every recipient who lives here. */
-  deliver(sender, raw, recipients) {
+  deliver(sender, raw, recipients, received = raw) {
     const mime = parseMime(raw);
     const box = this.mailbox(sender);
     if (box.certified) return certify(this, sender, raw, recipients);
@@ -161,13 +162,19 @@ export class FakeGoogle {
     const sent = same ?? box.add(raw, { date, labels: recipients.includes(sender) ? ['\\Sent', '\\Inbox'] : ['\\Sent'], flags: recipients.includes(sender) ? [] : ['\\Seen'] });
     const parent = box.messages.find((m) => m !== sent && mime.get('in-reply-to') && m.mime.get('message-id') === mime.get('in-reply-to'));
     parent?.flags.add('\\Answered');
-    for (const email of new Set(recipients)) if (email !== sender) this.mailbox(email)?.add(raw, { date });
+    for (const email of new Set(recipients)) if (email !== sender) this.mailbox(email)?.add(received, { date });
     return sent;
   }
 
-  /** A connection lost, and back. */
-  goOffline() { this.offline = true; for (const socket of this.sockets) socket.destroy(); }
-  goOnline() { this.offline = false; }
+  /** Refuse the connection before a send can leave. A reset after the connection is open is an uncertain delivery. */
+  goOffline() { return this.stop(); }
+  async goOnline() {
+    for (const [server, name] of this.servers) {
+      if (server.listening) continue;
+      await once(server.listen(this.ports[name], this.host), 'listening');
+      this.ports[name] = server.address().port;
+    }
+  }
   /** The answers kept back by a failure with `hold` leave now. */
   release() { for (const send of this.held.splice(0)) send(); }
 
@@ -191,21 +198,21 @@ export class FakeGoogle {
       submission: net.createServer((socket) => serveSmtp(socket, this, secure)),
     };
     this.servers = [];
-    this.ports = {};
-    for (const [name, port] of Object.entries(ports)) {
+    this.host = host;
+    this.ports = { ...ports };
+    for (const name of Object.keys(ports)) {
       const server = servers[name];
       const mail = { imap: 'imap', smtp: 'smtp', submission: 'smtp' }[name];
       server.on('connection', (socket) => {
         if (mail) this.connections[mail]++;
-        if (this.offline || (mail && this.denyMail)) return socket.destroy();
+        if ((mail && this.denyMail) || (name === 'https' && this.cutOpening)) return socket.destroy();
         this.sockets.add(socket);
         socket.on('close', () => this.sockets.delete(socket));
       });
       server.on('tlsClientError', () => {});
-      await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
-      this.servers.push([server]);
-      this.ports[name] = server.address().port;
+      this.servers.push([server, name]);
     }
+    await this.goOnline();
     return this;
   }
   async stop() {

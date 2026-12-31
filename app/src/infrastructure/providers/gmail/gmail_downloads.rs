@@ -17,6 +17,9 @@ use std::{
 // use and other clients. Their traffic is not observable in this workspace.
 // For the API it is a caution of ours: Google states no daily figure.
 const LIMIT: u64 = 2_000_000_000;
+// The first indexing of a large mailbox spends a whole day. What comes meanwhile has its own
+// part of it, or nobody could search it before the next day.
+const FOR_NEW_MAIL: u64 = 200_000_000;
 const BLOCK: u64 = 256 * 1024;
 const SLOT: i64 = 300;
 const DAY: i64 = 86_400;
@@ -122,9 +125,10 @@ impl Budget {
         Self::new(Store::data_dir().join(IMAP), user, LIMIT)
     }
 
-    /// What the Gmail API brings for `email`, counted apart from IMAP.
-    pub(super) fn for_api(ledger: PathBuf, email: &str) -> Self {
-        Self::new(ledger, email, LIMIT)
+    /// What the Gmail API brings for `email`, counted apart from IMAP. `history`: for the mail of the past, which
+    /// leaves a part of the day to the new one.
+    pub(super) fn for_api(ledger: PathBuf, email: &str, history: bool) -> Self {
+        Self::new(ledger, email, if history { LIMIT - FOR_NEW_MAIL } else { LIMIT })
     }
 
     #[cfg(feature = "test-support")]

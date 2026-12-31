@@ -152,11 +152,12 @@ impl Source {
     }
 }
 
-/// `View::holds` in SQL, and where to look: the few messages with a date or a task are in a partial index,
-/// used only where its own condition is repeated.
+/// `View::holds` in SQL, and where to look: the few messages with a date or a task, and the sent ones, are in a
+/// partial index, used only where its own condition is repeated.
 fn shows(list: &List, values: &mut Values) -> (&'static str, Vec<String>) {
     const TIMED_ONLY: &str = "message_glances INDEXED BY message_glances_timed";
     const KEPT_ONLY: &str = "message_glances INDEXED BY message_glances_kept";
+    const SENT_ONLY: &str = "message_glances INDEXED BY message_glances_sent";
     const LIVE: &str = "folder NOT IN ('Trash', 'Spam')";
     const TIMED: &str = "(snoozed_until IS NOT NULL OR reminder_at IS NOT NULL)";
     let undone = format!("marks & {} = 0", mark::DONE);
@@ -184,6 +185,9 @@ fn shows(list: &List, values: &mut Values) -> (&'static str, Vec<String>) {
             let label = values.put(label.to_owned());
             let labelled = format!("id IN (SELECT email_id FROM email_labels WHERE label = {label})");
             ("message_glances", vec![labelled, LIVE.into()])
+        }
+        View::Folder(folder) if folder.eq_ignore_ascii_case("Sent") => {
+            (SENT_ONLY, vec![format!("marks & {} <> 0", mark::SENT)])
         }
         View::Folder(folder) => {
             ("message_glances", vec![format!("folder = {} COLLATE NOCASE", values.put(folder.to_owned()))])

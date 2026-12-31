@@ -22,7 +22,7 @@ use crate::domain::sync_merge;
 use crate::domain::{
     actions,
     emails::{Emails, Parts, SharedEmail},
-    glance::mark,
+    glance::{Glance, mark},
     mail_identity::{content_revision, same_message},
     message_rule,
     model::{Account, Email},
@@ -155,9 +155,14 @@ impl ConversationReply {
         }
     }
 }
-/// A certified message, whose formatted text is read back from its original on this computer.
+/// Whether the formatted text is read back from a file on this computer: the original of a certified message, or the
+/// page of a downloaded one.
 fn reads_original(email: &Email) -> bool {
-    !email.remote_only && email.pec.is_some() && email.body_html.is_empty()
+    let kept = email.pec.is_some() || email.page.as_ref().is_some_and(|page| page.path.is_some());
+    !email.remote_only && email.body_html.is_empty() && kept
+}
+fn empty_file() -> AppError {
+    AppError::new("empty_file", "The file is empty.")
 }
 fn list_snippet(e: &Email) -> String {
     if e.remote_only {
@@ -228,8 +233,8 @@ pub struct SchedulePreset {
     pub someday: bool,
 }
 /// One row as `read_rows` answers it (controller contract for the merged UI of
-/// Task 2.3): the summary `list_mail` returns plus the three flags that decide
-/// Inbox, Tasks and Snoozed membership. They serialize as `null` / `false`
+/// Task 2.3): the summary `list_mail` returns plus the four flags that decide
+/// Inbox, Tasks, Snoozed and Sent membership. They serialize as `null` / `false`
 /// when unset — the key is never absent — so patching a row by id can never
 /// put a just-snoozed message back in the Inbox (review 2.3, Important 2).
 #[derive(Serialize)]
@@ -239,6 +244,8 @@ pub struct MailRow {
     pub snoozed_until: Option<i64>,
     pub set_aside: bool,
     pub reminder_at: Option<i64>,
+    /// Listed in Sent, whatever its folder.
+    pub sent: bool,
 }
 #[derive(Serialize)]
 pub struct SearchInfo {
@@ -652,7 +659,7 @@ impl MailService {
         };
         let text = |file: &crate::model::Attachment| self.context.attachments.read_text(file).ok();
         let search = Search { store: &store, query: &parsed, account: q.account_id, words: &words, text: &text };
-        let Results { matches: mut found, coverage, .. } = search.run(order, false)?;
+        let Results { matches: mut found, coverage, without_files, .. } = search.run(order, false)?;
         // Rows the provider search found for this very search: their body is
         // not on this computer, so only the server could tell they match.
         let on_server = self.server_results.lock().ok().and_then(|results| results.get(&self.search_key(&store, &q.search, q.account_id)).map(|r| r.ids.clone()));
@@ -666,7 +673,7 @@ impl MailService {
             found.extend(extra.map(|e| Match::of_server(e, &parsed)));
             retrieval::sort(&mut found, order);
         }
-        let mut info = self.search_info(&store, &q.search, q.account_id, &parsed, coverage)?;
+        let mut info = self.search_info(&store, &q.search, q.account_id, &parsed, coverage, without_files)?;
         if regional.warning.is_some() {
             info.notice.clone_from(&regional.warning);
         }
@@ -821,6 +828,7 @@ impl MailService {
                     snoozed_until: email.snoozed_until,
                     set_aside: email.set_aside,
                     reminder_at: email.reminder_at,
+                    sent: Glance::of(email).has(mark::SENT),
                 });
             }
         }
@@ -853,6 +861,7 @@ impl MailService {
         account_id: Option<u32>,
         parsed: &search::ParsedQuery,
         found: Coverage,
+        without_files: usize,
     ) -> AppResult<SearchInfo> {
         let regional = self.context.clock.regional(&store.settings);
         let locale = regional.locale;
@@ -920,10 +929,23 @@ impl MailService {
         } else {
             None
         };
+        let files = (without_files > 0 && result.is_none()).then(|| {
+            let count = crate::domain::regional::group_digits(without_files as u64, it);
+            match (it, without_files) {
+                (true, 1) => "Allegati ancora da leggere in 1 messaggio.".to_string(),
+                (true, _) => format!("Allegati ancora da leggere in {count} messaggi."),
+                (false, 1) => "Attachments not read yet in 1 message.".to_string(),
+                (false, _) => format!("Attachments not read yet in {count} messages."),
+            }
+        });
+        let notice = match (notice, files) {
+            (Some(notice), Some(files)) => Some(format!("{notice} {files}")),
+            (notice, files) => notice.or(files),
+        };
         Ok(SearchInfo {
             timezone: regional.time_zone,
             locale,
-            coverage: if result.as_ref().is_some_and(|r| r.failed) || !checked && ((remote && (!history_complete || text_missing)) || (!history_complete && has_unreadable)) {
+            coverage: if result.as_ref().is_some_and(|r| r.failed) || !checked && (without_files > 0 || (remote && (!history_complete || text_missing)) || (!history_complete && has_unreadable)) {
                 "partial"
             } else {
                 "complete"
@@ -1233,8 +1255,7 @@ impl MailService {
             return Err(AppError::missing("Message"));
         };
         if !email.remote_only {
-            // The original of a certified message is on this computer: its formatted text, which
-            // the store never keeps, is read back from there.
+            // The store never keeps the formatted text.
             if let Some(account) = store.account(email.account_id).filter(|_| reads_original(&email)) {
                 if self.context.mail.authorize_read(account).is_err() {
                     self.reader_cache().forget(|cached| cached.id == id);
@@ -1403,6 +1424,11 @@ impl MailService {
             email.body_html = loaded.body_html;
             email.attachments = loaded.attachments;
             email.remote_only = false;
+        } else if reads_original(&email)
+            && let Some(account) = store.account(email.account_id)
+            && let Ok(loaded) = self.context.mail.load_body_preview(account, &email)
+        {
+            email.body_html = loaded.body_html;
         }
         Ok(email)
     }
@@ -1749,7 +1775,7 @@ impl MailService {
             }
             None => self.context.attachments.read_bytes(&attachment)?,
         };
-        if bytes.is_empty() {
+        if bytes.is_empty() && attachment.size > 0 {
             return Err(AppError::validation("Attachment has no readable content."));
         }
         if bytes.len() as u64 > crate::rules::ATTACHMENT_CAP_BYTES {
@@ -1774,13 +1800,23 @@ impl MailService {
         }
         let (name, bytes) = crate::domain::attached_message::nested(&outer.bytes, path)
             .map_err(AppError::validation)?;
-        if bytes.is_empty() {
-            return Err(AppError::validation("Attachment has no readable content."));
-        }
         Ok(AttachmentDocument {
             name: name.unwrap_or(outer.name),
             bytes,
         })
+    }
+    /// The same file, to be shown: an empty one can be saved, and has nothing to show.
+    pub(super) fn shown_document(
+        &self,
+        id: u64,
+        attachment_id: u64,
+        path: &[u32],
+    ) -> AppResult<AttachmentDocument> {
+        let document = self.attached_document(id, attachment_id, path)?;
+        if document.bytes.is_empty() {
+            return Err(empty_file());
+        }
+        Ok(document)
     }
     pub fn attached_message(
         &self,
@@ -1788,15 +1824,16 @@ impl MailService {
         attachment_id: u64,
         path: &[u32],
     ) -> AppResult<crate::domain::attached_message::AttachedMessage> {
-        let document = self.attached_document(id, attachment_id, path)?;
+        let document = self.shown_document(id, attachment_id, path)?;
         crate::domain::attached_message::parse(&document.bytes).map_err(AppError::validation)
     }
     pub fn attached_text(&self, id: u64, attachment_id: u64, path: &[u32]) -> AppResult<String> {
-        if path.is_empty() && let Ok(text) = self.attachment_text(id, attachment_id) {
-            return Ok(text);
+        if path.is_empty() && let Ok(attachment) = self.resolved_attachment(id, attachment_id)
+            && let Ok(text) = self.context.attachments.read_text(&attachment) {
+            return if text.is_empty() && attachment.size == 0 { Err(empty_file()) } else { Ok(text) };
         }
         // Read from the file itself, a text that cannot be had says why.
-        let document = self.attached_document(id, attachment_id, path)?;
+        let document = self.shown_document(id, attachment_id, path)?;
         self.context
             .attachments
             .text_from_bytes(&document.name, &document.bytes)
@@ -1813,7 +1850,7 @@ impl MailService {
             let account = if email.remote_only {
                 self.context.account(&store, email.account_id)?
             } else {
-                // A certified message is read from this computer, with no sign-in.
+                // It is read from this computer, with no sign-in.
                 store.account(email.account_id).cloned().ok_or_else(|| AppError::missing("Account"))?
             };
             self.context.mail.inline_pictures(&account, &email, cids)?
@@ -2359,12 +2396,7 @@ impl MailService {
                         let downloaded_paths: Vec<_> = batch
                             .emails
                             .iter()
-                            .flat_map(|email| {
-                                email
-                                    .attachments
-                                    .iter()
-                                    .filter_map(|attachment| attachment.path.clone())
-                            })
+                            .flat_map(|email| email.saved_files().map(|(path, _)| path.clone()))
                             .collect();
                         let result = self.context.update_with_events(|current| {
                             if current.account(account.id).is_none_or(|a| a.storage_policy != account.storage_policy) {
@@ -2468,6 +2500,8 @@ impl MailService {
                                             if sync_merge::merge(row, &email, seen) {
                                                 touched.push(id);
                                             }
+                                            let left = sync_merge::left_behind(&old, row);
+                                            current.cache_removals.extend(left);
                                             written.add(row);
                                             old = row.clone();
                                         }

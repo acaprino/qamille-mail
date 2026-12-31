@@ -1,5 +1,5 @@
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { call } from '../lib/api';
+import { call, desktop } from '../lib/api';
 import { cleanLink } from '../lib/clean-link';
 import { tr } from '../lib/i18n';
 import { contentId, messageDocument } from '../lib/message-html';
@@ -7,6 +7,7 @@ import { externalAddress, fragmentOf, installBrowserGuards, linkHref } from '../
 import { openExternal } from '../lib/external-link';
 import { isMailto, parseMailto, requestCompose } from '../lib/mailto';
 import { Reading } from '../lib/reading';
+import { forwardFrameActivity } from '../lib/window-idle';
 import { linkMenuEntries, showRowMenu } from '../lib/row-menu';
 import type { InlinePicture } from '../lib/types';
 import Button from '../ui/Button';
@@ -312,6 +313,7 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
     // The page's guards never see the frame's events: mouse Back would show the previous message
     // (each srcdoc is a history entry), a dropped file would load in the frame.
     if (view) installBrowserGuards(view);
+    if (view && desktop) forwardFrameActivity(view, window);
     if (view?.ResizeObserver) new view.ResizeObserver(() => measure(false)).observe(doc.documentElement);
     measure(false);
     void showPictures(doc);

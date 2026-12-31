@@ -1,7 +1,7 @@
 // The words, tone, icon and day groups of a row of the activity log (centro attività), shared by the
 // sidebar panel and the Activity page. Pure: the interface language and the time zone come in as
 // arguments (`Words`, `Zone`) because `i18n.ts` uses runes and plain Node cannot load it;
-// the components pass `{ tr, backendText }` and the regional settings.
+// the components pass `{ tr, backendText: failureText }` and the regional settings.
 import type { Activity } from './activity.ts';
 import type { ActivityEntry } from './types';
 import { mailActionLabels } from './undo-labels.ts';

@@ -5,7 +5,7 @@ Apri il [registro dei 60 flussi](flussi.md). Ogni riga rimanda a una ricetta, ag
 | Parte dell’app | Prove complete e controlli singoli |
 |---|---|
 | [Visualizzazione posta e collegamento account](visualizzazione-posta.md) | V01–V12 elenco, lettore HTML e testo, tastiera e touch. A01–A08 colori, tempi, salvataggio e conferma di uscita. |
-| [Posta, ricerca e allegati](posta.md) | P-E1 ricezione e risposta, P-E2 composizione con file, riavvio e invio, P-E3 ricerca e azioni multiple, P-E4 anteprima e inoltro. Matrici P, Q e C. |
+| [Posta, ricerca e allegati](posta.md) | P-E1 ricezione e risposta, P-E2 composizione con file, riavvio e invio, P-E3 ricerca e azioni multiple, P-E4 anteprima e inoltro, P-E5 casella PEC. Matrici P, Q e C. |
 | [Uso quotidiano della posta](posta-uso-quotidiano.md) | PU01–PU24 precaricamento, avvisi prima dell'invio, ricerche salvate, regole, immagini remote, pulizia dei link e sorgente originale. |
 | [Migrazione Gmail OAuth](gmail-api.md) | G01–G24 confronto IMAP e API, quote, storico, variazioni, contenuti, etichette, invio e ritorno al percorso precedente. |
 | [Calendario e account](calendario.md) | CAL-E1–4 creazione, inviti, modifiche, cancellazione e conflitti. ACC-E1–3 registrazione, riconnessione e rimozione. |
@@ -35,7 +35,7 @@ Le righe **Verifica subito** indicano un avviso sopra il centro di un pulsante e
 
 ## Prova automatica sul programma vero
 
-`npm run test:live` (da `desktop`) apre il `Qamille.exe` pubblico su Windows, preme i suoi pulsanti e controlla che cosa resta in un Google simulato sullo stesso computer: posta IMAP e SMTP, Calendar, Contatti e accesso. Gira solo in GitHub Actions, perché dà a quel computer i nomi di Google, e fa parte della [release](../../.github/workflows/release.yml), in quattro parti su quattro macchine: se una prova fallisce non si pubblica nulla. Con il nome di una o più aree esegue solo quelle, ad esempio `npm run test:live calendario scrittura`. Per ogni prova fallita lascia l’immagine della finestra in `checks/live`, che la release conserva per sette giorni.
+`npm run test:live` (da `desktop`) apre il `Qamille.exe` pubblico su Windows, preme i suoi pulsanti e controlla che cosa resta in un Google simulato sullo stesso computer: posta con Gmail API, IMAP e SMTP, Calendar, Contatti e accesso. Gira solo in GitHub Actions, perché dà a quel computer i nomi di Google, e fa parte della [release](../../.github/workflows/release.yml), in quattro parti su quattro macchine: se una prova fallisce non si pubblica nulla. Con il nome di una o più aree esegue solo quelle, ad esempio `npm run test:live calendario scrittura`. Per ogni prova fallita lascia l’immagine della finestra in `checks/live`, che la release conserva per sette giorni.
 
 Ogni prova ha per titolo ciò che fa e i pulsanti che preme. L’elenco è nel file dell’area. Una nuova funzione riceve la sua prova lì. L’area `lento` ripete i gesti più comuni con un Google che risponde in ritardo, come quello vero, e una casella di 4.000 messaggi: ogni sua prova dice quanti secondi si può aspettare al massimo. Le sue ultime prove portano l’archivio a 60.000 messaggi, com’era prima del database, e misurano il primo avvio, la memoria a finestra chiusa e l’uscita di ogni processo.
 
@@ -77,14 +77,14 @@ Il [prompt pronto da copiare](prompt.md) fa collaudare a un agente il Qamille in
 | R15 | Collega una seconda casella con la stessa iniziale. Tieni fermo il ricaricamento. Verifica subito colori e presenza, poi esci senza altre modifiche. | [Account A01–A04](visualizzazione-posta.md) |
 | R16 | Ripeti con una preferenza in modifica. Verifica i tre pulsanti anche a 480 px. Scarta la preferenza e riapri la casella. | [Conferma A05–A08](visualizzazione-posta.md) |
 | R17 | Collega un account Google con tutte le caselle spuntate. A fine accesso leggi la pagina del browser, ricaricala e premi Indietro. Ripeti dopo «Annulla». La pagina dice sempre com’è andata, mai «127.0.0.1 ha rifiutato la connessione». Calendario e Rubrica non chiedono un altro accesso. | [Accesso](../../desktop/tests/live/accesso.mjs) |
-| R18 | Apri un evento, segna dove sta «Salva» e fai comparire una notifica, ad esempio sincronizzando senza rete. La notifica sta davanti alla scheda, sopra i pulsanti. Titolo e pulsanti non si spostano, né quando arriva né quando va via. | [Calendario](../../desktop/tests/live/calendario.mjs) |
+| R18 | Apri un evento, segna dove sta «Salva» e fai comparire una notifica, ad esempio sincronizzando senza rete. La notifica sta davanti alla scheda, sopra i pulsanti. Titolo e pulsanti non si spostano, né quando arriva né quando va via. Ripeti con un’azione non riuscita, che resta finché non la chiudi: prende posto sopra la pagina, «Salva» scende ma resta visibile e si preme, anche nella finestra minima. | [Calendario](../../desktop/tests/live/calendario.mjs) |
 
 ## Prove trasversali per ogni flusso
 
 | Condizione | Procedura e criterio |
 |---|---|
 | Correttezza e isolamento | Usa due profili e due oggetti con lo stesso titolo ma ID diversi. Verifica account, ID, revisioni, byte e numero di richieste. Cambia account durante l’attesa. Nessuna risposta deve finire sulla nuova selezione. |
-| Resilienza | Ripeti offline, con 2 s di ritardo, timeout, risposta fuori ordine, permesso negato e ripristino. Interrompi il solo processo di prova durante un salvataggio. Riapri e verifica ultima revisione confermata, eventuale bozza locale, coda e assenza di duplicati. |
+| Resilienza | Ripeti offline, con 2 s di ritardo, timeout, risposta fuori ordine, permesso negato e ripristino. Interrompi il solo processo di prova durante un salvataggio. Riapri e verifica ultima revisione confermata, eventuale bozza locale, coda e assenza di duplicati. In italiano nessun errore resta solo in inglese: se Qamille non conosce la frase dice «Operazione non riuscita» con l’originale tra parentesi. |
 | Stabilità e reattività | Fai sei avvii a freddo e due serie da 25 passaggi. Misura separatamente clic → primo riscontro e clic → dati utilizzabili. Registra mediana, 95° percentile, massimo, memoria e processi residui. Confronta a parità di dati e macchina con la versione precedente. Segnala blocchi, arresti, crescita persistente e regressioni ripetibili. Niente orologio virtuale nelle misure. |
 | Schermo e accessibilità | Ripeti a 1440×900, 1024×768 e al minimo nativo, con scala 100%, 150% e 200%. In anteprima includi 1139, 859 e 619 px, tema chiaro e scuro, italiano e inglese, movimento ridotto. Verifica testo lungo, contrasto, focus, scorrimento, comandi compattati e assenza di sovrapposizioni con avvisi. |
 | Privacy | Con consenso negato, credenziali scadute e permessi minimi verifica che non partano dati o registrazioni indesiderate. Controlla che log e avvisi non contengano password, token o Ccn esposti. Per tutte le prove conserva solo evidenze sintetiche. |

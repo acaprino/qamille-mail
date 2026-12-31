@@ -578,7 +578,15 @@ fn what_changed_is_asked_for_by_the_timer_only_when_nobody_would_tell() {
         sync.timing.look = Duration::from_millis(40);
         sync.next_look = Instant::now();
         let whole = || context.read().unwrap().account(id).unwrap().remote.inventory.complete;
-        until(&mut sync, || whole() && gateway.looks.load(Ordering::SeqCst) >= 2);
+        // The first sync and the watch opening can coalesce. Once the inventory is complete a listening
+        // mailbox needs an actual notification for another look, while the other one needs the timer.
+        until(&mut sync, || whole() && (!notified || gateway.active.load(Ordering::SeqCst) == 1));
+        let initial = gateway.looks.load(Ordering::SeqCst);
+        assert!(initial > 0, "inventory completion must check for intervening changes");
+        if let Some(events) = &events {
+            events.send(Ok(true)).unwrap();
+        }
+        until(&mut sync, || gateway.looks.load(Ordering::SeqCst) > initial);
         // What was already on its way ends.
         let pass = |sync: &mut MailSyncService| {
             let end = Instant::now() + Duration::from_millis(400);

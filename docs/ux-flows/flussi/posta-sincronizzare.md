@@ -102,7 +102,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 ## Varianti e casi limite
 
 - Palette dei comandi: «Sincronizza posta» (assente mentre una sincronizzazione è in corso, come è spento il pulsante della barra del titolo).
-- Se fallisce: un avviso per ogni errore diverso, la striscia di stato sotto la barra del titolo con «Riprova» e la cronologia per consultare i dettagli disponibili.
+- Se fallisce: un solo avviso, con ogni casella e il suo motivo (uno comune a più caselle si legge una volta, dopo i loro indirizzi), la striscia di stato sotto la barra del titolo con «Riprova» e la cronologia per consultare i dettagli disponibili. Quando manca la connessione l’avviso va via da solo dopo dieci secondi; la striscia resta.
 
 ## Codice
 

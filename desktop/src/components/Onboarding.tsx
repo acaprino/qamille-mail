@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import { AppShell, QamilleBrand, TitleBar } from '../ui/AppShell';
 import Button from '../ui/Button';
-import { Card, Column, Heading, Text } from '../ui/Layout';
+import { Card, Cluster, Column, Heading, Text } from '../ui/Layout';
 import { Toolbar } from '../ui/Toolbar';
 import { call, desktop } from '../lib/api';
 import { tr } from '../lib/i18n';
@@ -48,7 +48,8 @@ export default function Onboarding({ edition, consented, onDone, onerror }: Onbo
   return (
     // Sigrid's frame, on its quiet ground: the window bar on top (the window has no frame of its own) and one card in a
     // column of reading width, the same width at every step (the choice, the consent, the form), so nothing jumps
-    // sideways. The frame keeps its height and scrolls its content in a short window (docs/aspetto-nativo.md rule 4).
+    // sideways. The card stands in the middle of the window. The Cluster may wrap: a card taller than the window
+    // starts at its top, and the frame, which keeps its height, scrolls (docs/aspetto-nativo.md rule 4).
     <AppShell
       desktop={desktop}
       ground="quiet"
@@ -61,53 +62,55 @@ export default function Onboarding({ edition, consented, onDone, onerror }: Onbo
         ) : undefined
       }
     >
-      <Column width="prose" gap="lg" pad="xl">
-        <Card as="section" aria-labelledby="onboarding-title" pad="xl" gap="lg">
-          <Heading level={1} size="page" id="onboarding-title">
-            {signingIn && creating ? tr('Crea il tuo account', 'Create your account') : tr('Accedi a Qamille', 'Sign in to Qamille')}
-          </Heading>
-          {!signingIn && (
-            <>
-              <Text as="p" variant="muted" role="status">
-                {probe === null
-                  ? tr('Sto provando il server…', 'Trying the server…')
-                  : found
-                    ? tr('Il server è pronto.', 'The server is ready.')
-                    : probe.kind === 'incompatible'
-                      ? tr("Versione del server incompatibile: aggiorna l'app.", 'Incompatible server version: update the app.')
-                      : tr('Il server non risponde.', 'The server does not answer.')}
-              </Text>
-              <Column gap="sm">
-                <Button variant="primary" disabled={!found} onClick={() => setSigningIn('sign_in')}>
-                  {tr('Accedi', 'Sign in')}
-                </Button>
-                {found && probe.info.signup && (
-                  <Button variant="secondary" onClick={() => setSigningIn('sign_up')}>
-                    {tr('Crea account', 'Create account')}
+      <Cluster fill justify="center">
+        <Column width="prose" gap="lg" pad="xl">
+          <Card as="section" aria-labelledby="onboarding-title" pad="xl" gap="lg">
+            <Heading level={1} size="page" id="onboarding-title">
+              {signingIn && creating ? tr('Crea il tuo account', 'Create your account') : tr('Accedi a Qamille', 'Sign in to Qamille')}
+            </Heading>
+            {!signingIn && (
+              <>
+                <Text as="p" variant="muted" role="status">
+                  {probe === null
+                    ? tr('Sto provando il server…', 'Trying the server…')
+                    : found
+                      ? tr('Il server è pronto.', 'The server is ready.')
+                      : probe.kind === 'incompatible'
+                        ? tr("Versione del server incompatibile: aggiorna l'app.", 'Incompatible server version: update the app.')
+                        : tr('Il server non risponde.', 'The server does not answer.')}
+                </Text>
+                <Column gap="sm">
+                  <Button variant="primary" disabled={!found} onClick={() => setSigningIn('sign_in')}>
+                    {tr('Accedi', 'Sign in')}
                   </Button>
-                )}
-                {probe !== null && !found && (
-                  <Button variant="secondary" onClick={tryServer}>
-                    {tr('Riprova', 'Retry')}
-                  </Button>
-                )}
-              </Column>
-            </>
-          )}
-          {signingIn && (
-            <ServerConnect
-              preset={server}
-              consented={consented}
-              defaultDeviceName={edition.default_device_name}
-              signUp={signingIn === 'sign_up'}
-              titled
-              onCreatingChange={setCreating}
-              onDone={() => void finish()}
-              onCancel={() => setSigningIn(null)}
-            />
-          )}
-        </Card>
-      </Column>
+                  {found && probe.info.signup && (
+                    <Button variant="secondary" onClick={() => setSigningIn('sign_up')}>
+                      {tr('Crea account', 'Create account')}
+                    </Button>
+                  )}
+                  {probe !== null && !found && (
+                    <Button variant="secondary" onClick={tryServer}>
+                      {tr('Riprova', 'Retry')}
+                    </Button>
+                  )}
+                </Column>
+              </>
+            )}
+            {signingIn && (
+              <ServerConnect
+                preset={server}
+                consented={consented}
+                defaultDeviceName={edition.default_device_name}
+                signUp={signingIn === 'sign_up'}
+                titled
+                onCreatingChange={setCreating}
+                onDone={() => void finish()}
+                onCancel={() => setSigningIn(null)}
+              />
+            )}
+          </Card>
+        </Column>
+      </Cluster>
     </AppShell>
   );
 }

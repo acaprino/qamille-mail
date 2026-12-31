@@ -201,7 +201,10 @@ pub(super) fn has_left(store: &mut Store, draft: &Draft, mut sent: Email, by_ass
             row.local_sent = true;
             row.outgoing_fingerprint = sent.outgoing_fingerprint;
             row.body = sent.body;
-            row.attachments = sent.attachments;
+            // The page of a message already downloaded goes with its own files, in their order.
+            if row.page.is_none() {
+                row.attachments = sent.attachments;
+            }
             (row.remote_only, row.storage_evicted, row.attachments_unknown) = (false, false, false);
         }
         Some(row) => {
@@ -521,6 +524,13 @@ impl DraftService {
         let to = self.validate(&store, draft)?;
         validate_sender(&store, draft)?;
         let mut warnings = send_review::warnings(draft);
+        // Gmail leaves a file of 0 bytes out of what it delivers, and says nothing.
+        for path in &draft.attachments {
+            if self.context.attachments.total_size(std::slice::from_ref(path))? == 0 {
+                let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+                warnings.push(SendWarning::EmptyFile { name: name.into() });
+            }
+        }
         if self.context.mail.capabilities(account).send_limits.is_none() { return Ok(warnings); }
         let sender = account.sender_name(draft.from_alias.as_deref(), &store.settings.user_name);
         let id = super::mcp_outbox::message_id(draft, self.context.attachments.as_ref())?;

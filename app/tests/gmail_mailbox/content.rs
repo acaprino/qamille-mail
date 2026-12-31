@@ -75,6 +75,23 @@ fn one_reading_serves_the_index_the_text_the_files_and_the_export() {
     assert!(asked(&bench).is_empty());
 }
 
+/// The copy among the Sent keeps a file of 0 bytes, and Gmail gives nothing to ask for it by.
+#[test]
+fn an_empty_file_is_read_as_it_is() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    let file = json!({"name": "vuoto.pdf", "type": "application/pdf", "bytes": ""});
+    arrive(&account, "Vuoto", json!({"labels": ["\\Sent"], "flags": ["\\Seen"], "from": account.email, "to": "bruno@example.invalid", "files": [file]}));
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    // The first look lists the inbox alone: what was sent comes with the rest of the mailbox.
+    app.finish(&bench, &account);
+    let id = app.row(&account, "Vuoto").id;
+    let file = app.mail.read(id).unwrap().attachments.remove(0);
+    assert_eq!((file.name.as_str(), file.size), ("vuoto.pdf", 0));
+    assert!(app.mail.attached_document(id, file.id, &[]).unwrap().bytes.is_empty());
+}
+
 #[test]
 fn who_opens_a_message_does_not_wait_for_the_index() {
     let bench = Bench::new();
@@ -189,6 +206,45 @@ fn a_label_costs_no_download_and_no_vector() {
     assert_eq!(found(&app), [row.id]);
 }
 
+/// Gmail lists a message without its files: in the acceptance run of 29 December 2026 they were known 38 seconds after it.
+#[test]
+fn a_search_by_file_says_that_some_files_are_not_read_yet() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    arrive(&account, "Listino", json!({"body": "I prezzi.", "files": [{"name": "listino.csv", "type": "text/csv", "bytes": "vite;10"}]}));
+    arrive(&account, "Saluti", json!({"body": "A presto."}));
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    app.finish(&bench, &account);
+    let find = |search: &str| {
+        let page = app.mail.list(MailQuery { folder: "Inbox".into(), search: search.into(), limit: 10, ..Default::default() }).unwrap();
+        let info = page.search.unwrap();
+        (page.items.into_iter().map(|item| item.subject).collect::<Vec<_>>(), info.coverage, info.notice)
+    };
+    for search in ["type:csv", "filename:listino", "has:attachment", "-has:attachment"] {
+        assert_eq!(find(search), (vec![], "partial".to_owned(), Some("Attachments not read yet in 2 messages.".to_owned())), "{search}");
+    }
+
+    // Gmail knows them, and its answer covers the search that asked.
+    for (search, subject) in [("has:attachment", "Listino"), ("-has:attachment", "Saluti")] {
+        assert!(app.mail.search_remote(search, None, None).unwrap().errors.is_empty());
+        let (found, coverage, _) = find(search);
+        assert_eq!((found, coverage.as_str()), (vec![subject.to_owned()], "complete"), "{search}");
+    }
+
+    app.index(&bench);
+    let read = [("type:csv", "Listino"), ("filename:listino", "Listino"), ("-type:csv", "Saluti")];
+    for (search, subject) in read {
+        assert_eq!(find(search), (vec![subject.to_owned()], "complete".to_owned(), None), "{search}");
+    }
+    // As the versions that never cleared the mark left it.
+    let id = app.row(&account, "Saluti").id;
+    app.change(|store| store.emails.by_id_mut(id).unwrap().attachments_unknown = true);
+    for (search, subject) in read {
+        assert_eq!(find(search), (vec![subject.to_owned()], "complete".to_owned(), None), "{search}");
+    }
+}
+
 // G15
 
 #[test]
@@ -256,6 +312,44 @@ fn a_spent_quota_stops_one_mailbox_says_why_and_repeats_nothing() {
     *app.compute.fail.lock().unwrap() = Some((codes::NOT_CONNECTED, "Not connected".into()));
     app.index(&bench);
     assert_eq!((done(&app), app.account(&alba).search_index.state.as_str()), (62, "needs_server"));
+}
+
+/// In the acceptance run of 29 December 2026 the first indexing of a large mailbox had spent the bytes of the day, and what came
+/// after could not be searched by its text or its files until the next one.
+#[test]
+fn the_history_leaves_a_part_of_the_day_to_the_mail_that_comes_after() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    arrive(&account, "Della settimana scorsa", json!({"at": api::Clock::now(&*bench.clock) - 7 * 86_400_000}));
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    app.finish(&bench, &account);
+    let ledger = rusqlite::Connection::open(bench.root.join("gmail-api.sqlite3")).unwrap();
+    let spent = |bytes: i64| assert!(ledger.execute("UPDATE downloads SET bytes = ?1 / (SELECT COUNT(*) FROM downloads) + 1", [bytes]).unwrap() > 0);
+    let read = || {
+        while app.indexer.step().unwrap() {}
+        let mut read: Vec<_> = app.rows(&account).into_iter().filter(|row| row.search_index.version == VERSION).map(|row| row.subject).collect();
+        read.sort();
+        read
+    };
+
+    spent(1_800_000_000);
+    arrive(&account, "Appena arrivato", json!({}));
+    app.sync(&account);
+    assert_eq!(read(), ["Appena arrivato"]);
+    assert_eq!(app.account(&account).search_index.state, STATE_PROVIDER_PAUSED);
+
+    // That part ends too.
+    spent(2_000_000_000);
+    arrive(&account, "Arrivato dopo", json!({}));
+    app.sync(&account);
+    bench.pass(61_000);
+    assert_eq!(read(), ["Appena arrivato"]);
+
+    // The next day.
+    ledger.execute("DELETE FROM downloads", []).unwrap();
+    bench.pass(61_000);
+    assert_eq!(read(), ["Appena arrivato", "Arrivato dopo", "Della settimana scorsa"]);
 }
 
 /// The space on this computer is another cause: Gmail is not asked in vain, and the older mail goes on when there is room.
@@ -328,6 +422,56 @@ fn a_search_that_stops_halfway_keeps_what_came_and_goes_on_from_there() {
     app.mail.preload(PreloadRequest { generation: 1, view: "messages".into(), rows });
     until("the neighbours are left out", || app.mail.preload_stats().skipped == 2);
     assert!(asked(&bench).is_empty());
+}
+
+#[test]
+fn a_downloaded_message_opens_as_it_was_written_without_its_server() {
+    let bench = Bench::new();
+    let mut account = over_api(bench.person("alba", &["modify"]));
+    account.storage_policy.keep_all_offline = true;
+    let html = "<p>Il listino di <b>gennaio</b>.</p><img src=\"cid:logo\">";
+    arrive(&account, "Listino", json!({
+        "html": html,
+        "body": "Il listino di gennaio.",
+        "pictures": [{"id": "logo", "name": "logo.gif", "type": "image/gif", "bytes": "GIF89a il logo"}],
+        "files": [{"name": "prezzi.txt", "type": "text/plain", "bytes": "Dieci euro"}],
+    }));
+    arrive(&account, "Nota", json!({"body": "Solo testo."}));
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    app.finish(&bench, &account);
+    while app.mail.backfill(account.id).unwrap() {}
+    let id = app.row(&account, "Listino").id;
+    drop(app);
+
+    let app = App::new(&bench, &[&account]);
+    let opens = || {
+        bench.requests();
+        let read = app.mail.read(id).unwrap();
+        assert_eq!((read.body_html.as_str(), read.attachments.len()), (html, 2));
+        let picture = app.mail.pictures(id, None, &["logo".into()]).unwrap().remove(0);
+        assert_eq!(picture.src.unwrap(), "data:image/gif;base64,R0lGODlhIGlsIGxvZ28=");
+        assert_eq!(app.mail.selection(&[id]).unwrap()[0].body_html, html, "what is printed");
+        assert_eq!(asked(&bench), [""; 0], "Gmail was asked for nothing");
+    };
+    opens();
+    assert_eq!(app.row(&account, "Nota").page.unwrap().path, None, "a message without HTML has nothing more to keep");
+
+    // One downloaded before the pages were kept, when a file could have another name.
+    let old = bench.root.join("attachments").join("gmail-prezzi");
+    std::fs::write(&old, "Dieci euro").unwrap();
+    app.change(|store| {
+        let row = store.email_mut(id).unwrap();
+        row.page = None;
+        row.attachments[1].path = Some(old.to_string_lossy().into_owned());
+        store.accounts.iter_mut().find(|own| own.id == account.id).unwrap().offline_sync_complete = false;
+    });
+    while app.mail.backfill(account.id).unwrap() {}
+    assert_eq!(asked(&bench), ["messages.get raw"], "that one alone");
+    assert!(app.account(&account).offline_sync_complete);
+    app.context.cleanup_mail_cache().unwrap();
+    assert!(!old.exists(), "no message names it any more");
+    opens();
 }
 
 #[test]

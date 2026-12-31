@@ -178,7 +178,7 @@ impl RemoteSync {
     /// leave: nothing would tell them from those given here alone. Returns whether the row shows something
     /// else now.
     pub fn place(&self, row: &mut Email, state: &RemoteState, seen: Option<&Email>, held: bool) -> bool {
-        let before = self.names(&row.remote_labels);
+        let (before, sent) = (self.names(&row.remote_labels), row.is_sent());
         let (placement, read) = self.placement(&state.labels);
         row.remote_global_id = Some(state.id);
         if !state.thread.is_empty() {
@@ -188,7 +188,7 @@ impl RemoteSync {
         row.remote_generation = self.generation;
         // Nobody follows from now on where it is in the folders: who goes back to them looks for it by its identity.
         forget_place(row);
-        let mut changed = put(&mut row.local_sent, false);
+        let mut changed = put(&mut row.local_sent, false) | (row.is_sent() != sent);
         if !placement.skip && seen.is_none_or(|was| was.labels == row.labels) {
             // A label given only here is not in the provider's list, and stays.
             let mut labels = row.labels.clone();
@@ -411,7 +411,7 @@ mod tests {
         RemoteSync {
             generation: 3,
             labels: vec![label("INBOX", "\\Inbox"), label("UNREAD", UNREAD), label("STARRED", "\\Starred"), label("DRAFT", "\\Draft"),
-                label("TRASH", "\\Trash"), label("Label_1", "Clienti"), label("Label_2", "Fatture")],
+                label("SENT", "\\Sent"), label("TRASH", "\\Trash"), label("Label_1", "Clienti"), label("Label_2", "Fatture")],
             ..Default::default()
         }
     }
@@ -465,6 +465,10 @@ mod tests {
         assert!(labelled.labels.is_empty(), "taken away at the provider: {:?}", labelled.labels);
         sync().place(&mut labelled, &state(&["INBOX", "Label_2"]), None, false);
         assert_eq!(labelled.labels, ["Fatture"]);
+
+        let mut mine = row(&["INBOX"]);
+        assert!(sync().place(&mut mine, &state(&["INBOX", "SENT"]), None, false), "Sent lists it too from now on");
+        assert_eq!(mine.folder, "Inbox");
     }
 
     #[test]

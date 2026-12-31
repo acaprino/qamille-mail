@@ -50,7 +50,7 @@ const init = undefined;
 const initArg = undefined;
 await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
 const place = (page, name) => page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('button', { name });
-const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
+const sidebar = (page) => page.locator('[data-slot="sidebar"]');
 const palette = (page) => page.getByRole('dialog', { name: 'Palette comandi' });
 ```
 

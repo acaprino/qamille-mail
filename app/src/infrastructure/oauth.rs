@@ -8,6 +8,7 @@ use crate::application::{
 };
 use crate::model::Account;
 use crate::secret;
+use super::refused_sign_in;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -487,6 +488,11 @@ pub fn forget_access_token(email: &str) {
     accesses().kept.remove(&address(email));
 }
 
+/// A service was refused this access token: when it is the mail's ([`service_tokens`]), the next one is renewed.
+pub fn forget_refused(token: &str) {
+    accesses().kept.retain(|_, (access, _)| access.token != token);
+}
+
 /// The authorization of an address has ended: its refresh token changed or was revoked, or the account was removed.
 /// The access tokens it gave are no longer good, and what is still being answered to them is discarded.
 pub fn forget_access(email: &str) {
@@ -562,6 +568,48 @@ pub(super) fn access(a: &Account, rejected: Option<&Access>) -> Result<Access, S
         accesses().kept.insert(key, (access.clone(), until));
     }
     Ok(access)
+}
+
+/// Access to a Google service of `account` with its `own` refresh token or, when that is missing, refused or opens less,
+/// with the mail's (`account.password`): a mailbox that comes from another computer brings only that one, and a new
+/// sign-in there renews only that one. `None` when neither gives the permission. Nothing is copied from one to the other.
+pub fn service_tokens(account: &Account, client_secret: &str, own: &str, needed: &str) -> Result<Option<Tokens>, String> {
+    // Given to the application this account used before: here it is no token at all.
+    let foreign = |error: &str| error.contains("unauthorized_client");
+    let given = if own.is_empty() {
+        Ok(None)
+    } else {
+        match refresh(&google(TOKEN_URL), &account.oauth_client_id, client_secret, own) {
+            Err(error) if foreign(&error) => Ok(None),
+            answer => answer.map(Some),
+        }
+    };
+    let settled = match &given {
+        Ok(Some(tokens)) => tokens.scope.trim().is_empty() || covers(&tokens.scope, needed),
+        Ok(None) => false,
+        Err(error) => error != SIGN_IN_EXPIRED,
+    };
+    if settled || account.password.is_empty() || account.password == own {
+        return given;
+    }
+    // The mail's pause after a refusal holds here too: a dead sign-in is not tried at every reading.
+    let mail = match refused_sign_in::held(account) {
+        Some(text) if text == SIGN_IN_EXPIRED => Err(text),
+        _ => access(account, None).inspect_err(|error| {
+            if error == SIGN_IN_EXPIRED {
+                refused_sign_in::record(account, error.clone());
+            }
+        }),
+    };
+    match mail {
+        Ok(mail) if covers(&mail.scope, needed) => {
+            let expires_in = accesses().kept.get(&address(&account.email)).map_or(0, |(_, until)| until.saturating_duration_since(Instant::now()).as_secs());
+            Ok(Some(Tokens { access: mail.token, refresh: String::new(), expires_in, scope: mail.scope }))
+        }
+        // Ended, or without an answer: nobody can say that the permission was never given.
+        Err(error) if !foreign(&error) && !matches!(given, Ok(Some(_))) => Err(error),
+        _ => given,
+    }
 }
 
 /// What IMAP and SMTP sign-in with OAuth send to Google.

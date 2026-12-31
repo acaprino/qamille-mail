@@ -292,7 +292,13 @@ impl ContactService {
             });
             books.push(match self.sync_book_inner(&view.id) {
                 Ok(done) => done,
-                Err(e) => BookSync { book: view.id, consent_required: e.code == "consent_required", error: Some(e.message), ..Default::default() },
+                Err(e) => BookSync {
+                    book: view.id,
+                    // A book never read may open with the mail's sign-in: until Google answers, it waits like one nobody has allowed.
+                    consent_required: e.code == "consent_required" || (e.code == "token_unavailable" && view.last_sync.is_none()),
+                    error: Some(e.message),
+                    ..Default::default()
+                },
             });
         }
         Ok(SyncReport { books, writes })
@@ -530,9 +536,9 @@ impl ContactService {
                 Ok(Step::Done)
             }
             (WriteOp::Update, Some(remote_id)) => {
-                let (mut fields, mut etag, mut base) = (card.fields.clone(), card.etag.clone().unwrap_or_default(), card.base.clone());
+                let (mut fields, mut etag, mut base, mut unmanaged) = (card.fields.clone(), card.etag.clone().unwrap_or_default(), card.base.clone(), card.unmanaged.clone());
                 for attempt in 0..3 {
-                    match self.gateway.update(account, &remote_id, &etag, &fields, &card.unmanaged) {
+                    match self.gateway.update(account, &remote_id, &etag, &fields, &unmanaged) {
                         Ok(remote) => {
                             self.update_state(|s| {
                                 acknowledge_update(s, card, &fields, &remote);
@@ -548,6 +554,7 @@ impl ContactService {
                                     fields = merged;
                                     etag = remote.etag.clone();
                                     base = Some(remote.fields.clone());
+                                    unmanaged = remote.unmanaged.clone();
                                 }
                                 Merge3::Conflict(_) => {
                                     let conflicted = self.update_state(|s| {

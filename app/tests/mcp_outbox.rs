@@ -49,6 +49,7 @@ struct Mail {
     cloud_ids: Mutex<Vec<String>>,
     fail: AtomicBool,
     cannot_submit: AtomicBool,
+    unreachable: AtomicBool,
     messages: Mutex<Vec<OutgoingMessage>>,
     alias_reads: AtomicU64,
     aliases_unreadable: AtomicBool,
@@ -94,6 +95,9 @@ impl MailGateway for Mail {
     fn send(&self, _: &Account, _: &str, message: OutgoingMessage) -> AppResult<()> {
         if self.cannot_submit.load(Ordering::SeqCst) {
             return Err(AppError::delivery_not_started("Token refresh failed before submission"));
+        }
+        if self.unreachable.load(Ordering::SeqCst) {
+            return Err(AppError::delivery_not_started("connection error: io: refused by the firewall (os error 10013)"));
         }
         self.sent.fetch_add(1, Ordering::SeqCst);
         self.messages.lock().unwrap().push(message);
@@ -610,6 +614,45 @@ fn ambiguous_delivery_stays_uncertain_after_worker_restart() {
     assert!(DraftService::new(context.clone()).send(10).is_err());
     assert_eq!(mail.sent.load(Ordering::SeqCst), 1);
     assert!(DraftService::new(context).discard(10).is_err());
+}
+
+/// Nobody watches the send of an assistant: it waits for the connection, and after a quarter of an hour the person decides.
+#[test]
+fn a_send_of_an_assistant_waits_for_the_connection_and_then_the_person_decides() -> AppResult<()> {
+    use qamille::application::scheduler::SchedulerService;
+    // The clock stands still: the times of the delivery move instead.
+    for when in [None, Some(Time.now() + 60)] {
+        for late in [false, true] {
+            let (context, mail) = setup();
+            let scheduler = SchedulerService::new(context.clone(), DraftService::new(context.clone()));
+            let asked = |ago: i64| context.update(|store| {
+                let delivery = &mut store.outbox[0];
+                delivery.created_at = Time.now() - ago;
+                delivery.requested_send_at = when.map(|_| Time.now() - ago);
+                delivery.send_at = Time.now();
+                Ok(())
+            });
+            mail.unreachable.store(true, Ordering::SeqCst);
+            let status = mcp_outbox::enqueue(context.clone(), 10, Some(100), Some("assistant"), when, true, None)?.status;
+            asked(0)?;
+            scheduler.tick()?;
+            let store = context.read()?;
+            assert_eq!((&store.outbox[0].status, store.outbox[0].send_at), (&status, Time.now() + 60));
+            assert!(store.outbox[0].error.is_some() && store.undo_actions.is_empty());
+            // Not before its minute, even though the connection is back.
+            mail.unreachable.store(late, Ordering::SeqCst);
+            scheduler.tick()?;
+            assert_eq!((context.read()?.outbox[0].status.clone(), mail.sent.load(Ordering::SeqCst)), (status, 0));
+            asked(if late { 901 } else { 900 })?;
+            scheduler.tick()?;
+            mail.unreachable.store(false, Ordering::SeqCst);
+            scheduler.tick()?;
+            let store = context.read()?;
+            assert_eq!((store.outbox[0].status.clone(), mail.sent.load(Ordering::SeqCst), store.undo_actions.len()),
+                if late { (DeliveryStatus::NeedsReview, 0, 1) } else { (DeliveryStatus::Sent, 1, 0) });
+        }
+    }
+    Ok(())
 }
 
 #[test]

@@ -9,7 +9,7 @@
 | Id | `impostazioni-colori` |
 | Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs impostazioni-colori` |
 
-L’aspetto è di Sigrid; di Qamille si scelgono l’accento, il tono dei colori e la densità. Ogni scelta si applica subito a tutta l’app, senza salvare.
+L’aspetto è di Sigrid; di Qamille si scelgono l’accento, il tono dei colori, la densità e il movimento. Ogni scelta si applica subito a tutta l’app, senza salvare.
 
 ## Punto di partenza
 
@@ -49,7 +49,7 @@ const finish = async function finish(page, keepPointer, settle) {
 const init = undefined;
 const initArg = undefined;
 await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
-const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
+const sidebar = (page) => page.locator('[data-slot="sidebar"]');
 const settings = async (page, section) => {
   await sidebar(page).getByRole('button', { name: 'Impostazioni' }).click();
   await page.getByRole('heading', { name: 'Impostazioni', level: 1 }).waitFor();
@@ -65,9 +65,11 @@ flowchart TD
   A[Impostazioni → «Colori e densità»] --> B[Colore di accento: 18 colori]
   A --> C[Tono: Tenue, Equilibrato, Vivace]
   A --> D[Densità: Compatta, Normale, Ampia]
+  A --> G[Movimento]
   B --> E[Tutta l’interfaccia cambia subito]
   C --> E
   D --> E
+  G --> E
   B -->|«Blu oceano di Qamille»| F[Torna all’accento predefinito]
 ```
 
@@ -75,7 +77,7 @@ flowchart TD
 
 ### 1. Apre Impostazioni → «Colori e densità»
 
-Tre gruppi di scelte: Colore di accento, Tono, Densità. Il pulsante «Blu oceano di Qamille» è spento finché l’accento è quello predefinito.
+Quattro gruppi di scelte: Colore di accento, Tono, Densità e Movimento. Il pulsante «Blu oceano di Qamille» è spento finché l’accento è quello predefinito.
 
 ![Apre Impostazioni → «Colori e densità»](../screenshot/impostazioni-colori/01-colori.png)
 

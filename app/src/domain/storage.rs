@@ -340,13 +340,11 @@ fn usage_accounted(
         }
         all_parts_available &=
             !email.remote_only && email.attachments.iter().all(|a| a.path.is_some() || a.inline_text.is_some());
-        for attachment in &email.attachments {
-            if let Some(path) = &attachment.path {
-                let entry = attachments.entry(path.clone()).or_insert((0, true));
-                entry.0 = entry.0.max(attachment.size);
-                entry.1 &= evictable && !protected.paths.contains(path)
-                    && !owned_drafts.protected_mail_paths.contains(path);
-            }
+        for (path, size) in email.saved_files() {
+            let entry = attachments.entry(path.clone()).or_insert((0, true));
+            entry.0 = entry.0.max(size);
+            entry.1 &= evictable && !protected.paths.contains(path)
+                && !owned_drafts.protected_mail_paths.contains(path);
         }
     });
     store.emails.note(read);
@@ -503,10 +501,11 @@ fn evict(
         email.remote_only = true;
         email.storage_evicted = true;
         let mut retired = Vec::new();
-        for attachment in &mut email.attachments {
-            retired.extend(attachment.path.take());
-            attachment.inline_text = None;
+        for file in email.files_mut() {
+            retired.extend(file.path.take());
+            file.inline_text = None;
         }
+        email.page = None;
         let savings = if remove_metadata { before_size } else { before_size.saturating_sub(serialized_bytes(&**email)) };
         if remove_metadata {
             removed = true;
@@ -788,6 +787,22 @@ mod tests {
         require_reclaim(&mut store, 1, 1_000, &HashMap::new());
         assert_eq!(enforce_account(&mut store, 1).evicted_ids, vec![3]);
         assert!(store.cache_removals.is_empty());
+    }
+
+    #[test]
+    fn the_page_of_a_message_counts_as_a_file_and_leaves_with_its_content() {
+        let mut store = mailbox();
+        // The person's own state keeps the row.
+        store.email_mut(1).unwrap().pinned = true;
+        let mut with_page_of = |size: u64| {
+            store.email_mut(1).unwrap().page = Some(Attachment { path: Some("cache/page".into()), size, ..Default::default() });
+            usage(&store, 1).unwrap().used_bytes
+        };
+        assert_eq!(with_page_of(1_000) + 8_000, with_page_of(9_000));
+        require_reclaim(&mut store, 1, 1_000, &HashMap::new());
+        assert_eq!(enforce_account(&mut store, 1).evicted_ids, vec![1]);
+        assert_eq!(store.email(1).unwrap().page, None);
+        assert_eq!(store.cache_removals, ["cache/page"]);
     }
 
     #[test]
@@ -1107,7 +1122,7 @@ pub fn derived_usage(before: &Store, store: &Store, changes: &Changes, previous:
         *delta.entry(account.id).or_default() += i128::from(serialized_bytes(account)) - i128::from(serialized_bytes(old));
     }
     let files = |email: &Email| -> Vec<(String, u64)> {
-        email.attachments.iter().filter_map(|a| a.path.clone().map(|path| (path, a.size))).collect()
+        email.saved_files().map(|(path, size)| (path.clone(), size)).collect()
     };
     for (index, old) in &diff.changed {
         let email = &changes.after[*index];

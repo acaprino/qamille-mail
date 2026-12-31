@@ -9,8 +9,8 @@ Per aggiungere server e skill ai client AI dall’app, vedere [Installare Qamill
 1. Avviare `Qamille.exe` e aprire **Impostazioni → Accesso agenti**.
 2. Impostare il livello generale e salvare. Definire il profilo dell'assistente, gli account/calendari consentiti e le capacità aggiuntive; salvare i permessi del profilo.
 3. Copiare la configurazione mostrata nella sezione MCP nel proprio client. Il desktop supporta `--mcp`; il binario separato `qamille-mcp.exe` avvia direttamente il trasporto stdio. Per selezionare un profilo aggiungere `--mcp-profile nome` agli argomenti.
-4. Per gli invii con client e finestra chiusi, avviare il processo background. L'avvio all'accesso Windows si abilita esplicitamente nelle impostazioni; non è stato attivato durante l'implementazione.
-5. Per Google Calendar aprire **Calendario → Collega calendario** con un account Google OAuth. L'accesso della posta apre già anche il calendario: il collegamento serve solo se il permesso manca. Le bozze cloud richiedono anch'esse OAuth e le API Google abilitate nel progetto del client.
+4. Per gli invii con client e finestra chiusi, avviare il processo background con **Avvia background**. All'accesso a Windows parte invece Qamille stesso, nell'area di notifica, e invia da sé: si abilita esplicitamente in **Impostazioni → Generali**; non è stato attivato durante l'implementazione.
+5. Per Google Calendar aprire **Calendario → Collega Google Calendar** con un account Google OAuth. L'accesso della posta apre già anche il calendario: il collegamento serve solo se il permesso manca. Le bozze cloud richiedono anch'esse OAuth e le API Google abilitate nel progetto del client.
 
 Per usare lo stesso archivio da un `qamille-mcp.exe` installato altrove, impostare `QAMILLE_DATA` sulla cartella dati del desktop. L'installazione guidata negli assistenti lo fa automaticamente. Il server MCP comunica tramite stdio senza aprire porte HTTP.
 
@@ -24,19 +24,19 @@ Per usare lo stesso archivio da un `qamille-mcp.exe` installato altrove, imposta
 | Calendario | Calendari locali e Google, lo stesso consenso della posta, cache/sync e proiezione desktop, eventi con ETag, invitati/RSVP/Meet, disponibilità con orari lavorativi e margini, ricorrenze Google, import/export ICS con file gestiti. |
 | Meeting e attività | Lettura/ricerca di fonti e trascrizioni versionate, note con revisioni, elaborazione/import/export di audio salvato, job, attività locali da fonti e preferenze con recupero delle modifiche interrotte. Nessuna inizializzazione del microfono nel runtime MCP. |
 
-Il catalogo combina `adapters/mcp/tools.rs`, `adapters/mcp/calendar.rs` e `application/mcp_outbox.rs`. Le porte mail espongono capacità per account e operazioni su bozze/etichette/invio indipendenti dal provider. `ProviderRegistry` seleziona un adattatore per account usando `provider_id`, conservato nell'archivio; gli account legacy mantengono la propria identità. Le credenziali dei nuovi provider hanno chiavi distinte per provider/account. L'adattatore Gmail è il primo concreto; gli altri provider restano connettori da realizzare, come concordato.
+Il catalogo combina `adapters/mcp/tools.rs`, `adapters/mcp/calendar.rs` e `application/mcp_outbox.rs`. Le porte mail espongono capacità per account e operazioni su bozze/etichette/invio indipendenti dal provider. `ProviderRegistry` seleziona un adattatore per account usando `provider_id`, conservato nell'archivio; gli account legacy mantengono la propria identità. Le credenziali dei nuovi provider hanno chiavi distinte per provider/account. Sono registrati gli adattatori di Gmail e della PEC (le caselle PEC non sono mai visibili a un profilo MCP); gli altri provider restano connettori da realizzare.
 
 ## Persistenza e recupero
 
 | Dati | Posizione relativa alla cartella dati |
 | --- | --- |
-| Posta, bozze e outbox | `store.json`, con lock e sostituzione atomica del repository esistente. Gli snapshot dell'outbox e i relativi byte sono protetti e contabilizzati per account. |
+| Posta, bozze e outbox | `store.sqlite`, con transazioni brevi. Un archivio precedente in `store.json` vi passa al primo avvio in cui nessun altro processo usa la cartella; fino ad allora resta in `store.json`. Gli snapshot dell'outbox e i relativi byte sono protetti e contabilizzati per account. |
 | Snapshot degli allegati in uscita | `outbox-files/`; il messaggio programmato non cambia se viene modificato il file originale. |
 | Configurazione MCP | `mcp-config.json`; modificabile dalle impostazioni desktop, non dagli strumenti MCP. Le revoche vengono ricontrollate durante letture, commit e operazioni provider. |
 | Calendari e attività | `calendar-state.json`, `mcp-tools.json`; revisioni, identità remote, ricevute di creazione e intenti recuperabili. |
 | Job, file e diagnostica | `mcp-jobs/`, `mcp-files/`, `mcp-activity.jsonl`. I risultati dei job lenti sono temporanei (24 ore dopo il completamento); i file hanno handle con scadenza e vincoli di account/profilo. Il registro diagnostico non contiene corpi o credenziali. |
 
-Gli esiti `unknown` e `sent_not_saved` non vengono rispediti automaticamente. Le richieste fallite prima del contatto con il provider possono essere riprese esplicitamente. Le programmazioni in ritardo oltre 15 minuti richiedono revisione. La sospensione o lo spegnimento del PC non consentono un invio puntuale.
+Gli esiti `unknown` e `sent_not_saved` non vengono rispediti automaticamente. Un invio chiesto da un assistente che il provider di certo non ha preso, perché non raggiunto o perché ha chiesto di aspettare, resta in coda e riprova da solo ogni minuto per 15 minuti; poi passa a `needs_review` e un avviso in Qamille chiede alla persona di decidere. Le altre richieste fallite prima del contatto con il provider possono essere riprese esplicitamente. Le programmazioni in ritardo oltre 15 minuti richiedono revisione. La sospensione o lo spegnimento del PC non consentono un invio puntuale.
 
 I risultati generici delle operazioni lente si leggono con `get_operation` usando l'ID `job:…`; lo stato degli invii è nell'outbox. Le operazioni di separazione di una serie calendario hanno anche `get_calendar_operation`. Un job interrotto durante un effetto remoto richiede verifica dello stato prima di ripetere la richiesta.
 

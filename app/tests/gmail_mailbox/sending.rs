@@ -1,12 +1,12 @@
 use super::*;
 use gmail::over_api;
 use qamille::{
-    application::{mcp_outbox, scheduler::SchedulerService},
+    application::{mail::MailQuery, mcp_outbox, scheduler::SchedulerService},
     domain::{
         outbox::{Delivery, DeliveryStatus, SendWarning},
         undo::UndoStatus,
     },
-    model::{Draft, SenderAlias},
+    model::{BodyFormat, Draft, SenderAlias},
 };
 
 /// An account over the API with everything it has already read.
@@ -53,6 +53,68 @@ pub(super) fn everything_that_sends(app: &App, bench: &Bench) {
     bench.pass(700_000);
     mcp_outbox::tick(app.context.clone()).unwrap();
     app.carry_out();
+}
+
+/// The files of the one message of `subject` in that mailbox, as Gmail has it.
+fn files(email: &str, subject: &str) -> Vec<(String, Vec<u8>)> {
+    let raw = google().order(json!({"do": "original", "email": email, "subject": subject}));
+    // One character for each byte.
+    let raw: Vec<u8> = raw["raw"].as_str().unwrap().chars().map(|byte| byte as u8).collect();
+    qamille::domain::attached_message::files(&raw).unwrap()
+}
+
+/// Gmail takes apart an `.eml` that travels as a plain file: the messages a person attaches must arrive as they left.
+#[test]
+fn an_attached_message_reaches_the_other_person_whole() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    google().order(json!({"do": "person", "email": "bruno@example.invalid"}));
+    let app = ready(&bench, &account);
+    let attached = [
+        ("rapporto.eml", format!("Subject: Rapporto\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n", "Q".repeat(76))),
+        ("Verità e accenti nel nome di un messaggio più lungo di una riga.eml", "Subject: Accenti\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPerché è così\r\n".to_string()),
+        ("nota.txt", "Una nota".to_string()),
+    ];
+    let draft = write(&app, &account, None, |draft| {
+        to_bruno("Tre file")(draft);
+        draft.attachments = attached.iter().map(|(name, words)| {
+            let path = bench.root.join(name);
+            std::fs::write(&path, words).unwrap();
+            path.to_string_lossy().into_owned()
+        }).collect();
+    });
+    send(&app, &bench, &draft);
+    assert_eq!(notices(&app), Vec::<String>::new());
+    assert_eq!(files("bruno@example.invalid", "Tre file"), attached.map(|(name, words)| (name.to_string(), words.into_bytes())));
+}
+
+/// Gmail leaves an empty file out of what it delivers, and the copy among the Sent does not tell.
+#[test]
+fn an_empty_file_is_asked_about_because_the_other_person_does_not_get_it() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    google().order(json!({"do": "person", "email": "bruno@example.invalid"}));
+    let app = ready(&bench, &account);
+    let attached = [("vuoto.txt", ""), ("nota.txt", "Una nota")];
+    let draft = write(&app, &account, None, |draft| {
+        to_bruno("Un file vuoto")(draft);
+        draft.attachments = attached.map(|(name, words)| {
+            let path = bench.root.join(name);
+            std::fs::write(&path, words).unwrap();
+            path.to_string_lossy().into_owned()
+        }).to_vec();
+    });
+    let asked = drafts(&app).send_warnings(draft.id, draft.updated).unwrap();
+    assert_eq!(asked, [SendWarning::EmptyFile { name: "vuoto.txt".into() }]);
+    assert_eq!(app.undo.queue_send(draft.id, draft.updated, &[]).unwrap_err().code, "send_confirmation_required");
+
+    app.undo.queue_send(draft.id, draft.updated, &asked).unwrap();
+    bench.pass(31_000);
+    app.carry_out();
+    assert_eq!(notices(&app), Vec::<String>::new());
+    let expected = attached.map(|(name, words)| (name.to_string(), words.as_bytes().to_vec()));
+    assert_eq!(files(&account.email, "Un file vuoto"), expected);
+    assert_eq!(files("bruno@example.invalid", "Un file vuoto"), expected[1..]);
 }
 
 // G19
@@ -131,6 +193,49 @@ fn a_reply_from_an_alias_leaves_once_in_its_conversation_and_the_blind_copy_stay
     assert_eq!(app.context.read().unwrap().drafts.len(), 1);
 }
 
+/// Gmail keeps one message for who writes to themselves, with SENT and INBOX: one row, in both lists.
+#[test]
+fn a_message_to_oneself_is_one_row_in_the_inbox_and_in_sent() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    let app = ready(&bench, &account);
+    // How many rows of each list hold it, by conversation and message by message.
+    let listed = |id: u64| {
+        ["Inbox", "Sent", "Trash"].map(|folder| {
+            [true, false].map(|threads| {
+                let page = app.mail.list(MailQuery { folder: folder.into(), threads, ..Default::default() }).unwrap();
+                page.items.iter().filter(|row| row.message_ids.contains(&id)).count()
+            })
+        })
+    };
+    for (subject, unreadable) in [("Promemoria", false), ("Appunti", true)] {
+        let draft = write(&app, &account, None, |draft| {
+            to_bruno(subject)(draft);
+            draft.to = account.email.clone();
+        });
+        send(&app, &bench, &draft);
+        if unreadable {
+            // As it is when Gmail took the message and its answer could not be read.
+            let id = app.row(&account, subject).id;
+            app.change(|store| {
+                let row = store.email_mut(id).unwrap();
+                (row.remote_global_id, row.remote_thread) = (None, String::new());
+            });
+        }
+        app.sync(&account);
+        let row = app.row(&account, subject);
+        assert_eq!((row.remote_global_id, row.folder.as_str()), (Some(hex(&there(&account, subject)["id"])), "Inbox"), "{subject}");
+        assert_eq!(listed(row.id), [[1, 1], [1, 1], [0, 0]], "{subject}");
+    }
+
+    let id = app.row(&account, "Promemoria").id;
+    app.act(&bench, id, "archive", None);
+    assert!(has(&there(&account, "Promemoria"), "\\Sent") && !has(&there(&account, "Promemoria"), "\\Inbox"));
+    assert_eq!(listed(id), [[0, 0], [1, 1], [0, 0]]);
+    app.act(&bench, id, "moveToTrash", None);
+    assert_eq!(listed(id), [[0, 0], [0, 0], [1, 1]]);
+}
+
 #[test]
 fn what_google_did_not_take_leaves_later_by_itself_and_once() {
     let bench = Bench::new();
@@ -161,6 +266,28 @@ fn what_google_did_not_take_leaves_later_by_itself_and_once() {
         assert_eq!((notices(&app).len(), count(&bench.requests(), "messages.send")), (0, calls), "{}", draft.subject);
         assert_eq!(left(&bench, &account, &draft.subject), 1);
     }
+}
+
+/// A firewall or a VPN refuses the connection, with whatever error: the message was not written yet.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_send_whose_connection_never_opened_leaves_by_itself_when_it_opens() {
+    gmail::process::alone("sending::a_send_whose_connection_never_opened_leaves_by_itself_when_it_opens", || {
+        let bench = Bench::new();
+        let account = over_api(bench.person("alba", &["modify"]));
+        let app = ready(&bench, &account);
+        let draft = write(&app, &account, None, to_bruno("Dietro il firewall"));
+        google().order(json!({"do": "opening", "cut": true}));
+        send(&app, &bench, &draft);
+        let waiting = (delivery(&app, &draft).status, notices(&app).len(), bench.requests().len());
+        assert_eq!(waiting, (DeliveryStatus::Failed, 0, 0), "{:?}", delivery(&app, &draft).error);
+
+        google().order(json!({"do": "opening", "cut": false}));
+        bench.pass(60_000);
+        app.carry_out();
+        everything_that_sends(&app, &bench);
+        assert_eq!((delivery(&app, &draft).status, notices(&app).len(), left(&bench, &account, "Dietro il firewall")), (DeliveryStatus::Sent, 0, 1));
+    });
 }
 
 // G20
@@ -277,6 +404,41 @@ fn a_qamille_that_closed_while_it_was_sending_finds_its_message_among_the_sent()
     app.sync(&account);
     assert_eq!((delivery(&app, &draft).status, notices(&app).len(), left(&bench, &account, "Verbale")), (DeliveryStatus::Sent, 0, 1));
     assert_eq!(app.named(&account, "Verbale").len(), 1);
+}
+
+/// The offline copy can bring a sent message before Qamille knows that it left.
+#[test]
+fn a_message_downloaded_while_it_was_being_sent_keeps_its_own_pictures() {
+    let bench = Bench::new();
+    let mut account = over_api(bench.person("alba", &["modify"]));
+    account.storage_policy.keep_all_offline = true;
+    let app = ready(&bench, &account);
+    bench.fail(&account, "messages.send", json!({"lost": true}));
+    let pasted = "data:image/gif;base64,R0lGODlhIGlsIGxvZ28=";
+    let photo = bench.root.join("foto.gif");
+    std::fs::write(&photo, "GIF89a la foto").unwrap();
+    let draft = write(&app, &account, None, |draft| {
+        to_bruno("Verbale")(draft);
+        (draft.format, draft.body) = (BodyFormat::Html, format!("<p>Ecco il logo</p><img src=\"{pasted}\">"));
+        draft.attachments = vec![photo.to_string_lossy().into_owned()];
+    });
+    send(&app, &bench, &draft);
+    app.change(|store| {
+        store.outbox[0].status = DeliveryStatus::Sending;
+        store.undo_actions[0].status = UndoStatus::Committing;
+    });
+    drop(app);
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    while app.mail.backfill(account.id).unwrap() {}
+    assert!(app.row(&account, "Verbale").page.is_some(), "it is here before anyone knows that it left");
+    everything_that_sends(&app, &bench);
+    app.sync(&account);
+    assert_eq!(delivery(&app, &draft).status, DeliveryStatus::Sent);
+
+    let read = app.mail.read(app.row(&account, "Verbale").id).unwrap();
+    let cid = read.body_html.split("cid:").nth(1).unwrap().split('"').next().unwrap().to_owned();
+    assert_eq!(app.mail.pictures(read.id, None, &[cid]).unwrap()[0].src.as_deref(), Some(pasted));
 }
 
 #[test]

@@ -2,6 +2,7 @@
 // and in what Qamille stores.
 import crypto from 'node:crypto';
 import { compose } from '../support/fake-google/index.mjs';
+import { REFUSALS } from '../support/fake-google/people.mjs';
 import { assert, CONTACTS, FRIEND, ME, until } from '../support/live-app.mjs';
 
 const GOOGLE = `Google · ${ME}`;
@@ -146,8 +147,11 @@ export default [
       await until(`${value} in the clipboard`, async () => (await app.clipboard()) === value);
     }
     await app.button('Scrivi').click();
-    await app.field('Oggetto', app.composer).fill('Dalla rubrica');
+    await app.waitForDraftFocus();
+    const subject = app.field('Oggetto', app.composer);
+    await subject.fill('Dalla rubrica');
     await app.field('Corpo del messaggio', app.composer).fill('Ciao Bruno.');
+    assert.equal(await subject.inputValue(), 'Dalla rubrica');
     await app.send();
     assert.deepEqual((await app.sent('Dalla rubrica')).to, [FRIEND]);
   }],
@@ -476,7 +480,7 @@ export default [
       await edit(app, 'Olga Rete', { Azienda: 'Con permesso' });
       await until('written without asking again', () => people(app, 'Olga Rete')[0].organizations?.[0]?.name === 'Con permesso');
 
-      google.goOffline();
+      await google.goOffline();
       await refresh(app);
       await toast(app, 'Rubriche non aggiornate').waitFor({ timeout: 60000 });
       assert.equal(await app.button('Consenti la lettura').count(), 0);
@@ -485,7 +489,7 @@ export default [
       assert.ok(await writable(app));
     } finally {
       google.oauth.lifetime = 3600;
-      google.goOnline();
+      await google.goOnline();
     }
     await refresh(app);
     await until('the change is on Google', () => people(app, 'Olga Rete')[0].organizations[0].name === 'Senza rete', { timeout: 60000 });
@@ -494,19 +498,24 @@ export default [
   }],
   ['Una modifica rifiutata da Google è annunciata e riparte con «Aggiorna ora»', async (app) => {
     const store = app.google.people;
-    const real = store.handle;
+    const notOnThePage = async (error) => assert.equal(await app.page.getByText(REFUSALS[error][2]).count(), 0, 'Google’s own words are not shown');
     await make(app, GOOGLE, { name: 'Piero Rifiuto' });
     await enter(app);
     try {
-      store.handle = (call) => {
-        if (call.method === 'PATCH') throw Object.assign(new Error('refused'), { status: 403, body: { error: { code: 403, status: 'PERMISSION_DENIED', message: 'The caller does not have permission' } } });
-        return real.call(store, call);
-      };
+      store.fail({ method: 'PATCH', times: Infinity, error: 'denied' });
       await edit(app, 'Piero Rifiuto', { Ruolo: 'Sarto' });
-      await toast(app, 'non è arrivata a Google: The caller does not have permission').waitFor(); // not the one of a step before
+      await toast(app, 'non è arrivata a Google: Google non permette questa operazione').waitFor(); // not the one of a step before
       await sources(app).getByText(/^Errore/).waitFor();
+      await notOnThePage('denied');
       assert.equal(people(app, 'Piero Rifiuto')[0].organizations, undefined);
-    } finally { delete store.handle; }
+      for (const [error, words] of [['tooMany', 'Google limita le richieste ai contatti'], ['unavailable', 'I contatti Google non rispondono ora']]) {
+        store.fail({ method: 'GET', times: Infinity, error });
+        await refresh(app);
+        await toast(app, words).waitFor({ timeout: 60000 });
+        await notOnThePage(error);
+        store.failures.pop();
+      }
+    } finally { store.failures.length = 0; }
     await refresh(app);
     await until('the job on Google', () => people(app, 'Piero Rifiuto')[0].organizations?.[0]?.title === 'Sarto');
     await erase(app, ['Piero Rifiuto']);

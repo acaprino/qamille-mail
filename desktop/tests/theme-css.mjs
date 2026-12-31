@@ -21,7 +21,7 @@ test('Ashfall provides the surfaces, typography and shape, with one ocean blue a
   assert.deepEqual(Object.fromEntries(Object.entries(parameters.createLookEngine(sigrid).presets).map(([id, p]) => [id, p.look.room])), { compact: 'compact', normal: 'regular', large: 'airy' });
   assert.deepEqual(preset.look.surfaces, sigrid.ASHFALL_THEME.look.surfaces);
   assert.deepEqual(preset.look.radii, sigrid.ASHFALL_THEME.look.radii);
-  assert.equal(preset.font, 'inter');
+  assert.equal(preset.font, 'system');
   assert.equal(preset.iconPack, 'lucide');
 });
 

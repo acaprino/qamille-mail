@@ -147,14 +147,27 @@ impl GoogleCalendar {
                 500..=599 => "calendar_provider_busy",
                 _ => "calendar_provider_error",
             };
-            let message = match status {
-                // Google's own words speak of tokens, not of what the person can do.
-                401 => super::oauth::SIGN_IN_EXPIRED,
-                _ => value["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Google Calendar rejected the operation"),
-            };
-            return Err(AppError::new(code, message));
+            // Google's own words are in English, speak of tokens and fields and may name an address: they only help to
+            // choose ours.
+            let said = value["error"]["message"].as_str().unwrap_or("");
+            let written = status == 400 && method != "GET";
+            return Err(AppError::new(code, match code {
+                "sign_in_expired" => super::oauth::SIGN_IN_EXPIRED,
+                "calendar_consent_required" => "Google Calendar needs your permission. Connect the calendar of this account again.",
+                "rate_limited" => "Google Calendar limits the requests. Try again in a few minutes.",
+                "calendar_permission_denied" if reason == "forbiddenForNonOrganizer" => "Only the organizer can change this event.",
+                "calendar_permission_denied" if reason == "quotaExceeded" => "This account reached a limit of Google Calendar. Try again in a few hours.",
+                "calendar_permission_denied" => "This account does not have permission to do this on this Google calendar.",
+                "not_found" => "Google Calendar no longer has this item.",
+                "already_exists" => "This event is already on Google Calendar.",
+                "sync_token_expired" => "Google Calendar asks to read this calendar again from the start.",
+                "revision_conflict" => "This event changed on Google Calendar. Open it again and retry.",
+                "calendar_provider_busy" => "Google Calendar is not answering now. Try again in a moment.",
+                _ if written && reason == "timeRangeEmpty" => "Event end must be after start",
+                _ if written && said.contains("attendee") => "Invalid attendee address",
+                _ if written => "Google Calendar did not accept these details. Check the times, the repetition and the guests.",
+                _ => "Google Calendar rejected the operation",
+            }));
         }
         Ok(value)
     }
@@ -246,18 +259,28 @@ mod tests {
         assert_eq!(server.join().unwrap(), 1, "a creation whose answer was lost is never repeated blindly");
     }
     #[test]
-    fn google_refusals_keep_their_meaning() {
+    fn google_refusals_keep_their_meaning_and_not_their_words() {
         for (method, status, body, code) in [
             ("GET", 401, r#"{"error":{"message":"Invalid Credentials"}}"#, "sign_in_expired"),
             ("GET", 403, r#"{"error":{"message":"Insufficient Permission","errors":[{"reason":"insufficientPermissions"}]}}"#, "calendar_consent_required"),
             ("PATCH", 403, r#"{"error":{"message":"Forbidden","errors":[{"reason":"requiredAccessLevel"}]}}"#, "calendar_permission_denied"),
             ("GET", 410, r#"{"error":{"message":"Sync token is no longer valid"}}"#, "sync_token_expired"),
             ("DELETE", 410, r#"{"error":{"message":"Resource has been deleted"}}"#, "not_found"),
+            ("PATCH", 403, r#"{"error":{"message":"Shared properties can only be changed by the organizer of the event.","errors":[{"reason":"forbiddenForNonOrganizer"}]}}"#, "calendar_permission_denied"),
+            ("POST", 403, r#"{"error":{"message":"Calendar usage limits exceeded.","errors":[{"reason":"quotaExceeded"}]}}"#, "calendar_permission_denied"),
+            ("POST", 400, r#"{"error":{"message":"Invalid attendee email.","errors":[{"reason":"invalid"}]}}"#, "calendar_provider_error"),
+            ("POST", 400, r#"{"error":{"message":"Invalid recurrence rule.","errors":[{"reason":"invalid"}]}}"#, "calendar_provider_error"),
+            ("POST", 409, r#"{"error":{"message":"The requested identifier already exists."}}"#, "already_exists"),
+            ("PATCH", 412, r#"{"error":{"message":"Precondition Failed"}}"#, "revision_conflict"),
+            ("POST", 429, r#"{"error":{"message":"Too Many Requests"}}"#, "rate_limited"),
+            ("POST", 503, r#"{"error":{"message":"Backend Error"}}"#, "calendar_provider_busy"),
         ] {
             let (api, server) = scripted(vec![(status, body)]);
             let error = api.request(method, "/x", &[], None, None).unwrap_err();
             assert_eq!(error.code, code, "{method} {status}");
             assert_eq!(error.message == crate::oauth::SIGN_IN_EXPIRED, status == 401, "{method} {status}");
+            let said = serde_json::from_str::<Value>(body).unwrap()["error"]["message"].as_str().unwrap().to_owned();
+            assert!(!error.message.contains(&said), "{method} {status}: {}", error.message);
             server.join().unwrap();
         }
     }

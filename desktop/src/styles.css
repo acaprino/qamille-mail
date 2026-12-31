@@ -398,12 +398,6 @@
   bottom: 0;
   width: 100%;
 }
-.undo-notice.failed {
-  border-color: var(--danger-border);
-}
-.undo-notice.failed .undo-icon {
-  color: var(--color-destructive);
-}
 .startup-state {
   display: flex;
   flex-direction: column;

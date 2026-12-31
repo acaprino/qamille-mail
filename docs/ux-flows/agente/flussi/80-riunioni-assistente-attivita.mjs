@@ -276,6 +276,7 @@ flowchart TD
       'Per una risposta vera controlla la configurazione in Impostazioni → Assistente e la disponibilità del servizio di calcolo.',
       'La conversazione resta mentre si visitano le altre pagine; riparte da capo se cambia il server o l’elenco degli account.',
       'Una fonte aperta è una scheda con oggetto, mittente, data, testo e allegati del messaggio; un allegato aperto ha «Email di origine».',
+      '«Fonti» separa i messaggi trovati da quelli della stessa conversazione e da quelli che l’assistente non ha letto, per limiti di spazio o perché non si sono potuti scaricare.',
     ],
     native: ['Il comando `ask_assistant` non esiste nell’anteprima: una risposta vera, con le fonti, si vede solo nell’app installata con un assistente configurato.'],
     sources: ['desktop/src/components/Assistant.tsx', 'desktop/src/components/AssistantResult.tsx', 'desktop/src/lib/assistant-server.ts'],
@@ -318,7 +319,7 @@ flowchart TD
       },
       {
         user: 'Sceglie il filtro «Errori»',
-        see: 'Resta un errore delle 06:30 per Work. Sotto «Invio non riuscito» si legge «Server unreachable».',
+        see: 'Resta un errore delle 06:30 per Work. Sotto «Invio non riuscito» si legge «Operazione non riuscita (Server unreachable).».',
         shot: 'errori',
         settle: 600,
         run: async (page) => {

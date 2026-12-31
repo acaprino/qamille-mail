@@ -23,12 +23,16 @@ test('ArtCraft keeps one verified set and refuses a partial copy offline', () =>
   const desktop = fresh('artcraft-desktop');
   const dir = fresh('artcraft-release');
   const install = join(desktop, 'src', 'vendor', 'artcraft');
+  const license = 'licenses/pdf-backend/hayro/LICENSE-MIT';
   const log = () => {};
   for (const engine of ARTCRAFT_ENGINES) {
     const root = join(dir, engine);
-    mkdirSync(root, { recursive: true });
     const files = { [`${engine}.js`]: 'engine', [`${engine}.d.ts`]: 'types', [`${engine}_bg.wasm`]: 'wasm', NOTICE: 'notice' };
-    for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
+    if (engine === 'pdfcraft') files[license] = 'backend licence';
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, name)), { recursive: true });
+      writeFileSync(join(root, name), text);
+    }
     writeFileSync(join(root, 'provenance.json'), JSON.stringify({
       schemaVersion: 1, engine, tag: 'v1', commit: 'a'.repeat(40),
       files: Object.fromEntries(Object.entries(files).map(([name, text]) => [name, createHash('sha256').update(text).digest('hex')])),
@@ -38,6 +42,14 @@ test('ArtCraft keeps one verified set and refuses a partial copy offline', () =>
   renameSync(install, `${install}.old`);
   syncArtcraft({ desktop, log });
   assert.equal(readFileSync(join(install, 'pdfcraft', 'NOTICE'), 'utf8'), 'notice');
+  assert.equal(readFileSync(join(install, 'pdfcraft', license), 'utf8'), 'backend licence');
+  writeFileSync(join(dir, 'pdfcraft', license), 'modified');
+  assert.throws(() => syncArtcraft({ desktop, release: { dir }, log }), /does not match provenance/);
+  writeFileSync(join(dir, 'pdfcraft', license), 'backend licence');
+  const extra = join(install, 'pdfcraft', 'licenses', 'extra');
+  writeFileSync(extra, 'unlisted');
+  assert.throws(() => syncArtcraft({ desktop, log }), /does not match provenance/);
+  rmSync(extra);
 
   writeFileSync(join(dir, 'deckcraft', 'deckcraft.js'), 'corrupt update');
   assert.throws(() => syncArtcraft({ desktop, release: { dir }, log }), /does not match provenance/);

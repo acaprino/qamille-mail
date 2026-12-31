@@ -199,10 +199,17 @@ impl MailGateway for ProviderRegistry {
         self.adapter(a)?.load_body(a, email)
     }
     fn load_body_preview(&self, a: &Account, email: &Email) -> AppResult<Email> {
-        self.adapter(a)?.load_body_preview(a, email)
+        // What was downloaded with its page needs no adapter, whatever its server says.
+        match super::saved_page::read(email, usize::MAX)? {
+            Some(read) => Ok(read),
+            None => self.adapter(a)?.load_body_preview(a, email),
+        }
     }
     fn load_local_body(&self, a: &Account, email: &Email, max_bytes: usize) -> AppResult<Option<Email>> {
-        self.adapter(a)?.load_local_body(a, email, max_bytes)
+        match super::saved_page::read(email, max_bytes)? {
+            Some(read) => Ok(Some(read)),
+            None => self.adapter(a)?.load_local_body(a, email, max_bytes),
+        }
     }
     fn authorize_read(&self, a: &Account) -> AppResult<()> {
         self.adapter(a)?.authorize_read(a)
@@ -237,7 +244,10 @@ impl MailGateway for ProviderRegistry {
         self.adapter(a)?.attachment_bytes(a, email, attachment_id)
     }
     fn inline_pictures(&self, a: &Account, email: &Email, ids: &[String]) -> AppResult<Vec<(String, Vec<u8>)>> {
-        self.adapter(a)?.inline_pictures(a, email, ids)
+        match super::saved_page::pictures(email, ids)? {
+            Some(found) => Ok(found),
+            None => self.adapter(a)?.inline_pictures(a, email, ids),
+        }
     }
     fn thread(&self, a: &Account, email: &Email) -> AppResult<Vec<Email>> {
         self.adapter(a)?.thread(a, email)

@@ -5,8 +5,8 @@ use lettre::{
     Address, Message,
     address::Envelope,
     message::{
-        Attachment, Mailbox, MessageBuilder, MultiPart, SinglePart,
-        header::{ContentType, HeaderName, HeaderValue},
+        Attachment, Body, Mailbox, MessageBuilder, MultiPart, SinglePart,
+        header::{ContentTransferEncoding, ContentType, HeaderName, HeaderValue},
     },
 };
 
@@ -95,7 +95,7 @@ impl<'a> Writer<'a> {
     }
 
     pub(crate) fn attach(&mut self, name: String, bytes: Vec<u8>) {
-        self.files.push(attachment_part(name, bytes));
+        self.files.push(attachment_part(name, bytes, self.mode));
     }
 
     pub(crate) fn finish(self, plain: String, html: Option<&str>) -> Result<Message, String> {
@@ -129,22 +129,33 @@ fn binary_type() -> ContentType {
     ContentType::parse("application/octet-stream").unwrap()
 }
 
-/// An attached `.eml` travels as `message/rfc822` so mail programs show it as a
-/// message. RFC 2046 forbids base64 for that type, so a message that is not
-/// 7-bit clean goes as a plain file, exactly as before.
-fn attachment_part(name: String, bytes: Vec<u8>) -> SinglePart {
-    use lettre::message::{Body, header::ContentTransferEncoding};
-    let bytes = if super::is_message(&name, "") {
-        match Body::new_with_encoding(bytes, ContentTransferEncoding::SevenBit) {
-            Ok(body) => {
-                return Attachment::new(name).body(body, ContentType::parse("message/rfc822").unwrap());
-            }
-            Err(bytes) => bytes,
+/// An attached `.eml` travels as `message/rfc822`, so mail programs show it as a message, and in the
+/// encoding its bytes already have: RFC 2046 forbids base64 and quoted-printable for that type.
+/// Gmail takes apart an `.eml` sent as a plain file, so its API gets this type whatever the bytes are.
+/// Elsewhere only a 7-bit message has it: an SMTP server may refuse the others.
+fn attachment_part(name: String, bytes: Vec<u8>, mode: Mode<'_>) -> SinglePart {
+    if super::is_message(&name, "") {
+        let encoding = encoding_as_it_is(&bytes);
+        if encoding == ContentTransferEncoding::SevenBit || matches!(mode, Mode::Draft(_) | Mode::Submission) {
+            let body = Body::dangerous_pre_encoded(bytes, encoding);
+            return Attachment::new(name).body(body, ContentType::parse("message/rfc822").unwrap());
         }
-    } else {
-        bytes
-    };
+    }
     Attachment::new(name).body(bytes, binary_type())
+}
+
+/// `7bit` and `8bit` want lines of 998 bytes at most, ended by CRLF, and no NUL (RFC 2045, 2.7 and 2.8).
+/// `Body::new_with_encoding` is stricter: it refuses `7bit` when a line has more than 76 characters.
+fn encoding_as_it_is(bytes: &[u8]) -> ContentTransferEncoding {
+    let lines_fit = bytes.split_inclusive(|byte| *byte == b'\n').all(|line| {
+        let words = line.strip_suffix(b"\r\n").unwrap_or(line);
+        words.len() <= 998 && !words.iter().any(|byte| matches!(byte, b'\r' | b'\n' | 0))
+    });
+    match (lines_fit, bytes.is_ascii()) {
+        (true, true) => ContentTransferEncoding::SevenBit,
+        (true, false) => ContentTransferEncoding::EightBit,
+        _ => ContentTransferEncoding::Binary,
+    }
 }
 
 /// Only for local/sample mail. A received message is exported from its original bytes.

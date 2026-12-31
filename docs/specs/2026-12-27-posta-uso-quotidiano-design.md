@@ -152,7 +152,7 @@ messaggio senza oggetto non diventa l'oggetto della risposta o di una bozza impo
 
 **Una sola conferma per revisione.** Il servizio unisce gli avvisi generali e
 quelli specifici del gestore, compresi quelli Aruba PEC. Denominazioni stabili
-distinguono `missing_attachment` e `missing_subject`. Il dialogo offre le correzioni
+distinguono `missing_attachment`, `missing_subject` ed `empty_file`. Il dialogo offre le correzioni
 pertinenti, **Torna alla bozza** e **Invia comunque**. Esc e chiusura tornano alla
 bozza. Il focus iniziale favorisce la correzione. La bozza di cui parla la domanda torna
 davanti, anche se intanto ne è stata aperta un'altra. Con due domande la seconda aspetta,

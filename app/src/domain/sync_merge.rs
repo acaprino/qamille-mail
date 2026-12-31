@@ -62,7 +62,7 @@ fn keys(email: &Email) -> impl Iterator<Item = Key> + '_ {
         .chain(email.remote_locations.iter().map(|location| Key::Uid(location.uid)))
         .chain((!email.outgoing_fingerprint.is_empty()).then(|| Key::Fingerprint(email.outgoing_fingerprint.clone())))
         .chain(
-            ((email.local_sent || email.folder == "Sent") && !email.message_id.is_empty())
+            ((email.local_sent || email.is_sent()) && !email.message_id.is_empty())
                 .then(|| Key::OwnSent(email.message_id.trim_matches(['<', '>']).to_string())),
         )
         .chain((!email.remote_content_hash.is_empty()).then(|| Key::Content(email.remote_content_hash.clone())))
@@ -227,5 +227,12 @@ pub fn keep(old: &mut Email, email: &Email) -> bool {
     changed |= put(&mut old.remote_only, &false);
     changed |= put(&mut old.attachments_unknown, &false);
     changed |= put(&mut old.storage_evicted, &false);
+    if email.page.is_some() {
+        changed |= put(&mut old.page, &email.page);
+    }
     changed
+}
+/// The files `old` names and `new` does not: a content that comes again can have other names for them.
+pub fn left_behind(old: &Email, new: &Email) -> Vec<String> {
+    old.saved_files().map(|(path, _)| path).filter(|path| new.saved_files().all(|(kept, _)| kept != *path)).cloned().collect()
 }

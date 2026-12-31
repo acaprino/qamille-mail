@@ -24,7 +24,7 @@ dirette su nessuna libreria che Sigrid porta (`desktop/tests/only-sigrid.mjs`, A
   sincronizzazione non riuscita compare nella fascia di stato di `AppShell` (`status`) con «Riprova».
 - `src/ui/SigridRoot.tsx` — la radice di ogni finestra: le parole, le icone e il movimento. Il movimento è la scelta
   della persona, tenuta da Sigrid (`useKeptMotion`, chiave `qamille:motion`, acceso finché non lo si spegne): si sceglie
-  in Impostazioni → Aspetto con `MotionChoice` (spento, un preset, i singoli movimenti sotto «Avanzate») e dalla
+  in Impostazioni → Colori e densità con `MotionChoice` (spento, un preset, i singoli movimenti sotto «Avanzate») e dalla
   palette dei comandi (`useMotionChoiceCommands` in `Commands.tsx`). Il movimento ridotto del sistema vince sempre.
 - `src/ui/AttachmentViewer.tsx` — le pagine di un documento allegato: l'`AttachmentViewer` di Sigrid dentro il pannello
   (`presentation="inline"`), con zoom e rotazione suoi. Nel pannello riempie l'altezza che resta (`fill` di
@@ -38,8 +38,8 @@ dirette su nessuna libreria che Sigrid porta (`desktop/tests/only-sigrid.mjs`, A
 - `src/theme/compatto.ts` estende il preset Ashfall di Sigrid con il blu oceano, densità compatta e bordi dei campi strong.
   `npm run theme:css` genera `compatto.css` per il primo fotogramma. `tests/theme-css.mjs` controlla la corrispondenza col motore.
 - `src/theme/look.ts` e `apply-look.ts` conservano le scelte di accento, tono e densità. Entrambe le finestre usano
-  `applyThemePreset`, Inter e le icone Lucide. I colori aggiuntivi di Qamille derivano dai token di Sigrid.
-- `src/ui/LookSettings.tsx` compone Swatches, TonePresetChoice e DensityChoice nelle impostazioni.
+  `applyThemePreset`, il carattere di sistema e le icone Lucide. I colori aggiuntivi di Qamille derivano dai token di Sigrid.
+- `src/ui/LookSettings.tsx` compone Swatches, TonePresetChoice, DensityChoice e MotionChoice nelle impostazioni.
 - `src/theme/qamille-tokens.css` — i soli token di Qamille che nessun aspetto cambia (livelli `--z-*`, qualche misura, la carta di una stampa).
   Non ridefinisce nulla di ciò che Sigrid possiede: colori, raggi, scala del testo, densità.
 - `src/theme/base.css`, `tailwind.css`, `forced-colors.css` — la base degli elementi, l'ingresso di Tailwind con il tema di

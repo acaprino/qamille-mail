@@ -58,10 +58,19 @@ async function arrive(app) {
   post('bollettino', { from: 'Bottega <novita@example.invalid>', headers: { 'List-Unsubscribe': '<mailto:basta@example.invalid>' } });
   // A file nobody can read keeps the results «parziali»: the search on the server stays on offer.
   post('tabella', { to: `${ALBA}, Carla Blu <${CARLA}>`, files: [{ name: 'conti.csv', type: 'text/csv', bytes: Buffer.from('voce;euro\ntetto;12') }, { name: 'lucidi.pptx', type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', bytes: Buffer.from('non è una presentazione') }] });
-  post('lontano', { flags: ['\\Seen', '\\Answered'], body: 'Zefiro soffia. Zefiro tace.' });
+  post('lontano', { body: 'Zefiro soffia. Zefiro tace.' });
   await app.button('Sincronizza posta').click();
   const { items } = await until('the five messages', async () => { const page = await listed(app, 'Zefiro'); return page.items.length === 5 && page; }, { timeout: 90000 });
-  const act = (name, action, at = null) => app.invoke('mail_action', { id: items.find((m) => m.subject === `Zefiro ${name}`).id, action, value: at });
+  const idOf = (name) => items.find((m) => m.subject === `Zefiro ${name}`).id;
+  // Gmail's API has no IMAP \Answered flag. Answer through the outbox without adding another search hit.
+  const id = idOf('lontano');
+  const draft = await app.invoke('create_draft', { accountId: null, replyTo: id, forward: false });
+  const subject = 'Risposta da lontano';
+  const saved = await app.invoke('save_draft', { draft: { ...draft, subject, body: '<p>Grazie Bruno.</p>', quote: '' }, importLeaseIds: [] });
+  await app.invoke('queue_draft_action', { id: saved.id, expectedRevision: saved.updated, action: 'send', sendAt: null, accepted: [] });
+  assert.deepEqual((await app.sent(subject)).to, [FRIEND]);
+  await until('the original is marked as answered', async () => (await app.invoke('read_mail', { id })).replied);
+  const act = (name, action, at = null) => app.invoke('mail_action', { id: idOf(name), action, value: at });
   await act('città', 'pin');
   await act('tabella', 'setDue', `${date(5)}T09:00`);
   await act('lontano', 'snooze', `${date(5)}T09:00`);
@@ -448,6 +457,27 @@ export default [
       await app.row('Zefiro città').first().waitFor({ timeout: 60000 });
       await app.page.keyboard.press('Escape');
     } finally { delete box.matches; }
+  })],
+  // Gmail lists a message without its files, and the index reads them later: 38 seconds in the run of 29 December 2026.
+  ['Un allegato non ancora letto rende i risultati parziali, e «Cerca sul server» lo trova', searching(async (app) => {
+    const index = (await app.invoke('indexing_status')).find((row) => row.account === ME);
+    const configure = (enabled) => app.invoke('configure_indexing', { accountId: index.account_id, enabled, retryPartial: false });
+    if (index.progress.enabled) await configure(false);
+    try {
+      app.box.add(compose({ from: BRUNO, to: ALBA, subject: 'Quote del solaio', body: 'Buongiorno.', files: [{ name: 'quote.csv', type: 'text/csv', bytes: Buffer.from('trave;24') }] }), { flags: ['\\Seen'] });
+      await app.button('Sincronizza posta').click();
+      await until('the message is here', async () => (await listed(app, 'subject:solaio')).items.length === 1, { timeout: 90000 });
+      await search(app, 'subject:solaio type:csv');
+      await until('no row, and it says why', async () => !(await rows(app).count()) && app.button('Risultati parziali').isVisible());
+      await details(app);
+      await app.page.getByText('Allegati ancora da leggere in 1 messaggio.').first().waitFor();
+      await onServer(app).click();
+      await app.row('Quote del solaio').first().waitFor({ timeout: 60000 });
+      await app.page.keyboard.press('Escape');
+    } finally { if (index.progress.enabled) await configure(true); }
+    // Read by the index, it answers for the files it does not have too.
+    await indexed(app, 'subject:solaio -type:pdf', 'Quote del solaio');
+    for (const { id } of (await listed(app, 'subject:solaio')).items) await app.invoke('mail_action', { id, action: 'moveToTrash', value: null });
   })],
   ['Senza server l’indice delle parole arriva in fondo, e la riga di stato non resta su «Indicizzazione»', async (app) => {
     const indexing = app.page.getByRole('status').filter({ hasText: 'Indicizzazione' });

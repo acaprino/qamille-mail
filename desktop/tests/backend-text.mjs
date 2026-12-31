@@ -32,9 +32,27 @@ test('a send the mail server refused says why', () => {
   assert.equal(backendTextItalian('connection error: host not found'), 'Nessuna connessione con il server di posta: host not found');
 });
 
+test('a connection that never opened says what to check, without the words of Windows', () => {
+  const check = "Controlla la connessione a Internet e l'eventuale firewall o antivirus.";
+  const blocked = 'io: An attempt was made to access a socket in a way forbidden by its access permissions. (os error 10013)';
+  for (const [told, read] of [
+    [`connection error: ${blocked}`, 'Nessuna connessione con il server di posta (errore 10013)'],
+    [`SMTP: connection error: ${blocked}`, 'Nessuna connessione con il server di posta (errore 10013)'],
+    ['IMAP connect: os error 10060', 'Nessuna connessione con il server di posta (errore 10060)'],
+    ['io: An established connection was aborted by the software in your host machine. (os error 10053)', 'La connessione si è interrotta (errore 10053)'],
+    ["Couldn't reach Google: timeout: global", 'Impossibile raggiungere Google'],
+    ["Couldn't reach Google: io: failed to lookup address information (os error 11001)", 'Impossibile raggiungere Google (errore 11001)'],
+    [`Calendar request did not complete: ${blocked}`, 'La richiesta al calendario non è stata completata (errore 10013)'],
+    [`Google Contacts request did not complete: ${blocked}`, 'La richiesta ai contatti Google non è stata completata (errore 10013)'],
+  ])
+    assert.equal(backendTextItalian(told), `${read}. ${check}`);
+  // One line per mailbox, each after its address.
+  assert.equal(backendTextItalian(`a@example.com: connection error: ${blocked}`), `a@example.com: Nessuna connessione con il server di posta (errore 10013). ${check}`);
+});
+
 test('a send that Gmail did not confirm says what happens now, and why', () => {
   const told = 'Delivery result is uncertain; do not resend automatically. Gmail did not confirm this message. Qamille looks for it among the sent ones. http status: 503';
-  const read = "L'esito dell'invio è incerto; non inviarlo di nuovo automaticamente. Gmail non ha confermato questo messaggio. Qamille lo cerca tra gli inviati. http status: 503";
+  const read = "L'esito dell'invio è incerto; non inviarlo di nuovo automaticamente. Gmail non ha confermato questo messaggio. Qamille lo cerca tra gli inviati. Gmail non risponde ora (errore 503).";
   assert.equal(backendTextItalian(told), read);
 });
 
@@ -243,6 +261,8 @@ const LOCALE_PAIRS = [
   ['Nel testo', 'In message text'],
   ['Corrisponde ai filtri', 'Matches the filters'],
   ['Allegato: Q4 $1.pdf', 'Attachment: Q4 $1.pdf'],
+  ['Allegati ancora da leggere in 1 messaggio.', 'Attachments not read yet in 1 message.'],
+  ['Risultati locali: parte della posta sul server potrebbe mancare. Cerca sul server per completare questa ricerca. Allegati ancora da leggere in 1.234 messaggi.', 'Local results: some mail on the server may be missing. Search the server to complete this search. Attachments not read yet in 1,234 messages.'],
 ];
 
 test('locale-chosen Rust pairs round-trip in both directions', () => {
@@ -510,6 +530,36 @@ test('calendar errors say in Italian what to do', () => {
   const split = (phase) => backendTextItalian(`Event end must be after start Calendar operation ab12, phase ${phase}. Inspect get_calendar_operation or repeat exactly this request to resume.`);
   assert.equal(split('prepared'), 'La fine deve essere dopo l’inizio.');
   assert.match(split('original_truncated'), /^La fine deve essere dopo l’inizio\. La modifica della serie è a metà/);
+});
+
+test('what Google refused is told in our words, with its own code at most', () => {
+  for (const [english, italian] of [
+    ['This account does not have permission to do this on this Google calendar.', 'Questo account non ha il permesso di farlo su questo calendario Google.'],
+    ['Google Calendar is not answering now. Try again in a moment.', 'Google Calendar non risponde ora. Riprova tra un momento.'],
+    ['Google Contacts limits the requests. Try again in a few minutes.', 'Google limita le richieste ai contatti. Riprova tra qualche minuto.'],
+    ['A contact change did not reach Google: Google does not allow this operation on the contacts of this account.', 'Una modifica ai contatti non è arrivata a Google: Google non permette questa operazione sui contatti di questo account.'],
+    ['http status: 400', 'Gmail ha rifiutato la richiesta (errore 400).'],
+    ['http status: 404 (notFound)', 'Gmail ha rifiutato la richiesta (errore 404, notFound).'],
+    ['Gmail draft create failed; synchronize before retrying: http status: 503 (backendError)', 'Creazione della bozza su Gmail non riuscita; sincronizza prima di riprovare: Gmail non risponde ora (errore 503, backendError).'],
+  ]) assert.equal(backendTextItalian(english), italian);
+});
+
+test('what an account queue says is told without its technical names', () => {
+  assert.equal(backendTextItalian('Account 2: import_aliases failed: Account not found'), 'Lettura degli alias non riuscita: Account non trovato.');
+  assert.equal(backendTextItalian('Drafts: schedule failed: Draft not found'), 'Programmazione dell’invio non riuscita: Bozza non trovata.');
+  assert.match(backendTextItalian('Account 2: history crashed and was skipped; the worker continues'), /^Un’operazione sulla posta si è interrotta/);
+  assert.match(backendTextItalian('Account 2: stopped with 3 queued job(s) dropped'), /^3 operazioni sulla posta/);
+  assert.match(backendTextItalian('The queued action stopped unexpectedly; its result is unknown. Check the provider before trying again.'), /esito non è noto/);
+});
+
+test('what Rust says in the language of Windows follows the language of the interface', () => {
+  for (const [italian, english] of [
+    ['Nessun aggiornamento è pronto da installare.', 'No update is ready to install.'],
+    ['Windows non ha accettato la modifica: os error 5', 'Windows did not accept the change: os error 5'],
+  ]) {
+    assert.equal(backendTextEnglish(italian), english);
+    assert.equal(backendTextItalian(english), italian);
+  }
 });
 
 test('Gmail distinguishes a daily pause from an unavailable download counter', () => {

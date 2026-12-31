@@ -147,7 +147,7 @@ impl From<AppError> for Unreadable {
 /// is, by their full path.
 pub(super) fn resolve_files(email: &mut Email, file: &Path) -> AppResult<()> {
     if let Some(root) = file.parent() {
-        for path in email.attachments.iter_mut().filter_map(|file| file.path.as_mut()) {
+        for path in email.files_mut().filter_map(|file| file.path.as_mut()) {
             *path = portable_files::resolve_path(path, root)?;
         }
     }
@@ -460,25 +460,33 @@ fn complete(connection: &Connection, emails: &mut [Email], ids: Option<&str>, pa
         ids,
         |c| Ok(RemoteLocation { folder: c.get()?, uid: c.get()?, uid_validity: c.get()? }),
     )?;
-    let mut attachments = grouped(
+    // The page of a message comes before its files (`write_children`).
+    let mut files = grouped(
         connection,
-        &format!("SELECT email_id, id, name, size, mime, path, {text} FROM attachments {these} ORDER BY email_id, position"),
+        &format!("SELECT email_id, position < 0, id, name, size, mime, path, {text} FROM attachments {these} ORDER BY email_id, position"),
         ids,
         |c| {
-            Ok(Attachment {
+            let page: bool = c.get()?;
+            Ok((page, Attachment {
                 id: c.big()?,
                 name: c.get()?,
                 size: c.big()?,
                 mime: c.get()?,
                 path: c.get()?,
                 inline_text: c.get()?,
-            })
+            }))
         },
     )?;
     for email in emails {
         email.labels = labels.remove(&email.id).unwrap_or_default();
         email.remote_locations = locations.remove(&email.id).unwrap_or_default();
-        email.attachments = attachments.remove(&email.id).unwrap_or_default();
+        for (page, file) in files.remove(&email.id).unwrap_or_default() {
+            if page {
+                email.page = Some(file);
+            } else {
+                email.attachments.push(file);
+            }
+        }
     }
     Ok(())
 }

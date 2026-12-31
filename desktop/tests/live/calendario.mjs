@@ -1,7 +1,7 @@
 // The calendar: consent, reading, creating, changing and deleting, always checked on Google's side.
 import { assert, CALENDAR, delay, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
 import { pickDate } from '../support/dates.mjs';
-import { offset } from '../support/fake-google/calendar.mjs';
+import { offset, REFUSALS } from '../support/fake-google/calendar.mjs';
 import { date } from './dati.mjs';
 
 const team = 'squadra@group.calendar.example.invalid';
@@ -69,6 +69,12 @@ async function done(app, notice) {
   await app.page.getByRole('button', { name: 'Nuovo evento', exact: true, disabled: false }).waitFor();
 }
 async function save(app) { await app.button('Salva', sheet(app)).click(); await done(app, 'Evento salvato'); }
+/** «Salva» is refused with `words`. Two refusals can have the same: the one already read is marked, and the next is another alert. */
+async function refused(app, words) {
+  await problem(app).evaluateAll((alerts) => alerts.forEach((one) => one.setAttribute('data-read', '')));
+  await app.button('Salva', sheet(app)).click();
+  await sheet(app).locator('[role="alert"]:not([data-read])').filter({ hasText: words }).waitFor();
+}
 const scope = (app, option) => app.choose('Applica a', option, sheet(app));
 const confirmed = async (app) => { await app.button('Elimina', sheet(app)).click(); await slot(app, 'confirm-dialog-action').click(); };
 async function remove(app) { await confirmed(app); await done(app, 'Evento eliminato'); }
@@ -460,22 +466,16 @@ export default [
   ['Un evento rifiutato si corregge e si salva, e gli errori sono in italiano', async (app) => {
     await day(app, 1);
     await fresh(app, { title: '   ', from: '15:00', to: '16:00' });
-    // Two refusals can have the same words: the one already read is marked, and the next is another alert.
-    const refused = async (words) => {
-      await problem(app).evaluateAll((alerts) => alerts.forEach((one) => one.setAttribute('data-read', '')));
-      await app.button('Salva', sheet(app)).click();
-      await sheet(app).locator('[role="alert"]:not([data-read])').filter({ hasText: words }).waitFor();
-    };
     const byGoogle = () => app.google.requests.filter((r) => r.method === 'POST' && r.path.endsWith('/events') && r.status === 400).length;
     const before = byGoogle();
-    await refused('Scrivi un titolo per l’evento.');
+    await refused(app, 'Scrivi un titolo per l’evento.');
     await title(app).fill('Al secondo tentativo');
     await sheet(app).getByLabel(/^Invitati/).fill('bruno');
-    await refused('L’indirizzo di un invitato non è valido.');
+    await refused(app, 'L’indirizzo di un invitato non è valido.');
     assert.equal(byGoogle(), before);
     // Enough for the check of the program, not for Google.
     await sheet(app).getByLabel(/^Invitati/).fill('bruno@');
-    await refused('L’indirizzo di un invitato non è valido.');
+    await refused(app, 'L’indirizzo di un invitato non è valido.');
     assert.equal(byGoogle(), before + 1);
     await sheet(app).getByLabel(/^Invitati/).fill(FRIEND);
     await save(app);
@@ -492,6 +492,25 @@ export default [
       await app.button('Scarta modifiche', sheet(app)).click();
       await until('it leaves the calendar', async () => !(await shown(app, 'Rifiutato in ritardo').count()));
     });
+  }],
+  ['Quando Google non lascia salvare un evento lo dice Qamille, non le parole di Google', async (app) => {
+    const { calendars } = app.google;
+    await day(app, 1);
+    await fresh(app, { title: 'Al quinto tentativo', from: '15:00', to: '16:00' });
+    try {
+      for (const [error, words] of [
+        ['access', 'Questo account non ha il permesso'],
+        ['quota', 'Google Calendar limita le richieste'],
+        ['tooMany', 'Google Calendar limita le richieste'],
+        ['unavailable', 'Google Calendar non risponde ora'],
+      ]) {
+        calendars.fail({ method: 'POST', error });
+        await refused(app, words);
+        assert.equal(await app.page.getByText(REFUSALS[error][2]).count(), 0, 'Google’s own words are not shown');
+      }
+    } finally { calendars.failures.length = 0; }
+    await save(app);
+    await onGoogle(app, 'Al quinto tentativo');
   }],
   ['Un evento cambiato altrove si può ancora salvare ed eliminare', async (app) => {
     const { calendars } = app.google;
@@ -592,21 +611,27 @@ export default [
   }],
   ['Un invito si legge soltanto, e si risponde con Sì, Forse e No', async (app) => {
     const guests = [{ email: FRIEND, organizer: true, responseStatus: 'accepted' }, { email: ME, self: true, responseStatus: 'needsAction' }];
-    app.google.calendars.put(ME, event('Invito di Bruno', 2, '13:00', '14:00', { attendees: guests }), FRIEND);
+    app.google.calendars.put(ME, event('Invito di Bruno', 2, '13:00', '13:30', { attendees: guests }), FRIEND);
     await day(app, 2);
-    await shown(app, 'Invito di Bruno').filter({ hasText: 'Da confermare' }).waitFor();
+    // Half an hour has no room for the word in a week or a month: its mark is seen, and the word is still in the text.
+    const says = (word) => shown(app, 'Invito di Bruno').filter({ hasText: word }).locator('[data-slot="schedule-event-response"]').waitFor();
+    for (const [view, id] of [['Mese', 'month'], ['Settimana', 'week'], ['Giorno', 'day']]) {
+      await app.button(view).click();
+      await app.page.locator(`[data-slot="schedule"][data-view="${id}"]`).waitFor();
+      await says('Da confermare');
+    }
     await openEvent(app, 'Invito di Bruno');
     await sheet(app).getByText(`Organizzato da ${FRIEND}`).waitFor();
     assert.ok(await title(app).isDisabled(), 'the title belongs to the organiser');
     assert.equal(await app.button('Salva', sheet(app)).count(), 0);
-    for (const [name, answer] of [['Sì', 'accepted'], ['Forse', 'tentative'], ['No', 'declined']]) {
+    for (const [name, answer, word] of [['Sì', 'accepted'], ['Forse', 'tentative', 'Forse'], ['No', 'declined', 'Rifiutato']]) {
       const choice = app.button(name, sheet(app).getByRole('group', { name: 'Risposta all’invito' }));
       await choice.click();
       const answered = await onGoogle(app, 'Invito di Bruno', (e) => e.attendees[1].responseStatus === answer);
       assert.equal(answered.attendees[0].responseStatus, 'accepted');
       await until(`«${name}» is the answer shown`, async () => (await choice.getAttribute('aria-pressed')) === 'true');
+      if (word) await says(word);
     }
-    await shown(app, 'Invito di Bruno').filter({ hasText: 'Rifiutato' }).waitFor();
   }],
   ['Una riunione di Teams ha «Partecipa», e le note scritte sul sito si leggono senza codice', async (app) => {
     const notes = '<b>Portare</b> il contratto<br>e la penna';
@@ -750,9 +775,15 @@ export default [
     const again = app.button(/^Ricollega Google Calendar/, app.sidebar);
     await again.waitFor();
     assert.equal(await app.page.getByText(/authentication credentials/).count(), 0, 'Google’s own words are not shown');
+    // The appointments of the last sync stay, and the page says why they may be old.
+    const missing = app.page.getByText('Manca l’accesso a Google Calendar');
+    await missing.waitFor();
+    await day(app);
+    await shown(app, 'Visita dal notaio').first().waitFor();
     await again.click();
     await app.approve(ME, CALENDAR);
     await app.page.getByText('Google Calendar collegato', { exact: true }).first().waitFor();
+    await missing.waitFor({ state: 'hidden' });
     await app.button(/^Calendario principale/, app.sidebar).waitFor();
     await day(app);
     await shown(app, 'Visita dal notaio').first().waitFor();
@@ -772,6 +803,7 @@ export default [
     await app.approve(ME, CALENDAR);
     await until('nothing waits any more', async () => !(await app.invoke('google_sign_in_page')));
     await enter(app);
+    await app.button(/^Ricollega Google Calendar/, app.sidebar).waitFor({ state: 'hidden' });
     await app.button(/^Calendario principale/, app.sidebar).waitFor();
   }],
 ].map(([name, run]) => [name, tidy(run)]);

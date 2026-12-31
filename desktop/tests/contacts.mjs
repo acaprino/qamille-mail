@@ -378,6 +378,25 @@ try {
     await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeVisible();
   });
 
+  await step('What is typed before the settings are read stays, and the order of the books still comes in', async () => {
+    await page.goto(base);
+    await page.locator('[data-compose-main]').waitFor();
+    await page.getByRole('button', { name: /^Settings/ }).click();
+    await page.evaluate(() => {
+      window.__previewCommandBarrier = { contacts_settings: new Promise((resolve) => { window.answerSettings = resolve; }) };
+    });
+    await page.locator('.settings-nav').getByRole('button', { name: 'Contacts', exact: true }).click();
+    const shared = page.getByLabel('Address names never treated as one person (comma-separated)');
+    await shared.fill('reception');
+    await page.evaluate(() => {
+      window.__previewCommandBarrier = {};
+      window.answerSettings();
+    });
+    await expect(page.getByRole('list', { name: 'Order of address books' }).getByRole('listitem').first()).toContainText('Local');
+    await expect(shared).toHaveValue('reception');
+    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+  });
+
   assert.deepEqual(errors, [], `Page errors: ${errors.join('; ')}`);
   console.log(`${results.length} contacts steps passed`);
 } finally {

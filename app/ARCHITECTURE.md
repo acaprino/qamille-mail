@@ -45,6 +45,8 @@ is invalid, the saved file retains its original bytes. `files.rs` resolves
 attachment names, while `metadata.rs` calculates section paths and sizes.
 `domain/pec.rs` interprets the envelope and receipts, `infrastructure/attach.rs`
 writes files, and `infrastructure/mail_cache.rs` owns the shared cache prefix.
+`infrastructure/saved_page.rs` keeps the page of a downloaded message (`Email::page`).
+The reader takes the HTML and the embedded pictures from it, without the server.
 See [ADR-0017](../docs/adr/ADR-0017-formato-dei-messaggi.md) and the
 [synthetic mail cases](../docs/formato-email.md).
 
@@ -109,7 +111,9 @@ are read when somebody asks for them.
    be read marks the list, and a marked list is never written.
 3. **Pages.** `domain/listing.rs` describes a page: its rows in order and what the whole
    list counts. `infrastructure/list_store.rs` finds it in `conversation_rows` or in
-   `message_glances`. `application/mail_rows.rs` reads the heads of the conversations of
+   `message_glances`. Sent is a mark of the message and not only its folder
+   (`Email::is_sent`): a message to oneself has one row, in the Inbox, and both lists show
+   it. `application/mail_rows.rs` reads the heads of the conversations of
    that page and the texts it shows. The cursor names the list, the last row and how many
    rows were given. A cursor of another list answers `list_changed`.
 4. **One state for a page.** `StoreRepository::read_pinned` takes a pooled connection and
@@ -215,7 +219,7 @@ the marker; `store.json` stays as it was that day. While another process uses
 the workspace, or when the move fails, everything stays on `store.json` and the
 next start tries again. The sample workspace (`QAMILLE_DEMO`) always uses JSON.
 
-The changes to schema versions 10 and 11 follow the same lock. An earlier Qamille that
+The changes to schema versions 10, 11 and 14 follow the same lock. An earlier Qamille that
 is still running would write mail without its conversations or its rows at a glance.
 While any other process holds `workspace-engine.lock`, the database stays at its version
 and mail works without them. The next start that finds the workspace free changes
@@ -241,10 +245,12 @@ evicts an opened text, because that one may have cost a download.
    the one before, also when the new list is empty. An explicit opening goes first.
    When it asks for a text that is being prepared, it waits for that one, which is
    kept whatever generation asked for it.
-3. The provider port `load_local_body` returns a text only from local files. Its
-   default is «nothing here»: Gmail and plain IMAP never open a connection for a
-   neighbour. The certified adapter reads originals up to a quarter of the entry
-   limit, since the envelope, its parts and the text are in memory together.
+3. The provider port `load_local_body` returns a text only from local files.
+   `ProviderRegistry` first reads the saved page of a downloaded message
+   (`infrastructure/saved_page.rs`), for every provider. Without one the default is
+   «nothing here»: Gmail and plain IMAP never open a connection for a neighbour. The
+   certified adapter reads originals. Pages and originals are read up to a quarter of
+   the entry limit, since the file, its parts and the text are in memory together.
 4. Access, account and revision are checked before reading and again before the
    text is kept. A missing, oversized or changed entry is skipped in silence, and so
    is one that makes its reader panic. Each gives its reserved bytes back.
@@ -466,8 +472,10 @@ the initial inventory from incremental changes. An OAuth account that moved uses
 the Gmail API for reads, label changes and delivery. A previously authorized
 IMAP IDLE connection may trigger a history check. App passwords keep the
 IMAP and SMTP path. API bandwidth, API rate limits and background IMAP bytes
-are tracked separately from local disk usage. **No real mailbox has moved**: only
-the tests call the move.
+are tracked separately from local disk usage. The first sync
+after a start or a sign-in moves an OAuth mailbox to the API by itself, once Google
+confirms its address and permissions (`MailService::sync_connected`). A mailbox that
+was suspended, or returned to IMAP by hand, stays as it is.
 
 `infrastructure/providers/gmail/api/` is the only client of the Gmail API. Drafts,
 aliases and labels of every OAuth account already use it, and so does everything a
@@ -488,8 +496,10 @@ write is asked once.
 | `gateway.rs` | `ApiGateway`, a mailbox that lives on the API alone. |
 
 The bytes of background API answers go through the same `Budget` and `Meter` as
-IMAP, in the file of the API: each path has its own allowance. When the count is
-unavailable, background work stops and interactive requests go on.
+IMAP, in the file of the API: each path has its own allowance. On the API path the
+index of mail older than a day stops 200 MB before the limit. That part stays for
+the mail that arrives later. The offline copy of an account that keeps all its mail
+can use the whole allowance. When the count is unavailable, background work stops and interactive requests go on.
 
 The Gmail adapter chooses the way for each account. `MailGateway::transport`
 returns another adapter for that mailbox, or none for the registered one, and
@@ -556,6 +566,8 @@ validation, which is an error and not a question, then the advice.
   subject. Its list of expressions has a version. A denial just before an expression
   silences it, and for some so do the words about a file of somebody else.
   Quotations, signatures, addresses and markup do not count.
+- `send_warnings` itself names every attached file of 0 bytes, for every mailbox
+  too. Gmail leaves it out when it delivers, while the copy in Sent keeps it.
 - The PEC adapter measures the encoded message with the same writer as delivery.
 
 The composer's Send calls `UndoService::queue_send` with the revision and the

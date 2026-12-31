@@ -164,6 +164,8 @@ export class LiveApp {
   get reader() { return this.page.getByRole('region', { name: 'Pannello di lettura' }); }
   get composer() { return this.page.getByRole('tabpanel').filter({ visible: true }); }
   get notices() { return this.page.getByRole('region', { name: 'Azioni recenti sulle email' }); }
+  /** What failed, and what waits for another attempt, stands in the page; the notices above float while they count down. */
+  get unfinished() { return this.page.getByRole('region', { name: 'Azioni non completate' }); }
   /** A command of the message being read, from its bar or from «Altre azioni». */
   async command(name) {
     const inBar = this.button(name, this.reader).first();
@@ -171,11 +173,17 @@ export class LiveApp {
     await this.button('Altre azioni sul messaggio', this.reader).click();
     await this.page.getByRole('menuitem', { name, exact: true }).or(this.page.getByRole('menuitemcheckbox', { name, exact: true })).click();
   }
+  // The recipient input takes focus again on the next frame. Wait before writing in another field.
+  async waitForDraftFocus() {
+    await until('the caret is in the draft', () => this.composer.evaluate((panel) => panel.contains(document.activeElement) && document.activeElement.matches('input, textarea, [contenteditable="true"]')));
+    await this.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  }
   /** A new message, filled in and left open. */
   async write({ to, cc, bcc, subject, body }) {
     await this.page.locator('[data-compose-main]').click();
     // The draft that was open is on the screen until the new one takes its place.
     await until('the new message is open', async () => !(await this.field('Oggetto', this.composer).inputValue({ timeout: 1000 })));
+    if (!to) await this.waitForDraftFocus();
     const to_ = this.composer.getByRole('combobox', { name: 'A', exact: true });
     if (to) await to_.fill(to);
     for (const [name, value] of [['Cc', cc], ['Ccn', bcc]]) {

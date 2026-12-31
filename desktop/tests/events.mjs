@@ -43,6 +43,7 @@ const row = (id, overrides = {}) => ({
   snoozed_until: null,
   set_aside: false,
   reminder_at: null,
+  sent: false,
   ...overrides,
 });
 const pageOf = (items, overrides = {}) => ({
@@ -277,6 +278,8 @@ test('rowMatches follows the same rules as the backend list', () => {
   assert.equal(at('Inbox', { snoozed_until: 200 }), false, 'Snoozed into the future');
   assert.equal(at('Inbox', { snoozed_until: 50 }), true, 'The snooze is over');
   assert.equal(at('Archive', { folder: 'archive' }), true, 'Folder names ignore case');
+  assert.equal(at('Sent', {}), false);
+  assert.ok(at('Sent', { sent: true }) && at('Inbox', { sent: true }), 'a message to oneself is in both');
   // A pin holds a conversation at the top of the inbox; it is not a task (rules.rs, model.rs `is_task`).
   assert.equal(at('Tasks', { pinned: true }), false);
   assert.equal(at('Tasks', { due: 5 }), true);
@@ -311,14 +314,15 @@ test('a snoozed message leaves the Inbox when its row carries snoozed_until', ()
   delete flagless.snoozed_until;
   delete flagless.set_aside;
   delete flagless.reminder_at;
+  delete flagless.sent;
   assert.deepEqual(ids(applyRows(page, [2], [{ ...flagless, subject: 'x' }], inbox(), now)), [1, 2, 3]);
   assert.equal(carriesFlags([flagless]), false);
 });
 
-test('carriesFlags wants snoozed_until, set_aside and reminder_at on every row, null or false counts', () => {
+test('carriesFlags wants snoozed_until, set_aside, reminder_at and sent on every row, null or false counts', () => {
   assert.equal(carriesFlags([]), true);
   assert.equal(carriesFlags([row(1), row(2, { snoozed_until: 5, set_aside: true, reminder_at: 9 })]), true);
-  for (const key of ['snoozed_until', 'set_aside', 'reminder_at']) {
+  for (const key of ['snoozed_until', 'set_aside', 'reminder_at', 'sent']) {
     const broken = row(1);
     delete broken[key];
     assert.equal(carriesFlags([row(2), broken]), false, `${key} missing`);
@@ -403,6 +407,7 @@ test('an action leaves the list only where the message no longer belongs', () =>
   const leaves = (action, folder, search = '') => leavesList(action, { folder, account_id: null, search, threads: false });
   for (const action of ['archive', 'moveToTrash', 'markAsDone']) assert.ok(leaves(action, 'Inbox'), action);
   assert.equal(leaves('markAsDone', 'Sent'), false, 'a completed sent message stays in Sent');
+  assert.equal(leaves('archive', 'Sent'), false, 'a message to oneself leaves only the Inbox');
   assert.equal(leaves('snooze', 'Snoozed'), false, 'a message snoozed again stays in Snoozed');
   const home = { snooze: 'Inbox', changeReminder: 'Inbox', clearReminder: 'Waiting', unsnooze: 'Snoozed', moveToInbox: 'Trash' };
   for (const [action, folder] of Object.entries(home)) {

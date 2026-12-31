@@ -16,7 +16,7 @@ use tauri::{AppHandle, Manager, Url, WebviewWindow, Wry, window::Color};
 /// `html`, `body` and `.app-shell` paint, so a resize never shows a strip of
 /// another colour. The light value is `app.windows[0].backgroundColor` in
 /// `tauri.conf.json`. The test keeps both in sync with the stylesheet.
-pub const DARK_GROUND: Color = Color(0x11, 0x12, 0x14, 0xff);
+pub const DARK_GROUND: Color = Color(0x13, 0x15, 0x18, 0xff);
 
 /// The main window is built hidden: paint it in the appearance chosen in
 /// Settings (or the system theme) first, so the first frame is never the other
@@ -42,26 +42,21 @@ pub fn prepare_main_window(window: &WebviewWindow) {
 pub fn set_webview_visible(window: &WebviewWindow, visible: bool) {
     #[cfg(windows)]
     {
-        use webview2_com::Microsoft::Web::WebView2::Win32::{
-            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_19,
-        };
-        use windows_core::Interface;
         let label = window.label().to_owned();
         let result = window.with_webview(move |webview| {
             let controller = webview.controller();
+            // Ask for Normal before the first frame. A failed hint must never prevent a restore.
+            if visible {
+                let _ = webview2::memory_target(&controller, false);
+            }
             // SAFETY: the controller belongs to this live webview and is used on the thread that owns
             // it, which is where `with_webview` runs.
             if let Err(error) = unsafe { controller.SetIsVisible(visible) } {
                 report(&format!("could not tell the webview of {label} it is {}: {error}", if visible { "visible" } else { "hidden" }));
             }
-            let level = if visible { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW };
-            // SAFETY: as above. A WebView2 older than this interface only keeps its memory.
-            let _ = unsafe {
-                controller
-                    .CoreWebView2()
-                    .and_then(|core| core.cast::<ICoreWebView2_19>())
-                    .and_then(|core| core.SetMemoryUsageTargetLevel(level))
-            };
+            if !visible {
+                let _ = webview2::memory_target(&controller, true);
+            }
         });
         if let Err(error) = result {
             report(&format!("webview {} unavailable to show or hide: {error}", window.label()));
@@ -69,6 +64,31 @@ pub fn set_webview_visible(window: &WebviewWindow, visible: bool) {
     }
     #[cfg(not(windows))]
     let _ = (window, visible);
+}
+
+/// The main page can be quiet while still on screen. Never change visibility from an input event.
+#[tauri::command]
+pub async fn window_idle(window: WebviewWindow, idle: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let (done, mut reply) = tauri::async_runtime::channel(1);
+        window.with_webview(move |webview| {
+            let controller = webview.controller();
+            let mut visible = windows_core::BOOL::default();
+            // SAFETY: the live controller and output pointer stay on the WebView thread.
+            // A late input from before minimize or close must not undo the native Low.
+            let result = unsafe { controller.IsVisible(&mut visible) }
+                .map_err(|error| error.to_string())
+                .and_then(|()| if visible.as_bool() { webview2::memory_target(&controller, idle) } else { Ok(()) });
+            let _ = done.try_send(result);
+        }).map_err(|error| error.to_string())?;
+        reply.recv().await.ok_or("WebView2 closed before the memory change")?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, idle);
+        Ok(())
+    }
 }
 
 /// Ends the processes that draw this Qamille's pages (`recovery::reload_stuck`). False when none was
@@ -297,6 +317,30 @@ mod webview2 {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
     use windows_core::{BOOL, Interface, PWSTR};
+
+    /// Check the hint, not the amount of RAM reclaimed: WebView2 decides that asynchronously.
+    pub fn memory_target(controller: &ICoreWebView2Controller, low: bool) -> Result<(), String> {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_19,
+        };
+        let target = if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+        // SAFETY: both callers use the live controller only inside with_webview, on its own thread.
+        let result = unsafe {
+            controller.CoreWebView2().and_then(|core| core.cast::<ICoreWebView2_19>()).and_then(|core| {
+                core.SetMemoryUsageTargetLevel(target)?;
+                let mut actual = Default::default();
+                core.MemoryUsageTargetLevel(&mut actual)?;
+                Ok(actual)
+            })
+        };
+        let error = match result {
+            Ok(actual) if actual == target => return Ok(()),
+            Ok(actual) => format!("WebView2 memory target {actual:?}, expected {target:?}"),
+            Err(error) => format!("could not set WebView2 memory target {target:?}: {error}"),
+        };
+        report(&error);
+        Err(error)
+    }
 
     /// The menu entry names already in `native.log` from this run (`names_to_log`).
     static LOGGED_NAMES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());

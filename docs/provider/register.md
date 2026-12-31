@@ -2,7 +2,7 @@
 
 Fonti consultate il 26 dicembre 2026. Valgono anche le [prove comuni PEC](pec.md).
 
-Il [catalogo di Qamille](../../desktop/src/lib/pec.ts) in `21cff8e` usa
+Il [catalogo di Qamille](../../app/src/infrastructure/providers/pec/register.rs) usa
 `imap.pec-email.com` e `smtp.pec-email.com`. Le
 [istruzioni di Register.it per Thunderbird](https://www.register.it/assistenza/configurazione-pec-thunderbird/)
 indicano invece `mx.pec-email.com` per entrambi, con IMAP su 993 e SMTP su 465, SSL/TLS.

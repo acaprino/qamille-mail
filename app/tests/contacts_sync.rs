@@ -152,12 +152,15 @@ fn stale_etag_with_one_sided_change_merges_cleanly() {
         let card = &mut server.get_mut(&1).unwrap()[0];
         card.fields.org = "Acme".into();
         card.etag = "e5".into();
+        card.unmanaged = serde_json::json!({"_raw": {"organizations": [{"name": "Acme", "department": "Ufficio studi"}]}});
     }
     let id = all(&fx)[0].id.clone();
     let mut edited = all(&fx)[0].fields.clone();
     edited.title = "Analista".into();
     fx.service.update(&id, edited).unwrap();
     fx.service.flush_queue().unwrap();
+    let written = gateway.last_update_unmanaged.lock().unwrap().clone().unwrap();
+    assert_eq!(written["_raw"]["organizations"][0]["department"], "Ufficio studi", "the second try starts from what Google has now");
     let server = gateway.server.lock().unwrap();
     let card = &server[&1][0];
     assert_eq!((card.fields.org.as_str(), card.fields.title.as_str()), ("Acme", "Analista"));
@@ -630,6 +633,16 @@ fn a_book_without_read_consent_is_flagged_so_the_app_can_ask_for_it() {
     fx.service.authorize("google:1", false).unwrap();
     assert_eq!(gateway.calls("authorize 1 write=true"), 1, "asking to read again keeps the write permission already given");
     assert!(fx.service.sync_all().unwrap().books.iter().all(|b| !b.consent_required));
+}
+
+#[test]
+fn without_a_network_only_a_book_already_read_reports_a_failure() {
+    let (fx, gateway) = online();
+    fx.service.sync_book("google:1").unwrap();
+    gateway.offline.store(true, Ordering::SeqCst);
+    let report = fx.service.sync_all().unwrap();
+    let waiting = |id: &str| report.books.iter().find(|b| b.book == id).unwrap().consent_required;
+    assert_eq!((waiting("google:1"), waiting("google:2")), (false, true));
 }
 
 #[test]

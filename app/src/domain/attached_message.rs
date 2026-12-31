@@ -3,7 +3,7 @@
 //! A nested part is addressed by the attachment indexes walked from the outer
 //! attachment, so `[]` is the attachment itself and `[1, 0]` is the first
 //! attachment of the second attachment of that message.
-use super::message::{Message, NO_SUBJECT};
+use super::message::{Message, NO_SUBJECT, Part};
 pub use super::message::is_message;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -45,23 +45,32 @@ pub fn files(raw: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
 /// `at_once` bytes, and always the first. What the message does not carry is left out.
 pub fn pictures(raw: &[u8], ids: &[String], at_once: usize) -> Vec<(String, Vec<u8>)> {
     let Some(message) = Message::parse(raw) else { return Vec::new() };
+    pictures_of(&message, ids, at_once, |_, part| Some(part.bytes().into_owned()))
+}
+
+/// The same pictures, where `read` gives the bytes of a file from its place among those of `message`.
+pub(crate) fn pictures_of(
+    message: &Message<'_>,
+    ids: &[String],
+    at_once: usize,
+    read: impl Fn(usize, Part<'_>) -> Option<Vec<u8>>,
+) -> Vec<(String, Vec<u8>)> {
     // By name, once: the sender chooses how many names and how many parts there are.
     let mut parts = HashMap::new();
-    for part in message.files() {
+    for (place, part) in message.files().enumerate() {
         if let Some(id) = part.content_id() {
-            parts.entry(id).or_insert(part);
+            parts.entry(id).or_insert((place, part));
         }
     }
     let mut found: Vec<(String, Vec<u8>)> = Vec::new();
     let mut used = 0;
     for id in ids {
-        let Some(part) = parts.get(id.as_str()) else { continue };
-        let bytes = part.bytes();
+        let Some(bytes) = parts.get(id.as_str()).and_then(|(place, part)| read(*place, *part)) else { continue };
         used += bytes.len();
         if !found.is_empty() && used > at_once {
             break;
         }
-        found.push((id.clone(), bytes.into_owned()));
+        found.push((id.clone(), bytes));
     }
     found
 }

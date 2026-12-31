@@ -609,8 +609,8 @@ fn run_job(
         // The sync writer (`MailService::sync_selected`) is the single emitter
         // of `SyncProgress` (ADR-0007 decision 5; controller seam fix
         // 2026-11-05): the worker adds nothing, so progress is never announced
-        // twice per sync. Collected provider errors still surface as the job's
-        // failure, which the loop announces once.
+        // twice per sync. The errors of the report went out with `SyncProgress::Error`;
+        // an `Err` may come before any progress, so the loop still announces it.
         // A certified mailbox is downloaded whole, one bounded pass at a time.
         Job::Backfill if context.read_shared()?.account(account_id).is_some_and(|a| a.is_pec()) => {
             let report = mail.sync_account(account_id)?;
@@ -629,13 +629,7 @@ fn run_job(
             let _ = reply.send(result);
             Ok(())
         }
-        Job::Sync => mail.sync_connected(account_id).and_then(|report| {
-            if report.errors.is_empty() {
-                Ok(())
-            } else {
-                Err(AppError::external(report.errors.join("; ")))
-            }
-        }),
+        Job::Sync => mail.sync_connected(account_id).map(|_| ()),
         Job::Act {
             email_id,
             commands,

@@ -73,6 +73,20 @@ export function yearsOfMail(data, count) {
 }
 const total = (all) => all.reduce((sum, one) => sum + one.mb, 0);
 
+// Keep the samples, including the PIDs: WebView2 can drop a process and the runner can page memory out.
+// Only the transition and the next keystroke are requirements. RAM and commit are separate measurements.
+async function openMemory(app, start) {
+  assert.equal((await main(app))?.minimized, false, 'the main window must be on screen');
+  const used = (group) => `${group.reduce((sum, one) => sum + one.resident, 0)}/${total(group)}`;
+  for (let i = 0; i < 3; i++) {
+    if (i) await delay(1000);
+    const all = await processes(app.session.child.pid);
+    const web = all.filter((one) => one.name === 'msedgewebview2.exe');
+    const host = all.filter((one) => one.pid === app.session.child.pid);
+    console.log(`     +${Date.now() - start} ms private RAM/commit MiB: total ${used(all)}, Qamille ${used(host)}, WebView2 ${used(web)}, PIDs ${all.map((one) => one.pid).sort()}`);
+  }
+}
+
 const steps = [
   ['Una casella con migliaia di messaggi appena collegata mostra subito la posta', async (app) => {
     box = app.google.addPerson(BIG, 'Grande archivio', { password: PASSWORD });
@@ -92,6 +106,8 @@ const steps = [
     // At once, as a person does: the read mark is still on its way.
     await app.command('Completa');
     await within('it leaves the list', 2, async () => !(await shown(app, 'Aperto e completato')()));
+    // The list is still closing over it: until then the row under the mouse changes, and its buttons with it.
+    await app.page.locator('[data-slot="item-exit"]').first().waitFor({ state: 'detached' });
     const other = app.row('Completato senza aprirlo');
     await other.hover();
     await app.button('Completa messaggio · Completato senza aprirlo', other).click();
@@ -174,6 +190,49 @@ const steps = [
     app.session = await app.session.relaunch();
     await app.page.locator('[data-compose-main]').waitFor();
     await app.invoke('close_to_tray_set', { on: false });
+  }],
+  [`Con ${YEARS} messaggi, dopo un minuto senza input Ctrl+K riattiva la finestra e apre la ricerca`, async (app) => {
+    const { page } = app;
+    const panel = page.locator('#search-filters-popover');
+    const search = async () => {
+      const from = Date.now();
+      await page.keyboard.press('Control+k');
+      await panel.waitFor();
+      console.log(`     Ctrl+K to search: ${Date.now() - from} ms`);
+      return from;
+    };
+    await search();
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'hidden' });
+    const start = Date.now();
+    // See both the requested target and Tauri's reply without answering for the program (posta.mjs).
+    await page.evaluate(() => {
+      const real = window.fetch;
+      const log = [];
+      window.idleCalls = { log, end: () => { window.fetch = real; delete window.idleCalls; } };
+      window.fetch = async (url, options) => {
+        const reply = await real(url, options);
+        if (String(url).endsWith('/window_idle')) log.push({ idle: JSON.parse(options.body).idle, at: Date.now(), result: reply.headers.get('Tauri-Response') });
+        return reply;
+      };
+    });
+    let log, before, after, wake;
+    try {
+      await delay(40_000);
+      await openMemory(app, start);
+      before = Date.now();
+      await delay(Math.max(0, start + 80_000 - Date.now()));
+      after = Date.now();
+      await openMemory(app, start);
+      wake = await search();
+      await until('WebView2 back to normal', () => page.evaluate(() => window.idleCalls.log.at(-1)?.idle === false), { timeout: 5000 });
+    } finally {
+      log = await page.evaluate(() => { const { log, end } = window.idleCalls; end(); return log; });
+      console.log('     window_idle:', log.map(({ idle, at, result }) => `+${at - start} ms ${idle ? 'low' : 'normal'} ${result}`).join(', '));
+    }
+    assert.ok(log.every((entry) => entry.result === 'ok'), 'a WebView2 memory change failed');
+    assert.ok(log.some(({ idle, at }) => idle && at >= before && at <= after), 'no low target between the readings');
+    assert.ok(log.filter(({ at }) => at < wake).at(-1)?.idle, 'already active before Ctrl+K');
   }],
 ];
 export default steps;

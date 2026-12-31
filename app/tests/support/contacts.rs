@@ -136,6 +136,8 @@ pub struct FakeContactGateway {
     pub write_without_consent: Mutex<std::collections::BTreeSet<u32>>,
     /// Accounts whose reading permission allows writing too.
     pub writable: Mutex<std::collections::BTreeSet<u32>>,
+    /// Google does not answer the renewal of an access token.
+    pub offline: std::sync::atomic::AtomicBool,
     pub page_size: std::sync::atomic::AtomicUsize,
     pub expire: std::sync::atomic::AtomicBool,
     pub refuse_consent: Mutex<Option<String>>,
@@ -183,6 +185,9 @@ impl FakeContactGateway {
 impl ContactGateway for FakeContactGateway {
     fn list(&self, account: &Account, other: bool, page: Option<&str>, sync_token: Option<&str>) -> AppResult<RemotePage> {
         self.log.lock().unwrap().push(format!("list {} other={other} token={sync_token:?} page={page:?}", account.id));
+        if self.offline.load(Ordering::SeqCst) {
+            return Err(AppError::new("token_unavailable", "Couldn't reach Google"));
+        }
         if self.no_read_consent.lock().unwrap().contains(&account.id) {
             return Err(AppError::new("consent_required", "Allow access to Google Contacts for this account first"));
         }

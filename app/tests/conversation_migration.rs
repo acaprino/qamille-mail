@@ -3,7 +3,7 @@
 //! has a server, a network or a model to ask.
 use qamille::{
     application::{indexing_ports::IndexContent, ports::*},
-    domain::search::ParsedQuery,
+    domain::{conversation::View, listing::{self, List, Range}, search::ParsedQuery},
     infrastructure::{
         fake_compute::{FakeCompute, Inferences},
         gateways::LocalSearch,
@@ -151,7 +151,7 @@ fn c9_an_archive_gets_its_conversations_and_keeps_everything_else() {
     // The update: the shape changes at once, the conversations come in steps, across restarts.
     let opened = start(&root);
     assert!(opened.report.upgrade_postponed.is_none() && !opened.report.migrated, "{:?}", opened.report);
-    assert_eq!(version(&scratch.db()), "13");
+    assert_eq!(version(&scratch.db()), "14");
     assert!(saved(&scratch.db()).is_empty(), "the opening does not make the person wait for the whole mailbox");
     let before = json(&opened.repository.read().unwrap());
     drop(opened);
@@ -453,7 +453,53 @@ fn the_archive_keeps_its_shape_while_an_earlier_version_uses_it() {
     drop(earlier);
     let opened = start(&root);
     assert!(opened.report.upgrade_postponed.is_none());
-    assert_eq!(version(&scratch.db()), "13");
+    assert_eq!(version(&scratch.db()), "14");
     while opened.repository.maintain_conversations(NOW).unwrap() {}
     assert_saved(&scratch.db(), &opened.repository.read().unwrap(), NOW);
+}
+
+#[test]
+fn sent_gets_the_messages_to_oneself_that_the_earlier_version_did_not_list() {
+    const MINE: u64 = 20_001;
+    let scratch = Scratch::new();
+    let root = scratch.0.clone();
+    let mut store = sample::store();
+    let labels = vec!["INBOX".into(), "SENT".into()];
+    store.emails.push(Email { remote_labels: labels, ..mail(MINE, WORK, "Inbox", "to-oneself@x", "", NOW - 10) });
+    let opened = start(&root);
+    save(opened.repository.as_ref(), &store);
+    while opened.repository.maintain_conversations(NOW).unwrap() {}
+    drop(opened);
+    let (_, kept) = conversation_of(&scratch.db(), MINE);
+    as_version_thirteen(&scratch.db());
+    assert!(!conversation_of(&scratch.db(), MINE).1.rows.contains_key("folder:sent"));
+    let in_sent = |repository: &dyn StoreRepository| {
+        let store = repository.read().unwrap();
+        [true, false].map(|threads| {
+            let list = List { view: View::Folder("Sent"), threads, now: NOW };
+            let page = listing::page(&store.emails, Some(WORK), &list, &Range { limit: 1_000, ..Default::default() }).unwrap();
+            page.rows.iter().filter(|row| row.place.id == MINE).count()
+        })
+    };
+
+    // Beside the earlier version nothing is made again: it would undo it by its own rules. The lists read the messages.
+    let earlier = std::fs::OpenOptions::new().read(true).write(true).open(root.join("workspace-engine.lock")).unwrap();
+    earlier.lock_shared().unwrap();
+    let opened = start(&root);
+    assert!(opened.report.upgrade_postponed.is_some());
+    assert!(!opened.repository.maintain_conversations(NOW).unwrap());
+    let raw = Connection::open(scratch.db()).unwrap();
+    assert_eq!((version(&scratch.db()).as_str(), glances_state(&raw).as_deref()), ("13", Some("1:ready")));
+    assert_eq!(in_sent(opened.repository.as_ref()), [1, 1]);
+    drop((opened, raw, earlier));
+
+    let opened = start(&root);
+    assert!(opened.report.upgrade_postponed.is_none());
+    assert_eq!(version(&scratch.db()), "14");
+    assert_eq!(in_sent(opened.repository.as_ref()), [1, 1], "before they are made again");
+    while opened.repository.maintain_conversations(NOW).unwrap() {}
+    assert_eq!(in_sent(opened.repository.as_ref()), [1, 1]);
+    assert_saved(&scratch.db(), &opened.repository.read().unwrap(), NOW);
+    assert_eq!(states(&scratch.db()), [(WORK, ("ready".to_string(), 2)), (CERTIFIED, ("ready".to_string(), 2))].into());
+    assert_eq!(conversation_of(&scratch.db(), MINE).1.id, kept.id, "a conversation keeps its number");
 }

@@ -1,4 +1,5 @@
 import { backendTextEnglish, backendTextItalian } from './backend-text';
+import { failureItalian } from './failure-text';
 import { vaultText } from './vault';
 import { readPreference, savePreference } from './preferences';
 import { reactive, useStore } from './store';
@@ -61,6 +62,14 @@ export function tr(it: string, en: string): string {
 export function backendText(message: string): string {
   if (typeof message === 'string' && isItalian()) message = message.split('\n').map((line) => vaultText(line, true)).join('\n');
   return isItalian() ? backendTextItalian(message) : backendTextEnglish(message);
+}
+
+/**
+ * One failure of the backend, in the interface language, with its code when it has one. In Italian a sentence with no
+ * translation is never shown alone. A sentence that the interface wrote stays out of here: it is already in its language.
+ */
+export function failureText(message: string, code?: string): string {
+  return isItalian() ? failureItalian(message, code) : backendText(message);
 }
 
 // For values that may be mail or document content: only a whole single-line value

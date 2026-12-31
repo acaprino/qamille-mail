@@ -119,6 +119,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 - Testo, immagini e PDF si vedono nel pannello; i documenti di Office passano dai motori ArtCraft; un’email allegata (.eml) si apre come messaggio.
 - Un allegato troppo grande o di tipo sconosciuto mostra solo i suoi dati e il salvataggio.
+- Un allegato vuoto, di 0 byte, dice «Il file è vuoto.» e si salva com’è.
 - Nell’app, dopo il salvataggio, i comandi disponibili dipendono dal file e dai permessi di apertura.
 
 ## Nell’app installata

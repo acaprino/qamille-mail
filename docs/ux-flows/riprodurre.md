@@ -176,14 +176,15 @@ L’interfaccia è fatta solo di componenti di Sigrid. Qualche cosa da sapere pe
 - **Caselle di spunta e radio**: l’`<input>` di Sigrid è nascosto alla vista. Si fa clic su `[data-slot=checkbox]`, sul
   testo dell’etichetta o sul `<label>` che contiene il radio; `getByRole('checkbox')` serve per leggere lo stato.
 - **Navigazione**: le cinque pagine sono in `[data-slot=toolbar-tabs]` a ogni larghezza, ma in
-  `navigation "Navigazione principale"` solo da 1140 px in su o, nell’anteprima, sotto i 620 px; cartelle, sezioni delle
-  impostazioni, attività e impostazioni sono in `navigation "Barra laterale"`.
+  `navigation "Navigazione principale"` solo da 1140 px in su o, nell’anteprima, sotto i 620 px; cartelle, etichette e
+  sezioni delle impostazioni sono in `navigation "Barra laterale"`. Il selettore degli account in testa e, nella riga
+  dell’utente, la cronologia e «Impostazioni» ne restano fuori: si cercano in `[data-slot="sidebar"]`.
 - **Compositore**: `.composer-panel`; le bozze aperte in basso sono `.composer-dock`.
 - **Ricerca**: il campo è `searchbox "Cerca email"` (si legge «Cerca nella posta»), il pannello sotto è
   `#search-filters-popover`.
 - **Attività**: la voce «Cronologia delle attività» in fondo alla barra laterale è `[data-activity=toggle]` e apre il
   pannello `#activity-panel`.
-- **Annulla** è nella regione «Azioni recenti sulle email». Nei dati di esempio il tempo è 5 secondi. Dipende da Impostazioni → Generali → «Tempo per annullare». Un errore può rimanere visibile più a lungo.
+- **Annulla** è nella regione «Azioni recenti sulle email». Nei dati di esempio il tempo è 5 secondi. Dipende da Impostazioni → Generali → «Tempo per annullare». Ciò che non è riuscito, o aspetta un nuovo tentativo, sta nella regione «Azioni non completate», in cima alla pagina: un errore finché non si chiude, un’attesa finché l’azione parte o si preme «Rinuncia».
 - **Finestre di dialogo**: le conferme di eliminazione sono `dialog` (non `alertdialog`) con il nome che comincia con la
   domanda, per esempio `/^Eliminare/`.
 - **Testi**: si cerca per nome accessibile esatto quando un testo è anche parte di un altro (`{ exact: true }`: «Accedi»

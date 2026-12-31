@@ -189,7 +189,7 @@ fn main() {
             reminders::event_join_record, reminders::reminder_view, reminders::reminder_join, reminders::reminder_dismiss,
             recovery::reload_ready, recovery::close_seen, recovery::close_settled, recovery::frontend_ready, recovery::frontend_failed,
             window_shell::session_end_ready, window_shell::show_system_menu, window_shell::window_snap_button,
-            window_shell::window_appearance, window_shell::window_zoom,
+            window_shell::window_appearance, window_shell::window_zoom, native_feel::window_idle,
             background::autostart_status, background::autostart_set, background::close_to_tray_get, background::close_to_tray_set,
             background::restore_main_window, undo_send_now, undo_quit_anyway,
             meeting_devices, meeting_list, meeting_list_page, meeting_read, meeting_start, meeting_capture_status, meeting_interrupted_capture,

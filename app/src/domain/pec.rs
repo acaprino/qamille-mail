@@ -7,7 +7,7 @@
 use super::emails::{Parts, Which};
 use super::mail_export::key;
 use super::model::{Account, Attachment, Email, Store};
-use super::message::Message;
+use super::message::{Message, file_name};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -293,10 +293,33 @@ pub fn original_at(email: &Email) -> Option<usize> {
     email.attachments.iter().rposition(|a| a.name == ORIGINAL_NAME && a.mime == "message/rfc822")
 }
 
-/// The files the sender attached: the stored original is not one of them.
+/// The files the sender attached: neither the stored original nor a repeated calendar is one of them.
 pub fn files(email: &Email) -> impl Iterator<Item = &Attachment> {
     let original = original_at(email);
-    email.attachments.iter().enumerate().filter(move |(at, _)| Some(*at) != original).map(|(_, file)| file)
+    email.attachments.iter().enumerate()
+        .filter(move |(at, file)| Some(*at) != original && !repeats_calendar(file, &email.attachments))
+        .map(|(_, file)| file)
+}
+
+/// Whether `file` is a calendar with an invented name and the same size as a named one: an invitation from Google
+/// carries its calendar twice. In doubt both are shown.
+fn repeats_calendar(file: &Attachment, files: &[Attachment]) -> bool {
+    const CALENDAR: &str = "text/calendar";
+    if file.size == 0 || !file.mime.eq_ignore_ascii_case(CALENDAR) {
+        return false;
+    }
+    let invented = file_name(None, CALENDAR);
+    let is_calendar = |other: &Attachment| {
+        ["application/ics", CALENDAR].iter().any(|mime| other.mime.eq_ignore_ascii_case(mime)) || other.name.to_ascii_lowercase().ends_with(".ics")
+    };
+    file.name == invented && files.iter().any(|other| other.name != invented && other.size == file.size && is_calendar(other))
+}
+
+/// The message as the person sees it. Whoever forwards, exports or saves it starts from the whole one.
+pub fn without_repeated_calendars(mut email: Email) -> Email {
+    let shown: Vec<Attachment> = email.attachments.iter().filter(|file| !repeats_calendar(file, &email.attachments)).cloned().collect();
+    email.attachments = shown;
+    email
 }
 
 pub fn attachment_count(email: &Email) -> usize {

@@ -49,7 +49,7 @@ const finish = async function finish(page, keepPointer, settle) {
 const init = undefined;
 const initArg = undefined;
 await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
-const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
+const sidebar = (page) => page.locator('[data-slot="sidebar"]');
 const settings = async (page, section) => {
   await sidebar(page).getByRole('button', { name: 'Impostazioni' }).click();
   await page.getByRole('heading', { name: 'Impostazioni', level: 1 }).waitFor();
@@ -110,6 +110,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 - Abbassare il limite sotto lo spazio già usato chiede conferma prima di togliere posta dal computer: la posta resta sul server di posta.
 - I componenti condivisi (il modello di ricerca) non contano nel limite.
+- Con «Tieni tutta la posta offline» i messaggi scaricati si aprono anche senza rete, con la loro grafica, le immagini che contengono e gli allegati. Le immagini che il mittente tiene su un sito hanno sempre bisogno della rete.
 
 ## Codice
 

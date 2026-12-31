@@ -27,12 +27,24 @@ Il modulo `app/src/domain/message/` lavora in memoria. I client recuperano i dat
 
 1. **Salvare o inoltrare.** Togliere la codifica di trasporto, come base64 o quoted-printable.
    Un allegato di testo in Latin-1 mantiene i suoi byte. Non usare il testo dell'anteprima per scriverlo.
+   Un file di 0 byte si salva vuoto. Se l'elenco dà una dimensione e non arriva nessun byte, è un errore.
 2. **Mostrare o cercare.** La codifica dei caratteri serve a leggere le parole. Il testo di una fattura
    firmata proviene dall'XML contenuto nella busta. L'originale resta integro e la firma non viene verificata.
+   Un file di 0 byte risponde `empty_file`, qualunque sia il suo nome, e nessun lettore di documenti lo riceve.
 3. **Ritrovare una parte.** Conservare l'ordine delle occorrenze. Due parti con lo stesso nome, tipo
    e numero di byte possono contenere dati diversi. I percorsi MIME si riferiscono alla singola
    struttura letta. L'indice di un allegato nel pannello parte da zero, la sezione IMAP parte da uno.
    I file di un messaggio allegato diventano visibili quando lo si apre.
+
+### Il calendario ripetuto di un invito
+
+Un invito di Google Calendar porta lo stesso calendario due volte: una parte `text/calendar` senza nome fra le forme
+del testo, che Qamille chiama `attachment.ics`, e il file `invite.ics` ([osservazione](provider/gmail.md#scaricamento-e-ricerca)).
+Qamille non mostra e non conta la parte senza nome quando il messaggio ha un altro calendario con un nome suo e la
+stessa misura, diversa da zero. Vale per il messaggio aperto, la stampa, il numero degli allegati, la ricerca e le
+regole. Si confrontano i tipi e le misure, non i byte: nel dubbio si vedono tutti e due, e un calendario solo si vede
+sempre. L'inoltro, l'esportazione, `list_attachments` degli assistenti e un messaggio aperto dentro un altro
+conservano entrambe le parti.
 
 ## Consultare il messaggio originale
 
@@ -43,10 +55,19 @@ gestore e messaggio contenuto. Se la fonte manca, l'eventuale esportazione di
 una copia ricostruita è un comando distinto. La pulizia dei link, il blocco
 delle immagini e la decodifica per il lettore lasciano il sorgente intatto.
 
+## Conservare un messaggio scaricato
+
+Di un messaggio scaricato restano sul computer i file e la pagina (`Email::page`):
+il messaggio com'è stato scritto, senza i byte dei suoi file. Da lì il lettore e la
+stampa riprendono l'HTML e le immagini `cid:` senza chiedere nulla al server
+(`app/src/infrastructure/saved_page.rs`). Se senza i file il messaggio si leggesse in
+un altro modo, la pagina lo conserva intero. Un messaggio senza HTML non ne ha bisogno.
+In SQLite la pagina sta fra gli allegati, prima di loro (`position` -1).
+
 ## Scrivere un messaggio
 
 Prima di accodare un invio dal desktop, Qamille controlla la revisione salvata
-della bozza. Gli [avvisi per allegato e oggetto](posta-uso-quotidiano.md#2-controllare-gli-allegati)
+della bozza. Gli [avvisi per allegato, file vuoto e oggetto](posta-uso-quotidiano.md#2-controllare-gli-allegati)
 compaiono insieme a quelli PEC. La conferma conserva il testo dell'autore.
 
 [Il modulo di scrittura](../app/src/domain/message/write.rs) riceve i destinatari, il contenuto e
@@ -60,6 +81,11 @@ passa al modulo solo il nome finale e i byte di ogni allegato, nell'ordine scelt
 | PEC | Qamille esclude i Ccn prima dell'invio | Incorporate come nella copia certificata | Assente |
 | Salvataggio della bozza Gmail | Nell'intestazione `Bcc` | Incorporate e modificabili | `X-Qamille-Draft-Id` se presente |
 | Invio Gmail con `messages.send` o `drafts.send` | Nell'intestazione `Bcc` richiesta dal servizio | Riferimenti `cid:` come per SMTP | Assente |
+
+Un messaggio allegato (`.eml`) parte come `message/rfc822`, con i suoi byte e la codifica che hanno già: `7bit`, oppure
+`8bit` e `binary` quando passa dalla Gmail API, che smonta un `.eml` spedito come file generico
+([osservazione](provider/gmail.md#invio-e-caricamento)). Con SMTP e PEC un messaggio che non è `7bit` parte come
+`application/octet-stream`, perché il server può rifiutare gli altri byte.
 
 La libreria [lettre 0.11.26](https://docs.rs/lettre/0.11.26/lettre/message/struct.MessageBuilder.html#method.keep_bcc)
 costruisce le intestazioni anche quando l'API riceve i Ccn. Le bozze delle edizioni precedenti

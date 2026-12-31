@@ -189,6 +189,10 @@ export default [
     await app.button('Sincronizza posta').click();
     const again = app.button(`Ricollega ${ME}`);
     await again.waitFor({ timeout: 60000 });
+    // The alert of the page alone says it: the account's worker adds no notice of its own for the same failure.
+    await app.button(/^Chiudi la notifica: Sincronizzazione non completata: .*Ricollega questa casella/).waitFor();
+    // Asked for sooner than a status goes away by itself (10 s): a second one would pass unseen.
+    await until('one notice for the ended access', async () => (await app.button(/^Chiudi la notifica: Sincronizzazione non completata/).count()) === 1, { timeout: 5000 });
     arrives(app, 'Dopo il nuovo accesso');
     await again.click();
     // A previous full grant is still valid. The inbox tests also exercise IDLE as a signal for the History API.
@@ -230,15 +234,18 @@ export default [
   }],
   ['Una sincronizzazione non riuscita si legge, l’avviso si chiude e «Riprova» porta la posta', async (app) => {
     const failed = app.page.getByText('Sincronizzazione non riuscita', { exact: true });
-    await answering(app, 'sync_mail', { code: 'mail', message: 'Prova di errore' }, async () => {
+    const fail = () => answering(app, 'sync_mail', { code: 'mail', message: 'Prova di errore' }, async () => {
       await app.button('Sincronizza posta').click();
       await failed.waitFor();
     }, { error: true });
+    await fail();
     const notice = app.button(/^Chiudi la notifica: .*Prova di errore/);
     await notice.click();
     await notice.waitFor({ state: 'hidden' });
     await silently(app, async () => {
       arrives(app, 'Con «Riprova»');
+      // The mailboxes connected again above take up their watch within a minute: that pass clears the failure.
+      if (!(await failed.isVisible())) await fail();
       await app.button('Riprova', failed.locator('xpath=..')).click();
       await app.row('Con «Riprova»').waitFor();
     });

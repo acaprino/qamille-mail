@@ -2,11 +2,11 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ARTCRAFT_ENGINES } from './scripts/artcraft-github.mjs';
-import { isEngineCode } from './scripts/sync-artcraft.mjs';
+import { isEngineCode, verifiedFiles } from './scripts/sync-artcraft.mjs';
 
 // Sigrid is the copy `npm run sigrid:sync` (predev, prebuild) puts in vendor/sigrid, never an npm package: the alias
 // reaches its entry on the exact name, and React stays Qamille's one copy. Without the copy nothing starts, so a dev
@@ -47,9 +47,9 @@ function vendorAssets(): Plugin {
       if (receipt !== JSON.stringify(snapshot(), null, 2)) this.error('The verified vendor inputs changed during this build. Retry after sync finishes.');
       for (const engine of ARTCRAFT_ENGINES) {
         const directory = join(artcraft, engine);
-        for (const name of readdirSync(directory)) {
+        for (const [name, path] of verifiedFiles(engine, [directory]).files) {
           if (isEngineCode(name, engine)) continue;
-          this.emitFile({ type: 'asset', fileName: `artcraft-licenses/${engine}/${name}`, source: readFileSync(join(directory, name)) });
+          this.emitFile({ type: 'asset', fileName: `artcraft-licenses/${engine}/${name}`, source: readFileSync(path) });
         }
       }
       this.emitFile({ type: 'asset', fileName: 'qamille-vendors.json', source: `${receipt}\n` });

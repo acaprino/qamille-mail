@@ -753,7 +753,7 @@ pub(super) fn call_with_file_lease(
       "get_server_info"=>{let store=context.read()?;Ok(output(json!({"name":"qamille","version":env!("CARGO_PKG_VERSION"),"protocol_versions":["2026-07-28","2025-11-25","2025-06-18"],"accounts":store.accounts.len(),"regional":context.clock.regional(&store.settings),"access":store.settings.mcp_access.label(),"recording_available":false})))},
       "list_accounts"|"get_account_status"=>{let store=context.read()?;let requested=account(a)?;if name=="get_account_status"&&requested.is_none(){return Err(AppError::validation("account_id required"));}let data:Vec<_>=store.accounts.iter().filter(|v|requested.is_none_or(|id|id==v.id)).map(|v|{let capabilities=context.mail.capabilities(v);json!({"id":v.id,"name":v.name,"email":v.email,"provider_id":capabilities.provider_id,"last_sync":v.last_sync,"offline_complete":v.offline_sync_complete,"offline_error":v.offline_sync_error,"capabilities":capabilities,"access":store.settings.mcp_access.label()})}).collect();if name=="get_account_status"&&data.is_empty(){return Err(AppError::missing("Account"));}page(data,a,name)}
       "sync_accounts"=>{let store=context.read()?;let requested=account(a)?;if requested.is_some_and(|id|store.account(id).is_none()){return Err(AppError::missing("Account"));}let results:Vec<_>=store.accounts.iter().filter(|v|requested.is_none_or(|id|id==v.id)).map(|v|match mail.sync_account(v.id){Ok(report)=>json!({"account_id":v.id,"status":"completed","report":report}),Err(e)=>json!({"account_id":v.id,"status":"failed","error":e})}).collect();Ok(output(json!({"items":results})))}
-      "list_folders"=>{let store=context.read()?;let requested=account(a)?;let mut counts=BTreeMap::<(u32,String),(usize,usize)>::new();store.emails.glances(requested,|e|{let n=counts.entry((e.account_id,e.folder.to_owned())).or_default();n.0+=1;if !e.has(mark::READ){n.1+=1;}})?;page(counts.into_iter().map(|((id,name),(count,unread))|json!({"account_id":id,"name":name,"count":count,"unread":unread,"coverage":"local_observed"})).collect(),a,name)}
+      "list_folders"=>{let store=context.read()?;let requested=account(a)?;let mut counts=BTreeMap::<(u32,String),(usize,usize)>::new();store.emails.glances(requested,|e|for folder in e.folders(){let n=counts.entry((e.account_id,folder.to_owned())).or_default();n.0+=1;if !e.has(mark::READ){n.1+=1;}})?;page(counts.into_iter().map(|((id,name),(count,unread))|json!({"account_id":id,"name":name,"count":count,"unread":unread,"coverage":"local_observed"})).collect(),a,name)}
       "list_labels"=>list_labels(context.clone(),a),
       "manage_label"=>manage_label(&context,a),
       "search_contacts"|"list_address_books"|"get_contact"|"find_duplicates"|"create_contact"|"update_contact"|"link_contacts"=>{let v=super::contacts::call(&context,name,a)?;match v.get("rows").and_then(|r|r.as_array()).cloned(){Some(rows)=>page(rows,a,name),None=>Ok(output(v["one"].clone()))}}
@@ -924,8 +924,9 @@ fn search_mail(
     Ok(result)
 }
 fn read_email(mail: &MailService, a: &Value) -> AppResult<Value> {
-    let e = mail.read(number(a, "id")?)?;
+    let mut e = mail.read(number(a, "id")?)?;
     check_email_account(&e, a)?;
+    e.page = None; // a file of this computer, not of the message
     let format = arg(a, "format").unwrap_or("text");
     let mut v = encode(&e)?;
     if format == "headers" || format == "html" {

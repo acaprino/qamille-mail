@@ -4,6 +4,7 @@
 //! a decision that has to change a message owns a row of it (`RuleDecision::undo_id`).
 use super::{
     emails::{Parts, SharedEmail, Unreadable, Which},
+    indexing::VERSION,
     mail_identity::addresses,
     model::{Email, Store},
     pec::{self, PecKind},
@@ -250,8 +251,11 @@ fn left_out(email: &Email) -> bool {
 
 /// Whether the list of the files of a message can be trusted to be whole. `unknown`: the provider listed it
 /// without its structure, or an earlier sync left it undecided for that and none said more since.
-fn files_known(email: &Email, unknown: bool) -> bool {
-    !email.remote_only || !email.attachments.is_empty() || !unknown
+pub(super) fn files_known(email: &Email, unknown: bool) -> bool {
+    let index = &email.search_index;
+    // The index read the original and once left it marked `unknown`. One it set aside unread has no hash.
+    let read = index.version == VERSION && !index.content_hash.is_empty() && index.content_hash == email.remote_content_hash;
+    !email.remote_only || !email.attachments.is_empty() || !unknown || read
 }
 
 /// What the rule at `at` would do to `email`, with the active rules before it deciding first and the number of
@@ -295,12 +299,13 @@ pub fn candidates(store: &Store, rule: &Rule, among: Option<&[u64]>) -> Result<V
     let at = rules.iter().position(|kept| kept.id == rule.id).unwrap_or(rules.len());
     rules.truncate(at);
     rules.push(rule);
+    let asks_files = rules.iter().flat_map(|rule| &rule.conditions).any(|condition| matches!(condition, Condition::Attachment | Condition::AttachmentName { .. }));
     let waiting: HashSet<u64> = store.rule_decisions.iter().filter(|decision| decision.state == DecisionState::Waiting).map(|decision| decision.email_id).collect();
     let mut found: Vec<(i64, Candidate)> = Vec::new();
     let mut look = |email: &SharedEmail| {
         let known = files_known(email, email.attachments_unknown || waiting.contains(&email.id));
         if let Some((effect, by)) = outlook(&rules, at, email, known) {
-            found.push((email.date, Candidate { id: email.id, version: version(email, known), effect, by }));
+            found.push((email.date, Candidate { id: email.id, version: version(email, asks_files.then_some(known)), effect, by }));
         }
     };
     match among {
@@ -315,11 +320,14 @@ pub fn candidates(store: &Store, rule: &Rule, among: Option<&[u64]>) -> Result<V
     Ok(found.into_iter().map(|(_, candidate)| candidate).collect())
 }
 
-fn version(email: &Email, files_known: bool) -> u64 {
+/// `files_known` is `None` when no rule asks for the files: the index may read them between a preview and its answer.
+fn version(email: &Email, files_known: Option<bool>) -> u64 {
     let mut hasher = DefaultHasher::new();
     (&email.folder, &email.from_addr, &email.to, &email.cc, &email.subject, &email.labels, email.read, files_known).hash(&mut hasher);
-    for file in pec::files(email) {
-        file.name.hash(&mut hasher);
+    if files_known.is_some() {
+        for file in pec::files(email) {
+            file.name.hash(&mut hasher);
+        }
     }
     hasher.finish()
 }

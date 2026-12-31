@@ -368,6 +368,73 @@ try {
   });
   console.log('PASS A read mark the backend refuses is taken back, counter included, and reported');
 
+  // A message that cannot be read says so in the reader, keeps its row, and the arrows go on from it.
+  const failReads = (message) => page.evaluate((read_mail) => (window.__previewCommandFail = read_mail ? { read_mail } : {}), message);
+  const OFFLINE = 'connection error: the network is unreachable';
+  const retry = reader.getByRole('button', { name: 'Retry', exact: true });
+  const chosen = /(^|\s)selected(\s|$)/;
+  await ready();
+  const order = (await rows.locator('.mail-subject-text').allInnerTexts()).map((text) => text.trim());
+  const after = order[order.indexOf(subjects.b) + 1];
+  assert.ok(after, 'a message comes after the one that fails');
+  const stillUnread = await inboxCount();
+  await failReads(OFFLINE);
+  await row(subjects.b).locator('[data-mail-open]').click();
+  await expect(reader.getByRole('alert')).toContainText('Connect to read the message');
+  await expect(heading(subjects.b)).toBeVisible();
+  await expect(heading(subjects.a)).toHaveCount(0);
+  await expect(page.locator('.message-body')).toHaveCount(0);
+  await expect(row(subjects.b)).toHaveClass(chosen);
+  await expect(row(subjects.b)).toHaveClass(/unread/);
+  await expect.poll(inboxCount).toBe(stillUnread);
+  const drafts = await calls('create_draft');
+  await page.keyboard.press('r');
+  const reads = await calls('read_mail');
+  await retry.click();
+  await expect.poll(() => calls('read_mail')).toBe(reads + 1);
+  await expect(retry).toBeVisible();
+  assert.equal(await calls('create_draft'), drafts, 'No message is open to reply to');
+  // The button went with the first answer: the focus is on the row, and the arrows start there.
+  await expect(row(subjects.b).locator('[data-mail-open]')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(heading(after)).toBeVisible();
+  await expect(row(after)).toHaveClass(chosen);
+  await failReads(null);
+  await retry.click();
+  await expect(page.locator('.message-body')).toBeVisible();
+  await expect(heading(after)).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  console.log('PASS A message that cannot be read says so, keeps its row, and Retry opens it');
+
+  // In one pane it takes the place of the message too, and the way back leads to its row.
+  await ready();
+  await failReads(OFFLINE);
+  await row(subjects.b).locator('[data-mail-open]').click();
+  await expect(retry).toBeVisible();
+  await page.setViewportSize({ width: 720, height: 850 });
+  await expect(retry).toBeVisible();
+  await reader.getByRole('button', { name: 'Back to messages' }).click();
+  await expect(row(subjects.b).locator('[data-mail-open]')).toBeFocused();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  console.log('PASS The failure of a message fills the only pane of a narrow window');
+
+  // Its words go when the list no longer holds it: a search that leaves it out, or its row sent away.
+  await expect(retry).toBeVisible();
+  await page.getByRole('searchbox', { name: 'Search mail' }).fill(subjects.c);
+  await expect(retry).toHaveCount(0);
+  await ready();
+  await failReads('Synthetic read failure');
+  await row(subjects.b).locator('[data-mail-open]').click();
+  await expect(reader.getByRole('alert')).toContainText('Synthetic read failure');
+  await failReads(null);
+  await row(subjects.b).hover();
+  await row(subjects.b).getByRole('button', { name: /^Mark (message|thread) done/ }).click();
+  await expect(row(subjects.b)).toHaveCount(0);
+  await expect(heading(after)).toBeVisible();
+  await expect(row(after)).toHaveClass(chosen);
+  await expect(retry).toHaveCount(0);
+  console.log('PASS The failure of a message goes with its row, and triage goes on from there');
+
   await ready();
   const untouched = await inboxCount();
   const sent = await calls('mail_action');

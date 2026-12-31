@@ -197,10 +197,10 @@ export function sameFilter(a: ListFilter, b: ListFilter): boolean {
 }
 
 /** The keys a `read_rows` row must always carry, `null` or `false` when unset (see `MailRow`). */
-const flagKeys = ['snoozed_until', 'set_aside', 'reminder_at'] as const;
+const flagKeys = ['snoozed_until', 'set_aside', 'reminder_at', 'sent'] as const;
 
 /**
- * Whether every row carries the three flags that decide membership of Inbox, Tasks and Snoozed.
+ * Whether every row carries the four flags that decide membership of Inbox, Tasks, Snoozed and Sent.
  * The backend serializes an unset `Option` as `null`, never as a missing key, so a row without
  * one means the contract is broken: reading it as "not set" would put a snoozed or set-aside
  * message back in the Inbox. The caller reloads the list instead of patching it.
@@ -237,14 +237,15 @@ export function rowMatches(row: MailRow, filter: ListFilter, now: number): boole
   if (wanted === 'Waiting') return waiting(row) && !hidden;
   if (wanted === 'Snoozed') return snoozed(row, now) && !hidden;
   if (wanted.startsWith('label:')) return row.labels.includes(wanted.slice(6)) && !hidden;
+  if (wanted === 'Sent') return row.sent;
   return folder.toLowerCase() === wanted.toLowerCase();
 }
 
 /** Whether `action` takes a message out of the list `filter` describes, by the rules of `rowMatches`. */
 export function leavesList(action: string, filter: ListFilter): boolean {
   const view: string = filter.folder;
-  if (['archive', 'moveToTrash'].includes(action)) return true;
-  if (action === 'markAsDone') return view !== 'Sent';
+  if (action === 'moveToTrash') return true;
+  if (['archive', 'markAsDone'].includes(action)) return view !== 'Sent';
   // A search keeps its rows whatever their folder or dates become.
   if (filter.search.trim()) return false;
   if (action === 'snooze' || action === 'changeReminder') return view === 'Inbox';

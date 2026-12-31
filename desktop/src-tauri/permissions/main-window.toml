@@ -15,6 +15,7 @@ permissions = [
   "allow-window-snap-button",
   "allow-window-appearance",
   "allow-window-zoom",
+  "allow-window-idle",
   "allow-autostart-status",
   "allow-autostart-set",
   "allow-close-to-tray-get",

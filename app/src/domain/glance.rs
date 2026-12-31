@@ -4,7 +4,7 @@
 use super::{model::Email, rules::Section};
 
 /// What is either true or false of a message, one bit each in `Glance::marks`. The bits are stored:
-/// a new meaning takes a new bit and a new `RULES`.
+/// a new meaning takes a new bit and a new `RULES`, unless no message written before can have it.
 pub mod mark {
     pub const READ: u32 = 1;
     pub const DONE: u32 = 1 << 1;
@@ -31,11 +31,15 @@ pub mod mark {
     pub const RECEIPT: u32 = 1 << 13;
     /// The copy written here when it was sent (`Email::local_sent`).
     pub const LOCAL_SENT: u32 = 1 << 14;
+    /// Listed in Sent, whatever its folder (`Email::is_sent`), unless it is in the Trash or among the spam.
+    pub const SENT: u32 = 1 << 15;
+    /// The page it opens with is known (`Email::page`). It came without new `RULES`: no message had one before.
+    pub const PAGE: u32 = 1 << 16;
 }
 /// The place of the section (`rules::section_of`) in `marks`: its rank, above the bits.
 pub const SECTION: u32 = 24;
 /// The version of what `Glance::of` says. When it changes, the saved ones are made again.
-pub const RULES: u32 = 1;
+pub const RULES: u32 = 2;
 
 /// FNV-1a of a content hash, to compare two of them in 8 bytes. It is saved, so it never changes.
 pub fn digest(text: &str) -> u64 {
@@ -90,6 +94,8 @@ impl<'a> Glance<'a> {
             (CERTIFIED, email.pec.is_some()),
             (RECEIPT, email.pec.as_ref().is_some_and(|pec| pec.kind.is_receipt())),
             (LOCAL_SENT, email.local_sent),
+            (SENT, email.is_sent() && !matches!(email.folder.as_str(), "Trash" | "Spam")),
+            (PAGE, email.page.is_some()),
         ]
         .into_iter()
         .filter(|(_, holds)| *holds)
@@ -145,6 +151,12 @@ impl<'a> Glance<'a> {
     /// Its card in the inbox (`rules::section_of`).
     pub fn section(&self) -> Section {
         Section::ORDER.get((self.marks >> SECTION) as usize).copied().unwrap_or(Section::New)
+    }
+
+    /// The folders that list it: its own, and Sent for a message to oneself.
+    pub fn folders(&self) -> impl Iterator<Item = &'a str> {
+        let sent = self.has(mark::SENT) && !self.folder.eq_ignore_ascii_case("Sent");
+        std::iter::once(self.folder).chain(sent.then_some("Sent"))
     }
 
     /// Neither in the Trash nor among the spam.

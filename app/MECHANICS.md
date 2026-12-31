@@ -101,15 +101,15 @@ weekend 4, inAMonth 5, someday 6, pickDate 7, tonight 8, lastPicked 9, laterThis
 | send | + sending, calendar changes | same |
 Qamille default: triage. **estimated**
 
-## Accounts: Google only
-The person asked to support only Gmail / Google for now, so other providers were removed.
+## Accounts: Gmail and certified mail
+Qamille connects Gmail and certified mail (PEC). The table is about Gmail. For certified mail see `docs/provider/pec.md`.
 | Rule | Value | Source |
 |---|---|---|
 | Incoming | imap.gmail.com:993 (TLS) | Google's published settings |
 | Outgoing | smtp.gmail.com:465 (TLS) | Google's published settings |
 | Sign-in | Google OAuth 2.0 in the browser with PKCE and a local return address. Refresh token in Qamille's credential vault in the data folder (`credentials.json`, encrypted with a key that Windows protects for the user with DPAPI, `credentials.key.dpapi`; an older plain `credentials.key` is wrapped at the first start), never in the mail data file. IMAP and SMTP use XOAUTH2. When Google refuses the refresh token (`invalid_grant`), or a mail server the password, the error keeps the code `sign_in_expired` (`oauth::provider_error`) and a Windows notification asks to sign in again (docs/aspetto-nativo.md, rule 28). Refused credentials are tried again only an hour later, also after a restart and for sending (`refused_sign_in.rs`); a sign-in asked for by hand never waits | SmartMailCore.dll: auth address at file offset 29916400 |
 | Auth address | https://accounts.google.com/o/oauth2/v2/auth | SmartMailCore.dll, same place |
-| Scopes | https://mail.google.com and userinfo.email. The original also asks for calendar, directory.readonly and userinfo.profile, not used here yet | SmartMailCore.dll, file offset 29916032 |
+| Scopes | gmail.modify and userinfo.email for mail, https://mail.google.com only for IMAP, and separate scopes for Calendar and Contacts (`src/infrastructure/oauth.rs`). The original also asks for directory.readonly and userinfo.profile, not used here | SmartMailCore.dll, file offset 29916032 |
 | Token address | https://oauth2.googleapis.com/token | Google's documented address; not found in the original's strings |
 | Client | Qamille's Desktop OAuth client, configured by the developer for the build. A personal project can be entered in Settings → Accounts → Developer settings; the in-app setup guide links to each Google Cloud step. The original's client ID is not reused. See `docs/oauth-google.md` | design choice |
 | Other way in | Google app password, kept as an option | design choice |
@@ -117,8 +117,8 @@ The person asked to support only Gmail / Google for now, so other providers were
 | Archive / Trash folders | asked from Gmail by role (`\All`, `\Trash`), because their names follow the account language | IMAP special-use |
 | Labels to Gmail | copy to the label's folder; off by default | Gmail IMAP behaviour |
 | Auto sync | every 300 s | **estimated** |
-| Calendar | stored on this computer, no Google Calendar sync (it would need OAuth) | limit of this version |
-| Google Meet | opens meet.google.com/new; the link is pasted into the event | limit of this version (the Meet API needs OAuth) |
+| Calendar | stored on this computer, or synchronized with Google Calendar through its API | `src/infrastructure/google_calendar.rs` |
+| Google Meet | asked from Google Calendar together with the event (`conferenceData`) | `src/adapters/mcp/calendar.rs` |
 
 ## Semantic search (local RAG)
 
@@ -154,7 +154,7 @@ from the vendor's own download server (0x1800286c0), a BERT tokenizer with a 30,
 | Privacy | search runs locally. The assistant sends the matched passages to the AI chosen in Settings, unless that is Ollama or built-in rules | design choice |
 
 ## Meeting recording limit
-The recorder captures the default microphone only, not the other participants' sound from the computer.
+The recorder captures the microphone and, on Windows, the computer's sound with the other participants. Both devices are chosen in Settings, or are the default ones. Other systems record the microphone only.
 
 ## Look
 Colours come from the original's `renderer/app-colors.css`: accent `--accentBlue` #157efb (dark #46a2ff), text `--mainText` #141414 (dark #dee3eb), secondary text `--textSecondary` #66707e, sidebar `--sidebarBackground` #282a2e with `--sidebarText` #aeb8c5 in both themes, hover `--gray0` #f5f6f8, red `--red4` #e43535.
@@ -167,7 +167,7 @@ Window layout (sidebar, list, reading pane) is **estimated**: no picture of the 
 | Link to a mailbox | one default per mailbox: Most Recent, No Signature or a chosen one | `RSMSignatureManager` bindings 0x180f26be0, names `boundSignatureIdentifier`, `lastUsedSignatureIdentifier`, `NoSignatureIdentifier` 0x1804bd900; renderer `settingsComposerDefaultSignatures`, `settingsComposerSignaturesMostRecent`, `settingsComposerSignaturesNoSignature` |
 | Default for a new mailbox | Most Recent. With nothing used yet, the newest signature | **estimated** |
 | Changing mailbox in a draft | the draft takes that mailbox's signature | `ChangeSignatureCommandExecutor`, `ComposerMailboxSignatureProvider` in SparkComposer.dll; **inferred** |
-| Reply | your other messages in the conversation are searched; the longest known signature found wins; otherwise the mailbox default | `SignatureForReplyQuery.preferred...` 0x1803c8890; helper 0x1803c93b0 (skips the message itself, keeps the longest match by length). Helper 0x1803c8d20 also looks for a marked signature part in a message; here mail is plain text, so only the text match applies. "Your" messages: filter sub_1803c9a60 was not read, so **inferred**. Only messages sent from this app are known locally, because the Sent folder isn't downloaded |
+| Reply | your other messages in the conversation are searched; the longest known signature found wins; otherwise the mailbox default | `SignatureForReplyQuery.preferred...` 0x1803c8890; helper 0x1803c93b0 (skips the message itself, keeps the longest match by length). Helper 0x1803c8d20 also looks for a marked signature part in a message; here mail is plain text, so only the text match applies. "Your" messages: filter sub_1803c9a60 was not read, so **inferred**. The Sent folder is synchronized, so messages sent from other programs are known too |
 | Message order | message, signature, quote | `DraftFullBodyGeneratorImpl.generate` SparkComposer.dll 0x180065180. Its "Sent with Spark" line is left out |
 | Signature attachments and images | not in this version | SparkComposer.dll has `SignatureAttachmentsHelper` |
 

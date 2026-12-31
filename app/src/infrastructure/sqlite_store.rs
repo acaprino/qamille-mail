@@ -87,7 +87,9 @@ const SCHEMA: &str = include_str!("sqlite_schema.sql");
 ///     read by the identity of each message (`domain::remote_sync`). A Qamille that does not know them
 ///     keeps them, but would go on using IMAP for a mailbox that has left it: such a mailbox needs version 12.
 /// 13 — `outbox.attempt`: when a delivery was handed to the provider, and by which way.
-const SCHEMA_VERSION: u32 = 13;
+/// 14 — the index of the messages listed in Sent, whatever their folder: the messages at a glance and the
+///     conversations are made again by `maintain_conversations`.
+const SCHEMA_VERSION: u32 = 14;
 /// The last shape a Qamille that does not know the conversations can write. Started later it refuses
 /// version 10, but one that is already running would go on writing mail without its conversations.
 const SHARED_VERSION: u32 = 9;
@@ -318,6 +320,9 @@ fn apply_schema(connection: &mut Connection, upgrade: Upgrade) -> AppResult<()> 
         tx.execute_batch(super::conversation_store::SCHEMA).map_err(db)?;
         tx.execute_batch(glance_store::SCHEMA).map_err(db)?;
         glance_store::start(&tx)?;
+        if version.is_some_and(|version| version < 14) {
+            super::conversation_store::begin_all(&tx)?;
+        }
     }
     put_meta(&tx, "schema_version", &target.to_string())?;
     tx.commit().map_err(db)
@@ -1350,7 +1355,7 @@ fn account_from(c: &mut Cur) -> rusqlite::Result<Account> {
     })
 }
 
-/// Scalar columns of an email. Labels, remote locations and attachments live in
+/// Scalar columns of an email. Labels, remote locations, attachments and the page live in
 /// their own tables; the reader-only HTML is deliberately not stored.
 fn email_row(email: &Email) -> AppResult<Vec<Value>> {
     let Email {
@@ -1359,7 +1364,7 @@ fn email_row(email: &Email) -> AppResult<Vec<Value>> {
         remote_global_id, remote_locations: _, from_name, from_addr, to, cc, subject, body,
         body_html: _, remote_only, storage_evicted, date, date_missing, received_at: _, read, starred, pinned,
         done, muted, set_aside, replied, priority_thread, category, labels: _, snoozed_until,
-        reminder_at, due, assigned_to, attachments: _, attachments_unknown: _, classified, returned_at, bulk,
+        reminder_at, due, assigned_to, attachments: _, attachments_unknown: _, page: _, classified, returned_at, bulk,
         auto_submitted, calendar, in_reply_to, reply_to_addresses, pec, references, remote_thread,
         remote_labels, remote_generation,
     } = email;
@@ -1473,6 +1478,7 @@ pub(super) fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
         remote_labels: c.json()?,
         remote_generation: c.get()?,
         attachments_unknown: c.get()?,
+        page: None,
     })
 }
 
@@ -2010,8 +2016,8 @@ fn write_children(
                 .map_err(db)?;
         }
     }
-    let rows = |list: &[Attachment]| list.iter().map(attachment_row).collect::<Vec<_>>();
-    if previous.is_none_or(|old| rows(&old.attachments) != rows(&email.attachments)) {
+    let rows = |email: &Email| email.page.iter().chain(&email.attachments).map(attachment_row).collect::<Vec<_>>();
+    if previous.is_none_or(|old| old.page.is_some() != email.page.is_some() || rows(old) != rows(email)) {
         written = true;
         if existing {
             connection
@@ -2022,12 +2028,10 @@ fn write_children(
         let mut insert = connection
             .prepare_cached("INSERT INTO attachments (email_id, position, id, name, size, mime, path, inline_text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
             .map_err(db)?;
-        for (position, attachment) in email.attachments.iter().enumerate() {
-            let values = attachment_row(attachment);
+        // The files count from 0, and the page is before them.
+        for (position, values) in (-i64::from(email.page.is_some())..).zip(rows(email)) {
             insert
-                .execute(params_from_iter(
-                    [int(id), int(position as i64)].iter().chain(values.iter()),
-                ))
+                .execute(params_from_iter([int(id), int(position)].iter().chain(values.iter())))
                 .map_err(db)?;
         }
     }

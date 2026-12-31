@@ -342,9 +342,10 @@ fn document_preview_service_returns_the_kind_and_bytes_of_previewable_attachment
         attachment(81, "Foto.JPG", "JFIF"),
         attachment(82, "documento senza tipo", "%PDF-1.7"),
         attachment(83, "scansione", "GIF89a"),
+        Attachment { size: 9, ..attachment(84, "lost.pdf", "") },
     ];
     let mail = MailService::new(context(store, Arc::new(TestMail::default())));
-    let previews = DocumentPreviewService::new(mail);
+    let previews = DocumentPreviewService::new(mail.clone());
     assert_eq!(previews.document_source(id, 77, &[]).unwrap(), ("pdf", b"%PDF".to_vec()));
     assert_eq!(previews.document_source(id, 79, &[]).unwrap(), ("docx", b"PK".to_vec()));
     assert_eq!(previews.document_source(id, 81, &[]).unwrap(), ("image", b"JFIF".to_vec()));
@@ -352,7 +353,12 @@ fn document_preview_service_returns_the_kind_and_bytes_of_previewable_attachment
     assert_eq!(previews.document_source(id, 82, &[]).unwrap(), ("pdf", b"%PDF-1.7".to_vec()));
     assert_eq!(previews.document_source(id, 83, &[]).unwrap(), ("image", b"GIF89a".to_vec()));
     assert_eq!(previews.document_source(id, 80, &[]).unwrap_err().code, "preview_unsupported");
-    assert_eq!(previews.document_source(id, 78, &[]).unwrap_err().code, "validation");
+    // A file of 0 bytes says so, whatever its name, and is saved as it is. One whose bytes did not come is refused.
+    assert_eq!(previews.document_source(id, 78, &[]).unwrap_err().code, "empty_file");
+    assert_eq!(mail.attached_text(id, 78, &[]).unwrap_err().code, "empty_file");
+    assert_eq!(previews.file_to_save(id, 78, &[]).unwrap(), ("empty.pdf".to_string(), Vec::new()));
+    assert_eq!(previews.document_source(id, 84, &[]).unwrap_err().code, "validation");
+    assert_eq!(previews.file_to_save(id, 84, &[]).unwrap_err().code, "validation");
     assert_eq!(previews.document_source(id, 99, &[]).unwrap_err().code, "not_found");
     // A PDF is not a message: nothing can be nested inside it.
     assert_eq!(previews.document_source(id, 77, &[0]).unwrap_err().code, "validation");
@@ -2336,6 +2342,29 @@ fn a_file_inside_an_online_forwarded_message_inherits_the_original_bytes() {
     let inner = service.attached_document(id, 505, &[0]).unwrap();
     assert_eq!(inner.name, "inner.pdf");
     assert_eq!(inner.bytes, PDF);
+}
+
+#[test]
+fn an_empty_file_of_an_online_message_says_so_and_is_saved_as_it_is() {
+    use qamille::application::document_preview::DocumentPreviewService;
+    let inner = format!(
+        "From: b@example.com\r\nSubject: Inner\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=in\r\n\r\n{}--in--\r\n",
+        attachment_part("in", "vuoto.pdf", "application/pdf", b"")
+    );
+    let original = format!(
+        "From: a@example.com\r\nSubject: Vuoti\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n{}--b\r\nContent-Type: message/rfc822; name=\"forward.eml\"\r\nContent-Disposition: attachment; filename=\"forward.eml\"\r\n\r\n{inner}\r\n--b--\r\n",
+        attachment_part("b", "vuoto.jpg", "image/jpeg", b"")
+    );
+    let listed = vec![listed_attachment(601, "vuoto.jpg", "image/jpeg", 0), listed_attachment(602, "forward.eml", "message/rfc822", 400)];
+    let (store, id) = online_only_store(true, listed);
+    let mail = MailService::new(online_context(store, OnlineMail::with_original(original.into_bytes())));
+    let previews = DocumentPreviewService::new(mail.clone());
+    for (attachment, path, name) in [(601, &[] as &[u32], "vuoto.jpg"), (602, &[0u32][..], "vuoto.pdf")] {
+        for error in [previews.document_source(id, attachment, path).unwrap_err(), mail.attached_text(id, attachment, path).unwrap_err()] {
+            assert_eq!((error.code, error.message.as_str()), ("empty_file", "The file is empty."), "{name}");
+        }
+        assert_eq!(previews.file_to_save(id, attachment, path).unwrap(), (name.to_string(), Vec::new()));
+    }
 }
 
 #[test]

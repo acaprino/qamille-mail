@@ -101,7 +101,7 @@ flowchart TD
       {
         user: 'Guarda Posta in arrivo',
         see: 'Un solo elenco, dal più recente. Il filtro è su «Tutte»; «Urgenti» dice accanto quanti sono da leggere. Una riga urgente porta il pallino ambra e la parola «Urgente».',
-        shot: 'tutte',
+        shot: 'tutte', recapture: true,
         run: async (page) => {
           await page.getByRole('group', { name: 'Tipo di posta' }).getByRole('button', { name: 'Tutte', exact: true }).waitFor();
         },
@@ -109,7 +109,7 @@ flowchart TD
       {
         user: 'Preme «Notifiche» nel filtro',
         see: 'Restano solo le notifiche, sempre per data. L’intestazione e il filtro non si spostano.',
-        shot: 'notifiche',
+        shot: 'notifiche', recapture: true,
         run: async (page) => {
           await page.getByRole('group', { name: 'Tipo di posta' }).getByRole('button', { name: 'Notifiche', exact: true }).click();
         },
@@ -117,7 +117,7 @@ flowchart TD
       {
         user: 'Preme «Urgenti» nel filtro',
         see: 'Restano solo i messaggi urgenti. Il contatore in alto continua a dire quanti sono da leggere in tutta la Posta in arrivo.',
-        shot: 'urgenti',
+        shot: 'urgenti', recapture: true,
         run: async (page) => {
           await page.getByRole('group', { name: 'Tipo di posta' }).getByRole('button', { name: 'Urgenti', exact: true }).click();
         },
@@ -125,7 +125,7 @@ flowchart TD
       {
         user: 'Torna a «Tutte» e preme «Conversazioni»',
         see: 'Ogni conversazione sta in una riga sola; una riga con risposte ha il pulsante «Conversazione» con il numero totale dei messaggi, che le mostra sotto la riga, nell’elenco. Nei dati d’esempio nessun messaggio ha risposte, quindi l’elenco resta com’era.',
-        shot: 'conversazioni',
+        shot: 'conversazioni', recapture: true,
         run: async (page) => {
           await page.getByRole('group', { name: 'Tipo di posta' }).getByRole('button', { name: 'Tutte', exact: true }).click();
           await page.getByRole('button', { name: 'Conversazioni', exact: true }).click();
@@ -197,6 +197,7 @@ flowchart TD
       '«Copia l’oggetto» e «Copia <indirizzo>» scrivono negli appunti e lo confermano accanto al pulsante.',
       'Le immagini remote aspettano «Carica immagini», che vale per quel messaggio finché resta aperto. Con «Blocca immagini remote» spento si caricano all’apertura. Quelle contenute nel messaggio compaiono al loro posto un momento dopo il testo.',
       'Un messaggio la cui impaginazione bloccherebbe la finestra si legge come testo, sotto la nota «Solo il testo».',
+      'Senza rete un messaggio che non è ancora su questo computer non si può leggere: al suo posto il pannello dice «Connettiti per leggere il messaggio», con «Riprova». La sua riga resta selezionata e non letta, e le frecce ripartono da lì. I messaggi già scaricati, per esempio con «Tieni tutta la posta offline», si aprono con la loro grafica e le immagini che contengono. Un altro errore di lettura si legge nello stesso posto.',
       'A finestra stretta l’elenco e il pannello non stanno affiancati: il messaggio prende tutta la pagina e «Torna ai messaggi» riporta all’elenco.',
     ],
     sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/MessageHtml.tsx', 'desktop/src/App.tsx'],
@@ -230,7 +231,7 @@ flowchart TD
       },
       {
         user: 'Preme «Annulla» nell’avviso',
-        see: 'Il messaggio torna in Posta in arrivo, nella sua sezione.',
+        see: 'Il messaggio torna in Posta in arrivo, al posto della sua data.',
         shot: 'annullato',
         run: async (page) => {
           await page.getByRole('region', { name: 'Azioni recenti sulle email' }).getByRole('button', { name: /^Annulla/ }).click();
@@ -271,25 +272,25 @@ flowchart TD
       },
     ],
     variants: [
-      'Tastiera, con «Scorciatoie a un tasto» attive: `E` archivia il messaggio aperto. In Inviati e in Archivio «Archivia» è spento.',
+      'Tastiera, con «Scorciatoie a un tasto» attive: `E` archivia il messaggio aperto. In Inviati e in Archivio «Archivia» è spento, tranne per un messaggio scritto a sé stessi che è ancora in Posta in arrivo.',
       'In Posta in arrivo «Completa messaggio» e «Fissa messaggio» compaiono al passaggio del puntatore o con il focus da tastiera. La sola selezione lascia libero lo spazio. Su touch restano visibili. Durante la ricerca o la selezione multipla manca «Completa messaggio».',
       'Il tempo per annullare si sceglie in Impostazioni → Generali → «Tempo per annullare».',
-      'Più azioni vicine si impilano, un avviso ciascuna; due o più conferme non riuscite diventano un solo avviso «n azioni non confermate», e «Ignora tutte» le toglie tutte.',
-      'Durante un nuovo tentativo l’avviso indica l’attesa e offre «Rinuncia». Un errore definitivo offre «Ignora l’azione non riuscita». Ignorare l’avviso non ripete l’azione.',
+      'Più azioni vicine si impilano, un avviso ciascuna. Ciò che non è riuscito sta in cima alla pagina, in ogni sezione, finché non si chiude: due o più conferme non riuscite sono un solo avviso «n azioni non confermate», e «Ignora tutte» le toglie tutte.',
+      'Ciò che aspetta la connessione sta anch’esso in cima alla pagina: un solo avviso dice il motivo e i secondi al prossimo tentativo, con «Rinuncia» accanto a ogni azione. Un errore definitivo offre «Ignora l’azione non riuscita». Ignorare l’avviso non ripete l’azione.',
       'Se il messaggio appartiene a una cartella diversa da Posta in arrivo ha in più, in «Altre azioni sul messaggio», la voce «Sposta in Posta in arrivo».',
     ],
-    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/UndoStack.tsx', 'desktop/src/lib/undo-notices.ts', 'desktop/src/App.tsx'],
+    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/UndoStack.tsx', 'desktop/src/components/UnfinishedActions.tsx', 'desktop/src/lib/undo-notices.ts', 'desktop/src/App.tsx'],
   },
   {
     id: 'posta-fissare-non-letto',
     title: 'Fissare un messaggio e segnarlo come non letto',
     category,
     page: 'Posta in arrivo',
-    summary: 'Fissa un messaggio in cima e rimette il pallino del non letto.',
-    goal: 'Il messaggio fissato sale in cima alla lista e mostra la puntina anche a riposo. «Segna il messaggio come non letto» rimette il pallino e il conteggio.',
+    summary: 'Fissa un messaggio, che resta al suo posto con la puntina accesa, e rimette il pallino del non letto.',
+    goal: 'Il messaggio fissato resta al posto della sua data e mostra la puntina anche a riposo; lo ritrovi con il filtro rapido «Fissati» della ricerca. «Segna il messaggio come non letto» rimette il pallino e il conteggio.',
     diagram: `
 flowchart TD
-  A[Riga o messaggio aperto] -->|«Fissa messaggio»| B[Il messaggio risale nella lista]
+  A[Riga o messaggio aperto] -->|«Fissa messaggio»| B[Puntina accesa, stesso posto nella lista]
   B -->|«Rimuovi fissaggio dal messaggio»| A
   A -->|«Altre azioni sul messaggio» → «Segna il messaggio come non letto»| C[Pallino e conteggio tornano]`,
     steps: [
@@ -628,6 +629,7 @@ flowchart TD
     variants: [
       'Testo, immagini e PDF si vedono nel pannello; i documenti di Office passano dai motori ArtCraft; un’email allegata (.eml) si apre come messaggio.',
       'Un allegato troppo grande o di tipo sconosciuto mostra solo i suoi dati e il salvataggio.',
+      'Un allegato vuoto, di 0 byte, dice «Il file è vuoto.» e si salva com’è.',
       'Nell’app, dopo il salvataggio, i comandi disponibili dipendono dal file e dai permessi di apertura.',
     ],
     native: ['Il salvataggio degli allegati richiede l’app installata. L’anteprima mostra il pulsante ma non gestisce `att_save`. Il download di .eml e .mbox è un’operazione diversa.'],
@@ -754,7 +756,7 @@ flowchart TD
     ],
     variants: [
       'Palette dei comandi: «Sincronizza posta» (assente mentre una sincronizzazione è in corso, come è spento il pulsante della barra del titolo).',
-      'Se fallisce: un avviso per ogni errore diverso, la striscia di stato sotto la barra del titolo con «Riprova» e la cronologia per consultare i dettagli disponibili.',
+      'Se fallisce: un solo avviso, con ogni casella e il suo motivo (uno comune a più caselle si legge una volta, dopo i loro indirizzi), la striscia di stato sotto la barra del titolo con «Riprova» e la cronologia per consultare i dettagli disponibili. Quando manca la connessione l’avviso va via da solo dopo dieci secondi; la striscia resta.',
     ],
     sources: ['desktop/src/App.tsx', 'desktop/src/lib/mail-sync.ts', 'desktop/src/components/ActivityCenter.tsx'],
   },

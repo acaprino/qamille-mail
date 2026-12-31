@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { FOLLOW_UP_DAYS } from '../lib/waiting';
 import { WAITING_DAYS, offered, presetName, presetWhen, waitingName, waitingValue, waitingWhen, type SchedulePreset } from '../lib/schedule';
 import { useMedia } from '../ui/AppShell';
 import { messageDate } from '../lib/regional';
 import Kbd from '../ui/Kbd';
+import Note from '../ui/Note';
 import ConnectMailbox, { type ConnectMailboxProps } from './ConnectMailbox';
 import Avatar from '../ui/Avatar';
 import Badge from '../ui/Badge';
@@ -23,14 +24,19 @@ import Recipients, { Address } from './RecipientLine';
 import type { PersonIndex } from '../lib/people';
 import { canArchive, canMakeRule } from '../lib/row-menu';
 import { call, errorText, fullDate } from '../lib/api';
-import { categoryLabel, fixedBackendText, folderLabel, tr } from '../lib/i18n';
+import { repliesOf } from '../lib/groups';
+import { categoryLabel, failureText, fixedBackendText, folderLabel, tr } from '../lib/i18n';
 import { isReceipt } from '../lib/pec';
+import { readFailureText, type ReadFailure } from '../lib/read-failure';
 import { cn } from '../lib/utils';
-import type { Account, Attachment, Email } from '../lib/types';
+import type { Account, Attachment, Email, EmailSummary } from '../lib/types';
 
 export type ReaderProps = {
   singleKeyShortcuts?: boolean;
   email: Email | null;
+  /** The message asked for that could not be read, with its row in the list; `email` is then null. */
+  failure?: { failed: ReadFailure; row: EmailSummary } | null;
+  retry?: (id: number) => void;
   opening: boolean;
   back?: () => void;
   accounts: Account[];
@@ -76,6 +82,8 @@ const noPeople: PersonIndex = new Map();
 export default function Reader({
   singleKeyShortcuts = true,
   email,
+  failure = null,
+  retry = nothing,
   opening,
   back,
   accounts,
@@ -413,21 +421,47 @@ export default function Reader({
     attachmentOpener.current = null;
   }
 
+  const pager = hasPager && (
+    <ToolbarPager
+      position={position}
+      total={total}
+      onPrevious={() => step(-1)}
+      onNext={() => step(1)}
+      previousLabel={tr('Messaggio precedente', 'Previous message')}
+      nextLabel={tr('Messaggio successivo', 'Next message')}
+      previousShortcut="↑"
+      nextShortcut="↓"
+    />
+  );
+  // The same bar with and without a message: the arrows stay where they are.
+  const bar = (toolbar: ReactNode) => (
+    <div className="reader-toolbar">
+      {toolbar}
+    </div>
+  );
+
   return (
     <section
       className={cn('reader', opening && 'opening')}
       aria-label={tr('Pannello di lettura', 'Reading pane')}
       aria-busy={busy || opening}
     >
-      {back && !email && (
-        <Cluster wrap={false}>
+      {!email && (back || (failure && pager)) &&
+        bar(
           <Toolbar aria-label={tr('Navigazione dei messaggi', 'Message navigation')}>
-            <ToolbarButton label={tr('Torna ai messaggi', 'Back to messages')} icon={<Icon name="back" />} keepWord onClick={back}>
-              {tr('Torna ai messaggi', 'Back to messages')}
-            </ToolbarButton>
-          </Toolbar>
-        </Cluster>
-      )}
+            {back && (
+              <ToolbarButton label={tr('Torna ai messaggi', 'Back to messages')} icon={<Icon name="back" />} keepWord onClick={back}>
+                {tr('Torna ai messaggi', 'Back to messages')}
+              </ToolbarButton>
+            )}
+            {failure && (
+              <>
+                <ToolbarSpacer />
+                {pager}
+              </>
+            )}
+          </Toolbar>,
+        )}
       {opening && !email ? (
         // Nothing to keep on screen yet: the first message of a view.
         <Loading label={tr('Apertura del messaggio…', 'Opening message…')}>
@@ -443,7 +477,7 @@ export default function Reader({
         </Loading>
       ) : email ? (
         <>
-          <div className="reader-toolbar">
+          {bar(
             <Toolbar aria-label={tr('Azioni sul messaggio', 'Message actions')} size={folded ? 'sm' : 'md'}>
               {back && <ToolbarButton label={tr('Torna ai messaggi', 'Back to messages')} icon={<Icon name="back" size={16} />} onClick={back} />}
               <ToolbarGroup aria-label={tr('Risposte', 'Replies')}>
@@ -531,20 +565,11 @@ export default function Reader({
               {!tiny && hasPager && (
                 <>
                   {!folded && <ToolbarSeparator />}
-                  <ToolbarPager
-                    position={position}
-                    total={total}
-                    onPrevious={() => step(-1)}
-                    onNext={() => step(1)}
-                    previousLabel={tr('Messaggio precedente', 'Previous message')}
-                    nextLabel={tr('Messaggio successivo', 'Next message')}
-                    previousShortcut="↑"
-                    nextShortcut="↓"
-                  />
+                  {pager}
                 </>
               )}
-            </Toolbar>
-          </div>
+            </Toolbar>,
+          )}
           <div className="reader-scroll" ref={scroller}>
             {outputBusy && (
               <p className="output-status" role="status">
@@ -664,6 +689,8 @@ export default function Reader({
             />
           )}
         </>
+      ) : failure ? (
+        <Unopened {...failure} retry={() => retry(failure.failed.id)} />
       ) : connectMailbox && !accounts.length ? (
         <ConnectMailbox connected={connectMailbox.connected} otherWays={connectMailbox.otherWays} />
       ) : total > 0 ? (
@@ -676,5 +703,30 @@ export default function Reader({
         />
       ) : null}
     </section>
+  );
+}
+
+/** In place of a message that could not be read: what the list knows of it, and why its text is not here. */
+function Unopened({ failed, row, retry }: { failed: ReadFailure; row: EmailSummary; retry: () => void }) {
+  const said = readFailureText(failed, tr, failureText);
+  // The row speaks for its own message; a reply says by itself who wrote it and when.
+  const sender = failed.id === row.id ? row : repliesOf(row).find((reply) => reply.id === failed.id);
+  return (
+    <Column gap="md" pad="lg">
+      <Heading level={2} size="card">{row.subject || tr('(Senza oggetto)', '(No subject)')}</Heading>
+      {sender && (
+        <Text variant="note">
+          {sender.from_name || sender.from_addr || tr('Mittente sconosciuto', 'Unknown sender')}
+          {' · '}{messageDate(sender.date, sender === row && row.date_missing)}
+        </Text>
+      )}
+      <Note
+        tone="error"
+        title={said.title}
+        actions={said.retry && <Button variant="secondary" onClick={retry}>{tr('Riprova', 'Retry')}</Button>}
+      >
+        {said.text}
+      </Note>
+    </Column>
   );
 }

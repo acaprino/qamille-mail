@@ -27,13 +27,28 @@ version. Qamille upgrades the mail archive automatically. You will need the back
 - **Show original** lets you search headers and source and save the original `.eml` file. For certified mail
   (PEC), you can inspect the provider's envelope and the enclosed message separately.
 - Qamille displays unusually complex HTML as plain text when the layout could freeze the window.
+- A message that cannot be opened says so in the reading pane, with **Retry**. Its row stays selected and the
+  arrow keys go on from it.
+- A calendar invitation shows its calendar file once. The original message and forwarded copies keep both parts.
+- Empty attachments can be opened and saved.
+- With **Keep all mail offline**, downloaded messages open with their formatting and the pictures they contain, also
+  without a network. They used to open as plain text. Messages an earlier version downloaded are downloaded once more in
+  the background. Pictures a sender keeps on a website still need the network.
 - Before sending, review a missing subject, a possible missing attachment and any PEC warnings together.
   The attachment reminder recognises more English and Italian phrases. Each prompt appears over its own draft.
+- An empty attached file (0 bytes) is part of that review, because Gmail does not deliver it.
+- When a firewall, a VPN or a missing network blocks the connection to Gmail, your message waits and leaves once by
+  itself when the connection is back. A message an assistant sends waits up to 15 minutes, then asks you to decide.
+- Actions that failed or wait for the network stand at the top of the page and no longer cover buttons or the calendar.
 
 **Search and the assistant**
 
 - See how much of each mailbox you can search by word or by meaning in **Settings → Search**. If your search
   service changes models, you can still search by word while you rebuild the index.
+- Searches by file type, file name or `has:attachment` say how many messages still have attachments to read, instead of
+  leaving them out without a word. **Search server** finds them for the filters Gmail knows.
+- In a large mailbox connected with Google sign-in you can search new mail by its text and files the same day, also
+  while Qamille is still indexing the older mail.
 - The assistant distinguishes matching messages from replies included for context and can cite specific
   passages in meeting transcripts. Images quoted from mail stay as text.
 - Conversation summaries are off by default. You can enable them per account after checking which service
@@ -46,6 +61,32 @@ version. Qamille upgrades the mail archive automatically. You will need the back
   needed while the authorisation remains valid.
 - An explicit return to IMAP or a suspension stays in effect after a restart. Gmail app passwords and
   certified mail (PEC) keep their existing connections.
+- An attached `.eml` arrives whole, with its text, pictures and files inside, also when it has long lines or
+  accented letters. Gmail used to take it apart.
+- A message to your own address is listed in Sent as well as in the Inbox. The first start after this update prepares the
+  mail lists again in the background.
+
+**Google Calendar and Contacts**
+
+- A mailbox that arrives with your Qamille account brings its calendar and contacts too, when its Google sign-in
+  already covers them.
+- When Google's permission expires, the calendar keeps showing the appointments of the last sync, read-only, and
+  tells you to reconnect.
+- Changes to a contact Google already had reach Google again.
+- An invitation you have not accepted shows its answer on events of any length: an hourglass when you have not
+  answered, a question mark for maybe, a cross and a struck title when declined. The word is written where there is
+  room and appears when you hover over the title. Screen readers always read it.
+- The place of an event also shows on all-day and short events when there is room.
+- When Google cannot be reached you see one notice at a time, instead of one each for mail, calendar, contacts and every
+  account. It goes by itself after ten seconds. **Sync failed** and **Retry** stay under the title bar until mail is up to date.
+
+**Everywhere**
+
+- Text uses the Windows interface font instead of Inter. The sidebar and dividers stand out more, secondary text is
+  easier to read and icon lines follow the icon size. The dark theme has new shades of grey.
+- In the Italian interface, errors are no longer shown in English alone.
+- In the address book settings, shared addresses typed right after opening the page are no longer lost.
+- The sign-in card stands at the centre of the window.
 
 ## 0.0.13
 

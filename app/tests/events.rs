@@ -709,7 +709,7 @@ fn scheduler_wake_emits_targeted_email_changed_and_counts() {
     assert!(h.recorder.events().is_empty());
 }
 
-/// Controller contract for Task 2.3's `applyRows`: summary rows with the three
+/// Controller contract for Task 2.3's `applyRows`: summary rows with the four
 /// membership flags as keys even when unset, the inbox date, requested order,
 /// no ghost rows.
 #[test]
@@ -730,7 +730,7 @@ fn read_rows_carries_the_membership_flags_and_omits_unknown_ids() {
         "requested order, one row per id, unknown ids omitted"
     );
     let value = serde_json::to_value(&rows[0]).unwrap();
-    for key in ["snoozed_until", "set_aside", "reminder_at"] {
+    for key in ["snoozed_until", "set_aside", "reminder_at", "sent"] {
         assert!(
             value.get(key).is_some(),
             "{key} must be a key of every row, null when unset: {value}"
@@ -748,10 +748,12 @@ fn read_rows_carries_the_membership_flags_and_omits_unknown_ids() {
             email.snoozed_until = Some(now + 86_400);
             email.set_aside = true;
             email.reminder_at = Some(now + 3_600);
+            email.remote_labels = vec!["INBOX".into(), "SENT".into()];
             Ok(())
         })
         .unwrap();
     let value = serde_json::to_value(&mail.read_rows(vec![first.id]).unwrap()[0]).unwrap();
+    assert_eq!(value["sent"], serde_json::Value::Bool(true));
     assert_eq!(value["snoozed_until"].as_i64(), Some(now + 86_400));
     assert_eq!(value["set_aside"], serde_json::Value::Bool(true));
     assert_eq!(value["reminder_at"].as_i64(), Some(now + 3_600));

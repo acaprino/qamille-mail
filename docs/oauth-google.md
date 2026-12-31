@@ -27,6 +27,11 @@ La sospensione e la scelta esplicita di IMAP impediscono il passaggio automatico
 Solo **Ricollega** su una casella mantenuta esplicitamente su IMAP richiede di nuovo
 `https://mail.google.com/`. Un consenso del calendario o della rubrica non sostituisce quel token.
 
+Una casella che arriva con l'account Qamille porta il solo token della posta. Calendario e rubrica usano il proprio
+token e, se manca, se Google lo rifiuta o se apre meno del necessario, quello della posta, quando apre anche loro:
+un accesso con tutti i permessi vale quindi anche sugli altri computer. Chi non aveva dato quei permessi trova
+**Collega Google Calendar** e il consenso della rubrica come prima.
+
 | Messaggio in Qamille | Causa | Rimedio |
 | --- | --- | --- |
 | «Google non ha dato a Qamille questo permesso su Gmail» | Nella pagina di Google la casella di Gmail non è stata spuntata. | Accedere di nuovo e lasciare spuntata la voce di Gmail. |

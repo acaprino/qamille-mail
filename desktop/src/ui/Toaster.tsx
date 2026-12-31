@@ -1,12 +1,14 @@
 // The app's notices, in Sigrid's column. `notify(message, error, actions)` raises one: a status for outcomes that goes by
 // itself (10 s, and it waits while the pointer or focus is on it), an error that stays until it is closed. A notice may
 // carry up to two actions, buttons inside it: a click runs the action and closes the notice. A notice with the same words
-// and kind as one on screen is not added again. The column holds up to ten,
-// the newest at the bottom; more push the oldest out. The region's name and the words come from Sigrid's words
-// (its Italian and English, in SigridRoot), so `Toaster` takes no labels. Drawn by Sigrid's Toasts (Ark's toast).
+// and kind as one on screen is not added again, nor is one with the topic of a notice on screen (lib/notice-topic.ts): that
+// one goes by itself, even for an error. The column holds up to ten, the newest at the bottom; more push the oldest out. The region's
+// name and the words come from Sigrid's words (its Italian and English, in SigridRoot), so `Toaster` takes no labels.
+// Drawn by Sigrid's Toasts (Ark's toast).
 import { Component, useSyncExternalStore } from 'react';
 import { Toasts, type ToastItem } from '@acaprino/sigrid/components';
 import { tr } from '../lib/i18n';
+import { newNotice, type NoticeTopic } from '../lib/notice-topic';
 
 /** A button in a notice, such as Open after a file was saved. Whatever it does is a convenience. */
 export type NoticeAction = { label: string; run: () => void };
@@ -16,7 +18,9 @@ const STATUS_MS = 10000;
 /** More do not fit beside the message and the close button. */
 const MAX_ACTIONS = 2;
 
-let notices: ToastItem[] = [];
+type Notice = ToastItem & { topic?: NoticeTopic };
+
+let notices: Notice[] = [];
 let counter = 0;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((listener) => listener());
@@ -25,21 +29,24 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
-function dismiss(id: string) {
-  if (!notices.some((notice) => notice.id === id)) return;
-  notices = notices.filter((notice) => notice.id !== id);
+function show(next: Notice[]) {
+  notices = next;
   emit();
 }
 
-export function notify(message: string, error = false, actions: NoticeAction[] = []) {
-  // The same words already on screen say nothing new: a repeated failure must not stack copies over the mail.
-  if (notices.some((notice) => notice.text === message && (notice.kind === 'error') === error)) return;
+function dismiss(id: string) {
+  if (notices.some((notice) => notice.id === id)) show(notices.filter((notice) => notice.id !== id));
+}
+
+export function notify(message: string, error = false, actions: NoticeAction[] = [], topic?: NoticeTopic) {
+  // A repeated failure must not stack copies over the mail.
+  const said = newNotice(notices, message, error, topic);
+  if (!said) return;
   const id = `notice-${++counter}`;
   const shown = actions.slice(0, MAX_ACTIONS);
-  const item: ToastItem = {
+  const item: Notice = {
     id,
-    text: message,
-    ...(error ? { kind: 'error' as const } : {}),
+    ...said,
     ...(shown.length
       ? {
           actions: [
@@ -62,8 +69,7 @@ export function notify(message: string, error = false, actions: NoticeAction[] =
         }
       : {}),
   };
-  notices = [...notices, item];
-  emit();
+  show([...notices, item]);
   // The caller can retire its own status as soon as the user starts the next action.
   return () => dismiss(id);
 }

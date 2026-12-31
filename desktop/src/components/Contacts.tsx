@@ -18,10 +18,12 @@ import { bookLabel, folderLabel, isItalian, tr } from '../lib/i18n';
 import { vcfText } from '../lib/contact-edit';
 import { contactSyncNotice } from '../lib/contact-sync-notice';
 import { signInStopped } from '../lib/google-sign-in';
+import type { NoticeTopic } from '../lib/notice-topic';
 import { bookGroups } from '../lib/account-groups';
 import { useViewSidebar, type SidebarEntry } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { cn } from '../lib/utils';
+import type { NoticeAction } from '../ui/Toaster';
 import {
   emptyContact,
   type Account,
@@ -46,7 +48,7 @@ const BOOK_ICONS: Record<BookView['kind'], string> = { Local: 'device', Google: 
 export type ContactsProps = {
   /** The mailboxes, whose names head their address books in the sidebar. */
   accounts: Account[];
-  notify: (message: string, error?: boolean) => void;
+  notify: (message: string, error?: boolean, actions?: NoticeAction[], topic?: NoticeTopic) => void;
   /** Opens a new message to this address. */
   writeTo: (address: string) => void;
 };
@@ -180,7 +182,7 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
         const notice = contactSyncNotice(report, (id) => bookLabel(bookName(id)));
         // Keep permission feedback on the request itself so it disappears as soon as access is granted.
         if (notice.consentTitle) s.consentTitle = notice.consentTitle;
-        else say(notice.text, notice.error);
+        else notifyRef.current(notice.text, notice.error, [], notice.topic);
       }
       await load();
     } catch (e) {

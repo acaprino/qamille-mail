@@ -3,7 +3,7 @@
 // says that any of it changed.
 import { useEffect, useRef, useState } from 'react';
 import { call, errorText } from '../lib/api';
-import { backendText, tr } from '../lib/i18n';
+import { failureText, tr } from '../lib/i18n';
 import { actionText, conditionsText, draftOf, tallyText, undoText } from '../lib/mail-rules';
 import type { RuleEntry, RuleTally, Workspace } from '../lib/types';
 import Button from '../ui/Button';
@@ -88,10 +88,10 @@ export default function RuleSettings({ workspace, version, notify }: Props) {
         title={`${index + 1}. ${conditionsText(rule, tr)}`}
         description={[actionText(rule.action, tr), workspace.accounts.find(({ id }) => id === rule.account_id)?.email].filter(Boolean).join(' · ')}
         facts={[
-          rule.problem && backendText(rule.problem),
+          rule.problem && failureText(rule.problem),
           rule.arrivals.total && `${tr('Posta arrivata', 'Mail that arrived')}: ${tallyText(rule.arrivals, tr)}`,
           rule.run && `${tr('Posta precedente', 'Earlier mail')}: ${tallyText(rule.run, tr)}`,
-          ...runs.map(({ error: reason }) => reason && backendText(reason)),
+          ...runs.map(({ error: reason }) => reason && failureText(reason)),
         ].flatMap((text) => (text ? [{ text }] : []))}
         contextualActions={false}
         actions={

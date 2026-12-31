@@ -193,7 +193,7 @@ const listRow = (email: Email, searching = false, terms: string[] = []) => ({
   ...(searching ? sampleSnippet(email, terms) : {}),
 });
 // One row as `read_rows` answers it: the summary fields only (never the whole Email) plus the
-// flags that decide Inbox / Tasks / Snoozed, explicit `null` / `false` when unset. `date` is the
+// flags that decide Inbox / Tasks / Snoozed / Sent, explicit `null` / `false` when unset. `date` is the
 // inbox date, like EmailSummary::from. The hook drops keys to play a backend that breaks the
 // contract (see MailRow in types.ts).
 const readRow = (e: Email): MailRow => {
@@ -222,6 +222,7 @@ const readRow = (e: Email): MailRow => {
     snoozed_until: e.snoozed_until ?? null,
     set_aside: !!e.set_aside,
     reminder_at: e.reminder_at ?? null,
+    sent: e.folder === 'Sent',
   };
   for (const key of window.__previewReadRowsOmit ?? []) delete row[key];
   return row as unknown as MailRow;

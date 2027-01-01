@@ -96,8 +96,9 @@ Funzionalità: Filtri avanzati nella posta Sample del 3 novembre 2026
     Allora la ricerca contiene esattamente "proposal" e il pannello si chiude
     E al termine trovo la riga "Q4 proposal"
 
+  # Tre parole nell'oggetto di Design, due nella fattura, una nella proposta più recente.
   Schema dello scenario: FLT-07 Selezionare <ordine> per una ricerca intorno a una data
-    Quando apro i filtri della ricerca "(subject:proposal OR subject:invoice OR subject:review OR subject:design) around:2026-11-01/2d"
+    Quando apro i filtri della ricerca "(subject:proposal OR subject:invoice OR subject:october OR subject:design OR subject:moved OR subject:pm) around:2026-11-01/2d"
     E scelgo "<ordine>" in "Ordina per"
     E applico i filtri
     Allora sopra i risultati l'ordinamento è "<atteso>"

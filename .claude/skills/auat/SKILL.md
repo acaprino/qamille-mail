@@ -3,7 +3,7 @@ name: auat
 description: Select and perform Gherkin acceptance scenarios as a user on the project's remote Windows desktop. Inspect the live UI and document evidence. Also use for playbooks, UI coverage, protocol upgrades and explicitly requested CI checks.
 ---
 
-# AUAT acceptance testing · protocol 1.3.1
+# AUAT acceptance testing · protocol 1.4.0
 
 You execute the scenarios. For an AUAT request, read Gherkin and use the actual application through the remote desktop skill. A scenario needs no JavaScript function, step registration or CI pass. Do not replace a desktop session with a browser preview, replay, script, DOM inspection or internal calls. Keep automated results separate.
 
@@ -19,6 +19,8 @@ Work in the application repository. Read its instructions, `docs/guides/AUAT.md`
 For execution, leave the playbook unchanged. Report any uncovered behavior as a coverage gap and continue with applicable scenarios. Write new Gherkin only when the user asks to extend coverage.
 
 ## 2. Prepare the environment and run each existing scenario
+
+Before starting or using a VM, follow the selection procedure in `windows-vm`. Verify a VM the user named for this run. Otherwise present the compatible options in the harness's single-choice picker and wait for the user, even for one VM. Reuse that choice only within this run. An inventory request alone needs no selection.
 
 Use the project's `windows-vm` skill (`.claude/skills/windows-vm/SKILL.md`) for machine selection, mouse, keyboard, screen capture and cleanup. Keep the desktop exclusive. Never operate the user's own computer as a fallback. Only start a paid VM, install software, use a live service, send data or take an irreversible action with the required authorization. Use isolated synthetic accounts, files and services. Never use production data or real mailboxes.
 

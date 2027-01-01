@@ -4,6 +4,10 @@
 
 L’[agente AUAT](../../.claude/agents/auat.md) legge i Gherkin pertinenti e segue la [skill per il PC remoto](../../.claude/skills/windows-vm/SKILL.md). Scegli i casi dal [playbook](../../qa/auat/playbook/) e dalle [schede originali](../playbook/README.md) in base alla funzione da verificare. Includi i casi `@manual` e le varianti applicabili. Non servono funzioni JavaScript.
 
+Prima di usare una VM, verifica lo stato delle [macchine del progetto](#macchine-del-progetto) con la skill `windows-vm`. Se l’utente ha già indicato una VM per questa esecuzione, verifica che sia utilizzabile e usa quella. Se è inadatta o non verificabile, segnala il blocco senza sostituirla.
+
+Se l’utente non ha indicato la VM, usa il selettore a scelta singola dell’harness. Mostra il provider e lo stato delle sole VM compatibili e verificate. Includi «Annulla» anche se c’è una sola VM. Se manca il selettore, usa un elenco numerato. Se non ci sono VM idonee, segnala il blocco. Attendi la scelta prima di accendere la VM o usare il desktop. Per un avvio a pagamento verifica anche l’autorizzazione alla spesa.
+
 1. Verifica la [macchina abilitata](#macchine-del-progetto), la versione dell’eseguibile e il profilo isolato con sole caselle sintetiche. Apri **Qamille Mail** nella sessione Windows.
 2. Per ogni caso, leggi il contesto e i passi `Dato`. Crea nell’app i dati di prova mancanti e verifica a schermo lo stato richiesto. Per esempio, se il caso richiede di modificare una bozza, prepara una bozza riconoscibile e ritrovala in «Bozze» prima di modificarla.
 3. Esegui i passi `Quando` con mouse e tastiera e verifica ogni `Allora` a schermo. Per [QVI-002 e QVI-003](../../qa/auat/playbook/visualizzazione-posta.feature) usa il rapporto HTML e le varianti di [Elenco e lettore](../playbook/visualizzazione-posta.md#elenco-e-lettore). Ripristina lo stato fra i casi indipendenti.
@@ -17,7 +21,7 @@ L’[agente AUAT](../../.claude/agents/auat.md) legge i Gherkin pertinenti e seg
 
 ## Automazione facoltativa
 
-Il [playbook Gherkin](../../qa/auat/playbook/) affianca le [schede operative](../playbook/README.md). Usa la [mappa UI](../../qa/auat/ui-map.md) per scegliere l'ambiente. Il motore 1.3.1, le definizioni e le prove sono nello stesso checkout.
+Il [playbook Gherkin](../../qa/auat/playbook/) affianca le [schede operative](../playbook/README.md). Usa la [mappa UI](../../qa/auat/ui-map.md) per scegliere l'ambiente. Il motore 1.4.0, le definizioni e le prove sono nello stesso checkout.
 
 ### Anteprima Sample
 

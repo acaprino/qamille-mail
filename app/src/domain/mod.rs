@@ -25,6 +25,7 @@ pub mod gmail_labels;
 pub mod regional;
 pub mod storage;
 pub mod mail_identity;
+pub mod mail_otp;
 pub mod meeting;
 pub mod indexing;
 pub mod embedding;

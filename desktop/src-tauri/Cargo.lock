@@ -3356,6 +3356,7 @@ dependencies = [
  "mail-parser",
  "native-tls",
  "open",
+ "regex",
  "ring",
  "rusqlite",
  "serde",
@@ -3377,7 +3378,6 @@ version = "0.0.15"
 dependencies = [
  "open",
  "qamille",
- "regex",
  "rfd",
  "serde",
  "serde_json",

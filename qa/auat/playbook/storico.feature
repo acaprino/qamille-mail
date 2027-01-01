@@ -9,6 +9,7 @@ Funzionalità: Posta storica · protezione dai tasti involontari e cambio accoun
   Schema dello scenario: OLD-01 Un tasto premuto all'apertura lascia intatta la posta
     Quando premo subito <tasto> senza spostare il focus
     Allora la finestra si chiude senza segnare posta come letta
+    E al termine non trovo la finestra "Molta posta vecchia da leggere"
 
     Esempi:
       | tasto  |
@@ -21,7 +22,9 @@ Funzionalità: Posta storica · protezione dai tasti involontari e cambio accoun
     Allora la prima richiesta rimane bloccata sui 101 messaggi
     Quando la prima operazione termina
     Allora posso lasciare invariati i 222 messaggi personali senza una seconda operazione
+    E al termine non trovo la finestra "Molta posta vecchia da leggere"
 
   Scenario: OLD-03 Liberare la coda dopo un errore della prima casella
     Quando la prima operazione fallisce mentre la seconda è in coda
     Allora leggo il motivo e posso lasciare invariati i 222 messaggi personali
+    E al termine non trovo la finestra "Molta posta vecchia da leggere"

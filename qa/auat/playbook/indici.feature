@@ -7,6 +7,7 @@ Funzionalità: Ricerca · avanzamento per parola e per significato nelle due cas
     Quando apro Ricerca nelle impostazioni
     Allora vedo per parola "<lavoro>" e "<casa>" con <parola> barre
     E vedo per significato "<sem_lavoro>" e "<sem_casa>" con <semantica> barre
+    E al termine trovo il testo "Indice per significato · <sem_lavoro>"
 
     Esempi:
       | stato             | lavoro             | casa               | parola | sem_lavoro         | sem_casa           | semantica |

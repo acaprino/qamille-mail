@@ -27,22 +27,6 @@ async function outcome(page, id, index, before) {
       await target.waitFor();
       break;
     }
-    case 'posta-viste':
-      await page.getByRole('button', { name: 'Conversazioni', exact: true, pressed: true }).waitFor();
-      break;
-    case 'rubrica-sfogliare':
-      await page.locator('[data-slot=sidebar]').getByRole('button', { name: 'Locale', exact: true })
-        .and(page.locator('[aria-current],[data-active],[data-state=active]')).waitFor();
-      break;
-    case 'riunioni-leggere':
-      await page.getByText(/2 risultati per «pricing»/).first().waitFor();
-      break;
-    case 'impostazioni-colori':
-      await page.locator('html[data-density=large]').waitFor();
-      break;
-    case 'impostazioni-calcolo':
-      await page.getByRole('heading', { name: 'Prima di collegarti' }).waitFor();
-      break;
     case 'impostazioni-rubrica':
       await page.waitForFunction(old => {
         const labels = [...document.querySelectorAll('button[aria-label^="Sposta giù:"]')].map(b => b.ariaLabel);
@@ -80,7 +64,7 @@ export default function recipeSteps(Stop) {
         try {
           await step.run(page);
           await finish(page, step.keepPointer, 0);
-          if (step.shot === 'completato') await row(page, 'Q4 proposal').waitFor({ state: 'hidden' });
+          if (flow.id === 'posta-completare-archiviare' && step.shot === 'completato') await row(page, 'Q4 proposal').waitFor({ state: 'hidden' });
           if (flow.id === 'finestra-aspetto-scuro' || index === flow.steps.length - 1) {
             await outcome(page, flow.id, index, before);
           }
@@ -91,13 +75,8 @@ export default function recipeSteps(Stop) {
           throw new Stop((error.name === 'TimeoutError' ? 'RECIPE_TIMEOUT_' : 'RECIPE_FAILED_') + (index + 1));
         }
       }
-    }],
-    ['supero i controlli Playwright del percorso senza errori della pagina', async ({ page }) => {
-      const { completed, flow } = runs.get(page);
-      if (!completed || completed !== flow.steps.length || !await page.locator('body').isVisible()) {
-        throw new Stop('INCOMPLETE_RECIPE');
-      }
-      return { checkpoints: completed };
+      if (!run.completed || run.completed !== flow.steps.length) throw new Stop('INCOMPLETE_RECIPE');
+      return { checkpoints: run.completed };
     }],
   ];
 }

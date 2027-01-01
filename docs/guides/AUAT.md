@@ -22,10 +22,10 @@ Scarica `auat-report` dal workflow manuale. Apri `copertura.md` per i conteggi d
 | File | Cosa puoi controllare |
 | --- | --- |
 | `scenari.csv` | ID, unità, riga, collegamento ad AUAT e casi superati in questa esecuzione. Per distinguere fallimenti, blocchi e casi esclusi consulta `index.html`. |
-| `controlli.csv` | Dichiarazioni di componenti, controlli, menu e condizioni di tastiera nel codice. Ogni riga rimanda al file, ai casi dell’area, a quelli del comando specifico e alle eventuali citazioni tra caporali. |
+| `controlli.csv` | Dichiarazioni di componenti, controlli, menu e condizioni di tastiera nel codice. Ogni riga rimanda al file, ai casi dell’area, a quelli del comando specifico e alle eventuali citazioni tra virgolette. |
 | `senza-riferimenti.csv` | Controlli senza un caso puntuale, una citazione esplicita o un evento con etichetta univoca, anche quando il componente ha casi associati. |
 
-Le colonne degli eventi indicano il primo passo di ogni caso riuscito in cui compare l’etichetta statica. Per `GUI` il passo 0 è la schermata iniziale e gli altri numeri seguono la ricetta. Le altre unità usano la numerazione Gherkin. L'osservazione usa l'albero accessibile. Gli eventi rilevati sono clic, input, cambio e menu contestuale. Le tracce salvano riferimenti numerici e conteggi, senza valori digitati. L’esito riguarda soltanto le asserzioni eseguite.
+Le colonne degli eventi indicano il primo passo di ogni caso riuscito in cui compare l’etichetta statica. Per `GUI` il passo 0 è la schermata iniziale e gli altri numeri seguono la ricetta. Le altre unità usano la numerazione Gherkin. L'osservazione usa l'albero accessibile. Gli eventi rilevati sono clic, input, cambio e menu contestuale. Le tracce salvano riferimenti numerici e conteggi, senza valori digitati. L’esito riguarda soltanto le asserzioni eseguite. Nei nuovi casi il passo «al termine» controlla la visibilità dell’elemento indicato. Lo stesso controllo deve respingere l’attesa opposta con il codice `FINAL_VISIBILITY_MISMATCH`. Questa controprova riguarda lo stato osservato a fine percorso.
 
 **Limiti del censimento.** Un controllo generato può avere più istanze, un'etichetta può ricorrere in schermate diverse e una condizione può gestire più tasti. I nomi dinamici e i componenti interni alle dipendenze possono sfuggire all’abbinamento. Una citazione o un'etichetta uguale non dimostra l'effetto sul singolo comando. Per verificare una riga, apri il file alla posizione indicata e confronta l’azione con il risultato atteso del caso.
 

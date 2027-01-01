@@ -32,4 +32,4 @@ Revisione del prodotto `2cce3878`. [App](../../desktop/src/App.tsx) e [Impostazi
 | `/reminder.html` | Secondo promemoria visibile | Il primo clic è protetto per 600 ms. L'errore resta per 6 s. Il tempo è simulato. |
 | `/admin/index.html` | Campo chiave visibile e pannello nascosto | La sezione corrente cambia dopo il caricamento. Una risposta tardiva deve lasciare la sessione chiusa. |
 
-Il flusso è per desktop Windows. I gesti di una finestra stretta non simulano un telefono. La conferma di un effetto esterno richiede il relativo test nativo. Per i dettagli delle frasi vedi [ricette](parts/recipes.mjs), [posta](parts/mail.mjs), [tastiera](parts/keys.mjs), [promemoria](parts/reminder.mjs) e [amministrazione](parts/admin.mjs).
+Il flusso è per desktop Windows. I gesti di una finestra stretta non simulano un telefono. La conferma di un effetto esterno richiede il relativo test nativo. Per i dettagli delle frasi vedi [ricette](parts/recipes.mjs), [posta](parts/mail.mjs), [tastiera](parts/keys.mjs), [promemoria](parts/reminder.mjs), [amministrazione](parts/admin.mjs) e [riscontri finali](parts/outcomes.mjs).

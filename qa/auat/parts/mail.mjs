@@ -8,6 +8,7 @@ const fail = (page, command) => page.evaluate(([name, message]) => {
 const calls = (page, cmd) => page.evaluate(name => window.__previewCalls.filter(c => c === name).length, cmd);
 const sidebar = page => page.locator('[data-slot=sidebar]');
 const section = (page, name) => button(sidebar(page), name).click();
+const ruleError = page => page.locator('[data-slot=note]').filter({ hasText: refused });
 const rules = page => page.getByRole('list', { name: 'Regole', exact: true });
 const menu = (page, index) => button(page, 'Azioni per la regola ' + index).click();
 const item = (page, name) => page.getByRole('menuitem', { name, exact: true });
@@ -89,8 +90,11 @@ export default function mailSteps(Stop) {
       await order(page, 'Beta', 'Alfa');
       for (const [index, name] of [[1, 'Sposta su'], [2, 'Sposta giù']]) {
         await menu(page, index);
-        if (!await item(page, name).isDisabled()) throw new Stop('RULE_BOUNDARY');
-        await page.keyboard.press('Escape');
+        const option = item(page, name);
+        await option.waitFor();
+        if (!await option.isDisabled()) throw new Stop('RULE_BOUNDARY');
+        await page.getByRole('menu', { name: 'Azioni per la regola ' + index }).press('Escape');
+        await option.waitFor({ state: 'hidden' });
       }
     }],
     ['sposto Alfa sopra Beta', ({ page }) => move(page, false)],
@@ -100,14 +104,14 @@ export default function mailSteps(Stop) {
       await move(page, true);
     }],
     ['leggo il rifiuto e Alfa precede ancora Beta', async ({ page }) => {
-      await page.getByText(refused, { exact: true }).first().waitFor();
+      await ruleError(page).waitFor();
       await order(page, 'Alfa', 'Beta');
       await fail(page, null);
     }],
     ['riprovo lo stesso riordino', ({ page }) => move(page, true)],
     ['Beta precede Alfa e il rifiuto scompare', async ({ page }) => {
       await order(page, 'Beta', 'Alfa');
-      await page.getByText(refused).waitFor({ state: 'hidden' });
+      await ruleError(page).waitFor({ state: 'hidden' });
     }],
     ['chiedo di eliminare Alfa e annullo', ({ page }) => remove(page, false)],
     ['entrambe le regole restano senza richieste di cancellazione', async ({ page }) => {

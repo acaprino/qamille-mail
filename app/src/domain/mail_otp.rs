@@ -5,17 +5,17 @@ use std::sync::LazyLock;
 
 const LABEL: &str = concat!(
     r"(?i:\b(?:otp(?:[ -]code)?|",
-    r"(?:one[ -]time(?:\s+(?:security|verification))?|verification|security|confirmation|authentication|password\s+reset|2fa|mfa|sign[ -]?in|log[ -]?in)\s+(?:code|password|passcode|pin)|",
-    r"codice\s+(?:otp|monouso|(?:di|per (?:l['’])?)\s*(?:verifica|sicurezza|conferma|autenticazione|accesso|recupero della password)))\b)",
+    r"(?:one[ -]time(?:\s+(?:security|verification))?|verification|security|confirmation|authentication|password\s+reset|2fa|mfa|two[ -]factor(?:\s+authentication)?|sign[ -]?in|log[ -]?in)\s+(?:code|password|passcode|pin)|",
+    r"codice\s+(?:otp|2fa|mfa|monouso|(?:di|per (?:l['’])?)\s*(?:verifica|sicurezza|conferma|autenticazione|accesso|recupero della password)))\b)",
 );
 // Match complete tokens before validating their shape. The spaced forms precede
 // the single token, so the first group of a displayed number isn't copied alone.
 const CODE: &str = concat!(
-    r"\b([0-9]{4}\p{Zs}[0-9]{4}|[0-9]{3}\p{Zs}[0-9]{3}|",
-    r"[0-9]{2}(?:\p{Zs}[0-9]{2}){1,3}|[0-9](?:\p{Zs}[0-9]){3,7}|",
-    r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*)\b",
+    r"(?P<value>\b(?:[0-9]{4}\p{Zs}[0-9]{4}|[0-9]{3}\p{Zs}[0-9]{3}|",
+    r"[0-9]{2}(?:\p{Zs}[0-9]{2}){1,3}|[0-9](?:\p{Zs}[0-9]){3,7})\b|",
+    r"[\p{L}\p{M}\p{N}\p{S}_!*%&?-][\p{L}\p{M}\p{N}\p{S}_!*%&?@#-]*)",
 );
-const ENTER: &str = r"(?i:\b(?:enter|type|use|inserisci|digita|usa)\s+)";
+const ENTER: &str = r"(?i:\b(?P<cue>enter|type|use|inserisci|digita|usa)\s+)";
 const PURPOSE: &str = concat!(
     r"(?i:\b(?:(?:sign|log)\s+in|reset\s+(?:your|the)\s+password|",
     r"(?:verify|confirm)\s+(?:your|this)\s+(?:identity|email(?:\s+address)?)|",
@@ -30,11 +30,14 @@ static AFTER_LABEL: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i:(?:\s+for\s+(?:your|the)\s+(?:(?:first|second|new|other)\s+)?(?:device|browser|tab|session)\b|",
         r"\s+per\s+(?:il|la)\s+(?:(?:primo|secondo|prima|seconda|altro|altra)\s+)?(?:dispositivo|browser|scheda|sessione)\b)?)",
     );
-    Regex::new(&format!(r"{LABEL}{qualifier}(?i:\s*(?:(?:is|è)\b\s*)?[:–—-]?\s*){CODE}"))
+    // A value explicitly assigned to a label can also be a word. Merely
+    // following the label (as in "verification code expired") is weaker.
+    let separator = r"(?i:(?P<cue>\s+(?:is|è)\b\s*[:–—]?|\s*[:–—]|\s*\n)|\s*-?)\s*";
+    Regex::new(&format!(r"{LABEL}{qualifier}{separator}{CODE}"))
         .expect("OTP after its label")
 });
 static BEFORE_LABEL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"{CODE}(?i:\s*(?:[:–—-]\s*)?(?:(?:is|as|è)\s+)?(?:your(?:\s+[\p{{L}}0-9.-]+){{0,2}}\s+|il\s+(?:tuo\s+|suo\s+)?)?){LABEL}"))
+    Regex::new(&format!(r"{CODE}(?i:(?:\s*[:–—-]\s*|\s+)(?:(?P<cue>is|as|è)\s+)?(?:your(?:\s+[\p{{L}}0-9.-]+){{0,2}}\s+|il\s+(?:tuo\s+|suo\s+)?)?){LABEL}"))
         .expect("OTP before its label")
 });
 static CODE_LINE: LazyLock<Regex> = LazyLock::new(|| {
@@ -77,6 +80,18 @@ static GOOGLE_LABEL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i:\b(?:google(?:'s)?\s+verification\s+code|codice\s+di\s+verifica\s+google)\b)")
         .expect("Google's verification code")
 });
+// "Here is your verification code" introduces a value, and "your code is
+// expired" only reports its status. Neither supplies a value of its own.
+static PROSE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^(?:here|this|that|it|below|the|your|hello|thanks|otp|2fa|mfa|",
+        r"expired|invalid|valid|disabled|unavailable|pending|sent|missing|",
+        r"ecco|quest[oa]|ciao|grazie|scadut[oa]|errat[oa]|valid[oa]|disabilitat[oa]|inviat[oa]|mancante)$",
+    )).expect("words around a code")
+});
+static UUID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$").expect("request ID")
+});
 
 pub fn is_reply_or_forward(subject: &str) -> bool {
     subject.split_once(':').is_some_and(|(prefix, _)| {
@@ -85,9 +100,9 @@ pub fn is_reply_or_forward(subject: &str) -> bool {
     })
 }
 
-/// Remove display separators from numeric codes. In mixed codes the case and
-/// separators are significant. Google displays a `G-` before its six digits.
-fn normalize(token: &str, google: bool) -> Option<String> {
+/// A clear instruction identifies the value independently of its alphabet.
+/// For a loose match, keep requiring the shape of a conventional code.
+fn normalize(token: &str, google: bool, explicit: bool) -> Option<String> {
     if google && let Some(digits) = token.strip_prefix("G-")
         && digits.len() == 6
         && digits.bytes().all(|byte| byte.is_ascii_digit())
@@ -97,9 +112,15 @@ fn normalize(token: &str, google: bool) -> Option<String> {
 
     let groups: Vec<_> = token.split(|ch: char| ch == '-' || ch.is_whitespace()).collect();
     let digits = token.bytes().filter(u8::is_ascii_digit).count();
-    if groups.iter().all(|group| group.bytes().all(|byte| byte.is_ascii_digit())) {
-        return ((4..=8).contains(&digits) && groups.iter().all(|group| group.len() == groups[0].len()))
+    if groups.iter().all(|group| !group.is_empty() && group.bytes().all(|byte| byte.is_ascii_digit())) {
+        // Strip numeric display separators only for equal-sized groups. Dates
+        // and phone numbers must not become codes.
+        return ((explicit || (4..=8).contains(&digits)) && groups.iter().all(|group| group.len() == groups[0].len()))
             .then(|| groups.concat());
+    }
+    if explicit {
+        return (token.chars().any(char::is_alphanumeric) && !PROSE.is_match(token) && !UUID.is_match(token))
+            .then(|| token.to_owned());
     }
     let letters = token.bytes().filter(u8::is_ascii_alphabetic).count();
     (digits > 0 && letters > 0 && (4..=12).contains(&(digits + letters))).then(|| token.to_owned())
@@ -109,7 +130,7 @@ fn normalize(token: &str, google: bool) -> Option<String> {
 fn attached(mut chars: impl Iterator<Item = char>) -> bool {
     match chars.next() {
         Some('@' | '/' | '_' | '#') => true,
-        Some('.' | '-' | ',' | ':') => chars.next().is_some_and(|ch| ch.is_ascii_alphanumeric()),
+        Some('.' | '-' | ',' | ':') => chars.next().is_some_and(|ch| ch.is_alphanumeric() || ch == '/'),
         _ => false,
     }
 }
@@ -155,13 +176,21 @@ pub fn find(subject: &str, body: &str) -> Option<String> {
             (&*VERIFY_THEN_ENTER, false),
         ] {
             for matched in pattern.captures_iter(text) {
-                let Some(token) = matched.get(1) else { continue };
+                let Some(token) = matched.name("value") else { continue };
                 if (code_first && attached(text[..token.start()].chars().rev()))
                     || attached(text[token.end()..].chars())
                 {
                     continue;
                 }
-                if let Some(code) = normalize(token.as_str(), google) && !record(code) {
+                // In "is in the app" the first word of the sentence is not
+                // a value. A line/sentence end or a following instruction
+                // ("enter … to sign in") also delimits a plain word.
+                let rest = text[token.end()..].trim_start_matches([' ', '\t', '\r']);
+                let delimited = matched.get(0).is_some_and(|m| m.end() > token.end())
+                    || rest.is_empty() || rest.starts_with(['\n', '.', ',', ';']);
+                let explicit = matched.name("cue").is_some()
+                    && (delimited || token.as_str().chars().skip(1).any(char::is_uppercase));
+                if let Some(code) = normalize(token.as_str(), google, explicit) && !record(code) {
                     return None;
                 }
             }
@@ -169,11 +198,14 @@ pub fn find(subject: &str, body: &str) -> Option<String> {
     }
     let introduced = STANDALONE_INTRO.is_match(&body)
         && (VERIFICATION_MESSAGE.is_match(subject) || VERIFICATION_MESSAGE.is_match(&body));
-    if LABEL_ONLY.is_match(subject) || introduced {
+    let labeled = LABEL_ONLY.is_match(subject);
+    if labeled || introduced {
+        let only_value = body.trim();
         for line in body.lines() {
-            if let Some(code) = CODE_LINE.captures(line.trim())
-                .and_then(|matched| matched.get(1))
-                .and_then(|token| normalize(token.as_str(), google))
+            let value = line.trim();
+            let isolated = labeled && (value == only_value || value.chars().all(char::is_uppercase));
+            if CODE_LINE.is_match(value)
+                && let Some(code) = normalize(value, google, isolated)
                 && !record(code)
             {
                 return None;

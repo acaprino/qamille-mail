@@ -1,4 +1,30 @@
-use qamille::domain::mail_otp::find;
+use qamille::domain::{mail_otp::find, message::Message};
+
+#[test]
+fn copy_the_value_from_an_html_only_two_factor_message() {
+    // Synthetic version of the Porkbun layout. The adjacent HTML elements
+    // supply the only breaks between the label, value and validity period.
+    let raw = include_bytes!("messages/two-factor.eml");
+    let email = Message::parse(raw).unwrap().email(1, 1);
+    assert_eq!(find(&email.subject, &email.body).as_deref(), Some("QWXJTRNBZY"));
+}
+
+#[test]
+fn an_explicit_label_identifies_the_value_independently_of_its_alphabet() {
+    for code in [
+        "QWXJTRNBZY", "qwxjtrnbzy", "QwXjtRnbZy", "oak-fern", "Ab_cD", "aB+z!k",
+        "LungoCodiceDiProva", "A7*Wq&9", "x@B#4", "葡萄桔子", "0000456789", "007",
+    ] {
+        for body in [
+            format!("Hello,\nYour 2FA code is:\n\n{code}\nSent at 14:10 UTC. Valid until 14:15 UTC."),
+            format!("Il tuo codice di verifica è {code}. Scade fra 5 minuti."),
+            format!("{code} is your verification code."),
+            format!("Enter {code} to sign in."),
+        ] {
+            assert_eq!(find("Account", &body).as_deref(), Some(code), "{body:?}");
+        }
+    }
+}
 
 #[test]
 fn mailbox_examples_offer_only_the_expected_copy_action() {
@@ -27,6 +53,12 @@ fn reads_codes_in_subjects_and_decoded_bodies() {
     for (subject, body, expected) in [
         ("Your verification code is: 012345", "", "012345"),
         ("OTP:012345", "", "012345"),
+        ("OTP: ABCDEF", "", "ABCDEF"),
+        ("OTP: 123456789", "", "123456789"),
+        ("2FA Code", "Hello\n\nQWXJTRNBZY\n\nThanks", "QWXJTRNBZY"),
+        ("2FA Code", "here is your verification code:\nqwxjtrnbzy", "qwxjtrnbzy"),
+        ("Codice 2FA", "nuvola", "nuvola"),
+        ("Two-factor authentication code", "QWXJTRNBZY", "QWXJTRNBZY"),
         ("Conferma l'accesso", "Il tuo codice di verifica è\n123 456", "123456"),
         ("Sign in", "123-456 is your one-time password.", "123456"),
         ("002315 is your Facebook confirmation code", "", "002315"),
@@ -41,17 +73,31 @@ fn reads_codes_in_subjects_and_decoded_bodies() {
 }
 
 #[test]
-fn rejects_unrelated_ambiguous_and_quoted_numbers() {
+fn rejects_unrelated_ambiguous_and_quoted_values() {
     for (subject, body) in [
         ("Order #123456", "Invoice number 234567."),
         ("Your verification code", "The code expires in 10 minutes. Order 123456."),
         ("Security code", "The security code expires at 12:45."),
-        ("OTP: 123456789", ""),
+        ("OTP report", "Request number 123456789"),
         ("OTP: 123456-3210", ""),
         ("OTP: 2026-12-09", ""),
         ("Case #ABC-123456 is your verification code", ""),
         ("OTP: 123456@example.test", ""),
-        ("OTP: ABCDEF", ""),
+        ("Order", "QWXJTRNBZY"),
+        ("Your 2FA code", "Your 2FA code is expired."),
+        ("Your 2FA code", "Your 2FA code is in the app."),
+        ("Your 2FA code", "Your 2FA code is 5 minutes old."),
+        ("Your 2FA code", "Your 2FA code is unavailable"),
+        ("Your 2FA code", "Here is your verification code:"),
+        ("Your 2FA code", "Your 2FA code is https://example.test/secret"),
+        ("Your 2FA code", "Your 2FA code is QWXJTRNBZY@example.test"),
+        ("2FA Code", "Your 2FA code is:\nQWXJTRNBZY\nDFHGKLMNPQ"),
+        ("2FA Code: QWXJTRNBZY", "Your 2FA code is qwxjtrnbzy"),
+        ("2FA Code: QWXJTRNBZY", "Your 2FA code is 010274"),
+        ("2FA Code", "> Your 2FA code is:\n> QWXJTRNBZY"),
+        ("Re: 2FA Code", "Your 2FA code is QWXJTRNBZY"),
+        ("Discount", "Your one-time code is FREEDELIVERY."),
+        ("Training", "Example verification code: QWXJTRNBZY"),
         ("OTP: 123456", "Your verification code is 654321."),
         ("Sign in", "OTP: 123456\nOTP: 654321"),
         ("Re: OTP: 123456", ""),

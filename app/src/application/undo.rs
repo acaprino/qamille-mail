@@ -350,12 +350,14 @@ impl UndoService {
     fn notify(&self) {
         raise(&self.waker);
     }
-    pub fn queue_mail(
-        &self,
-        email_id: u64,
-        action: String,
-        mut value: Option<String>,
-    ) -> AppResult<UndoAction> {
+    pub fn queue_mail(&self, email_id: u64, action: String, value: Option<String>) -> AppResult<UndoAction> {
+        Ok(self.queue_together(&[email_id], action, value)?.remove(0))
+    }
+    /// One command on one or more messages: one change of the queue and one undo window for all of them, so that what
+    /// was asked at once can be taken back at once ([`undo_together`](Self::undo_together)). They share `created_at_ms`:
+    /// by it the page knows them for one command (`latestUndo`). A message that is gone meanwhile keeps no other out;
+    /// when none can be queued the answer is why.
+    pub fn queue_together(&self, email_ids: &[u64], action: String, mut value: Option<String>) -> AppResult<Vec<UndoAction>> {
         // Resolve relative dates once; a preview or a restart must not move "Tomorrow".
         if matches!(action.as_str(), "snooze" | "changeReminder" | "setDue") {
             let store = self.context.read_shared()?;
@@ -370,11 +372,8 @@ impl UndoService {
                     .to_rfc3339(),
             );
         }
-        self.queue(UndoOperation::Mail {
-            email_id,
-            action,
-            value,
-        }, true)
+        let on = |&email_id: &u64| UndoOperation::Mail { email_id, action: action.clone(), value: value.clone() };
+        self.queue_all(email_ids.iter().map(on).collect(), true)
     }
     /// Opening a message marks it read at once: the mark goes through the queue, with no undo window
     /// (nobody asked for it, so there is nothing to undo). It never talks to the provider here: a call
@@ -438,107 +437,144 @@ impl UndoService {
         self.queue(operation, true)
     }
     fn queue(&self, operation: UndoOperation, undoable: bool) -> AppResult<UndoAction> {
+        Ok(self.queue_all(vec![operation], undoable)?.remove(0))
+    }
+    /// Every operation in one change, from one moment. One that is refused keeps no other out: the first refusal is the
+    /// answer only when nothing was queued.
+    fn queue_all(&self, operations: Vec<UndoOperation>, undoable: bool) -> AppResult<Vec<UndoAction>> {
         // Queuing changes the queue only, never a message: no copy of the mailbox.
-        let pending = self.context.update_with_events(|store| {
-            let mut ruled = false;
-            let subject = match &operation {
-                UndoOperation::Mail {
-                    email_id,
-                    action,
-                    value,
-                } => {
-                    // The message as the user sees it (its pending actions
-                    // applied), the only one the validation needs.
-                    let mut view = project_message(store, *email_id);
-                    let regional = self.context.clock.regional(&store.settings);
-                    actions::apply_at(&mut view, *email_id, action, value.as_deref(),
-                        self.context.clock.now(), &regional.time_zone, &regional.locale)
-                        .map_err(AppError::validation)?;
-                    let subject = view.email(*email_id)
-                        .ok_or_else(|| AppError::missing("Message"))?
-                        .subject
-                        .clone();
-                    ruled = message_rule::give_way(store, *email_id, action, value.as_deref(), self.context.clock.now_ms());
-                    subject
-                }
-                _ => {
-                    let id = operation.draft_id().unwrap();
-                    if store.undo_actions.iter().any(|a| {
-                        a.status != UndoStatus::Failed && a.operation.draft_id() == Some(id)
-                    }) {
-                        return Err(AppError::validation(
-                            "This draft already has a pending action. Undo it first.",
-                        ));
-                    }
-                    if super::mcp_outbox::active_delivery(store, id) {
-                        return Err(super::mcp_outbox::held_by_delivery(store, id));
-                    }
-                    let draft = store.drafts.iter().find(|d| d.id == id)
-                        .ok_or_else(|| AppError::missing("Draft"))?;
-                    if Some(draft.updated) != operation.draft_revision() {
-                        return Err(AppError::new("revision_conflict", "This draft changed. Reopen it before confirming."));
-                    }
-                    draft.subject.clone()
-                }
-            };
+        let queued = self.context.update_with_events(|store| {
             let created_at_ms = self.context.clock.now_ms();
             let window_ms = if undoable { i64::from(store.settings.undo_seconds.clamp(5, 30)) * 1000 } else { 0 };
-            let pending = UndoAction {
-                id: store.new_id(),
-                operation,
-                subject,
-                created_at_ms,
-                expires_at_ms: created_at_ms + window_ms,
-                status: UndoStatus::Pending,
-                error: None,
-                retry_at_ms: None,
-                attempts: 0,
-            };
-            let account_id = account_of(store, &pending.operation);
-            store.undo_actions.push(pending.clone());
-            // The queued row is its own payload: the UI shows the undoable
-            // action without reloading the workspace.
-            let mut events = vec![AppEvent::UndoChanged { action: pending.clone() }];
+            let mut queued = Vec::with_capacity(operations.len());
+            let mut events = Vec::with_capacity(operations.len());
+            let mut ruled = false;
+            let mut refused = None;
+            for operation in operations {
+                let subject = match self.admit(store, &operation) {
+                    Ok((subject, gave_way)) => {
+                        ruled |= gave_way;
+                        subject
+                    }
+                    Err(error) => {
+                        refused = refused.or(Some(error));
+                        continue;
+                    }
+                };
+                let pending = UndoAction {
+                    id: store.new_id(),
+                    operation,
+                    subject,
+                    created_at_ms,
+                    expires_at_ms: created_at_ms + window_ms,
+                    status: UndoStatus::Pending,
+                    error: None,
+                    retry_at_ms: None,
+                    attempts: 0,
+                };
+                let account_id = account_of(store, &pending.operation);
+                store.undo_actions.push(pending.clone());
+                // The queued row is its own payload: the UI shows the undoable
+                // action without reloading the workspace.
+                events.push(AppEvent::UndoChanged { action: pending.clone() });
+                queued.push((pending, account_id));
+            }
+            if queued.is_empty() && let Some(error) = refused {
+                return Err(error);
+            }
             if ruled {
                 events.push(AppEvent::RulesChanged);
             }
-            Ok(((pending, account_id), events))
+            Ok((queued, events))
         })?;
-        // After the commit: the cached deadline predates this action.
+        // After the commit: the cached deadline predates these actions.
         self.schedule_dirty.store(true, Ordering::SeqCst);
         self.has_work.store(true, Ordering::SeqCst);
         self.notify();
         // The activity row of a logged action, written once the queue holds it
         // and best effort: the history never blocks the action.
-        let (pending, account_id) = pending;
-        if let Some(mut entry) = activity::for_undo_action(&pending) {
-            entry.account_id = account_id;
-            activity::record(&self.context, entry);
+        for (pending, account_id) in &queued {
+            if let Some(mut entry) = activity::for_undo_action(pending) {
+                entry.account_id = *account_id;
+                activity::record(&self.context, entry);
+            }
         }
-        Ok(pending)
+        Ok(queued.into_iter().map(|(pending, _)| pending).collect())
+    }
+    /// Whether the queue can take `operation` now: the subject its row shows, and whether a rule gave way to it.
+    fn admit(&self, store: &mut Store, operation: &UndoOperation) -> AppResult<(String, bool)> {
+        match operation {
+            UndoOperation::Mail {
+                email_id,
+                action,
+                value,
+            } => {
+                // The message as the user sees it (its pending actions
+                // applied), the only one the validation needs.
+                let mut view = project_message(store, *email_id);
+                let regional = self.context.clock.regional(&store.settings);
+                actions::apply_at(&mut view, *email_id, action, value.as_deref(),
+                    self.context.clock.now(), &regional.time_zone, &regional.locale)
+                    .map_err(AppError::validation)?;
+                let subject = view.email(*email_id)
+                    .ok_or_else(|| AppError::missing("Message"))?
+                    .subject
+                    .clone();
+                let gave_way = message_rule::give_way(store, *email_id, action, value.as_deref(), self.context.clock.now_ms());
+                Ok((subject, gave_way))
+            }
+            _ => {
+                let id = operation.draft_id().unwrap();
+                if store.undo_actions.iter().any(|a| {
+                    a.status != UndoStatus::Failed && a.operation.draft_id() == Some(id)
+                }) {
+                    return Err(AppError::validation(
+                        "This draft already has a pending action. Undo it first.",
+                    ));
+                }
+                if super::mcp_outbox::active_delivery(store, id) {
+                    return Err(super::mcp_outbox::held_by_delivery(store, id));
+                }
+                let draft = store.drafts.iter().find(|d| d.id == id)
+                    .ok_or_else(|| AppError::missing("Draft"))?;
+                if Some(draft.updated) != operation.draft_revision() {
+                    return Err(AppError::new("revision_conflict", "This draft changed. Reopen it before confirming."));
+                }
+                Ok((draft.subject.clone(), false))
+            }
+        }
     }
     pub fn undo(&self, id: u64) -> AppResult<UndoAction> {
+        Ok(self.undo_together(&[id])?.remove(0))
+    }
+    /// Takes back in one change what of `ids` still can be: an action whose time is over keeps no other. Answers
+    /// those that came back, in the order of the queue; when there is none the answer is why.
+    pub fn undo_together(&self, ids: &[u64]) -> AppResult<Vec<UndoAction>> {
         let removed = self.context.update_with_events(|store| {
-            let index = store
-                .undo_actions
-                .iter()
-                .position(|a| a.id == id)
-                .ok_or_else(|| AppError::missing("Undo action"))?;
-            let action = &store.undo_actions[index];
-            if action.status != UndoStatus::Pending
-                || self.context.clock.now_ms() >= action.expires_at_ms
-            {
+            let now = self.context.clock.now_ms();
+            let asked = |action: &UndoAction| ids.contains(&action.id);
+            if !store.undo_actions.iter().any(asked) {
+                return Err(AppError::missing("Undo action"));
+            }
+            let in_time = |action: &UndoAction| action.status == UndoStatus::Pending && now < action.expires_at_ms;
+            let (removed, kept): (Vec<UndoAction>, Vec<UndoAction>) = std::mem::take(&mut store.undo_actions)
+                .into_iter()
+                .partition(|action| asked(action) && in_time(action));
+            if removed.is_empty() {
                 return Err(AppError::validation("The undo time has expired"));
             }
-            let removed = store.undo_actions.remove(index);
-            Ok((removed.clone(), vec![AppEvent::UndoRemoved { id: removed.id }]))
+            store.undo_actions = kept;
+            let events = removed.iter().map(|action| AppEvent::UndoRemoved { id: action.id }).collect();
+            Ok((removed, events))
         })?;
         self.schedule_dirty.store(true, Ordering::SeqCst);
         self.notify();
-        if removed.operation.draft_id().is_some() {
+        if removed.iter().any(|action| action.operation.draft_id().is_some()) {
             super::scheduler::note_schedule_change();
         }
-        activity::set_undo_outcome(&self.context, removed.id, ActivityOutcome::Undone, None);
+        for action in &removed {
+            activity::set_undo_outcome(&self.context, action.id, ActivityOutcome::Undone, None);
+        }
         Ok(removed)
     }
     /// Removes a notice the user is done with: a failure they have read, or a

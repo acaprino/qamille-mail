@@ -14,6 +14,7 @@ import { meetingEngine } from './meeting-engine';
 import type { SendWarning } from './send-review';
 import { previewPresets, previewStamp, previewWhen, type ScheduleKind } from './schedule';
 import { applyPreviewStorage, initializePreviewStorage, previewStorageStatus } from './preview-storage';
+import { canUndo } from './undo-notices';
 import { demoKeepAudio } from './demo-keep-audio';
 import {
   configureRegional,
@@ -375,7 +376,8 @@ function sampleWarnings(draft: Draft | undefined): SendWarning[] {
     ...(draft?.subject.trim() ? [] : [{ kind: 'missing_subject' as const }]),
   ];
 }
-function queue(operation: UndoOperation): UndoAction {
+/** `created_at_ms`: the messages of one command share it, and with it their undo window. */
+function queue(operation: UndoOperation, created_at_ms = Date.now()): UndoAction {
   const view = projected();
   if (operation.kind === 'mail')
     applyMail(view, operation.email_id, operation.action, operation.value);
@@ -384,7 +386,6 @@ function queue(operation: UndoOperation): UndoAction {
       ? view.emails.find((e) => e.id === operation.email_id)
       : view.drafts.find((d) => d.id === operation.draft_id);
   if (!target) throw new Error('Message not found or already pending');
-  const created_at_ms = Date.now();
   const pending: UndoAction = {
     id: ++store.next_id,
     operation,
@@ -819,7 +820,8 @@ export async function previewCommand(
         if (at === null) throw new Error('Choose a valid date or preset');
         value = previewStamp(at);
       }
-      return queue({ kind: 'mail', email_id: Number(args.id), action, value });
+      const moment = Date.now();
+      return (args.ids as number[]).map((email_id) => queue({ kind: 'mail', email_id, action, value }, moment));
     }
     case 'show_row_menu': {
       // No native menu here: keep what was asked and answer the entry the test prepared
@@ -871,11 +873,10 @@ export async function previewCommand(
       activitySeenMs = Date.now();
       return;
     case 'undo_action': {
-      const pending = store.undo_actions.find((a) => a.id === args.id);
-      if (!pending || pending.status !== 'pending' || pending.expires_at_ms <= Date.now())
-        throw new Error('The undo time has expired');
-      store.undo_actions = store.undo_actions.filter((a) => a.id !== args.id);
-      return structuredClone(pending);
+      const back = store.undo_actions.filter((a) => (args.ids as number[]).includes(a.id) && canUndo(a, Date.now()));
+      if (!back.length) throw new Error('The undo time has expired');
+      store.undo_actions = store.undo_actions.filter((a) => !back.includes(a));
+      return structuredClone(back);
     }
     case 'dismiss_action':
       store.undo_actions = store.undo_actions.filter(

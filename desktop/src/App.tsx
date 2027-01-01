@@ -35,7 +35,7 @@ import SavedSearchDialog from './components/SavedSearchDialog';
 import OriginalDialog from './components/OriginalDialog';
 import RuleDialog from './components/RuleDialog';
 import ConfirmDialog from './ui/ConfirmDialog';
-import { latestUndo, queueSelection } from './lib/undo-notices';
+import { latestUndo } from './lib/undo-notices';
 import Onboarding from './components/Onboarding';
 import UnfinishedActions from './components/UnfinishedActions';
 import LegacyLocalNotice from './components/LegacyLocalNotice';
@@ -352,9 +352,7 @@ function MainWindow() {
       // when the composer closes and nothing in the list is selected.
       composerOpeners: new Map<number, HTMLElement>(),
       creatingDrafts: new Set<string>(),
-      // The actions each command on several messages queued: Ctrl+Z takes them back together (`latestUndo`).
-      batches: [] as number[][],
-      // Actions being taken back, a call for each: until they are, neither Ctrl+Z nor a notice asks for them again.
+      // Actions being taken back: until they are, neither Ctrl+Z nor a notice asks for them again.
       undoing: new Set<number>(),
       // The last workspace reload that a composer asked for (it saved or queued something): the lists it
       // rebuilds settle when this is done.
@@ -1487,32 +1485,18 @@ function MainWindow() {
     const leftEntry = s.selected && orderBefore.includes(s.selected.id) ? s.selected.id : rowOfSelected() ?? selectedListId();
     const positionBefore = leftEntry === null ? -1 : orderBefore.indexOf(leftEntry);
     setBusy(ids, true);
-    const batch: number[] = [];
-    if (ids.length > 1) v.batches.push(batch);
     try {
-      const failure = await queueSelection(ids, async (messageId) => {
-        const pending = await call<UndoAction>('queue_mail_action', {
-          id: messageId,
-          action: a,
-          value: value || null,
-        });
-        batch.push(pending.id);
-        queued(pending);
-      });
-      if (failure) {
-        const { accepted, remaining, error } = failure;
-        if (ids.length === 1) notify(errorText(error), true);
-        else notify(tr(
-          `Accodati in locale ${accepted} di ${ids.length}. Errore sul messaggio #${remaining[0]}, saltati ${remaining.length - 1}. L’esito sul server è separato. ${errorText(error)}`,
-          `Queued locally ${accepted} of ${ids.length}. Error on message #${remaining[0]}, skipped ${remaining.length - 1}. Server processing is separate. ${errorText(error)}`,
-        ), true, [{
-          label: tr(`Riprova i restanti (${remaining.length})`, `Retry remaining (${remaining.length})`),
-          run: () => void action(remaining[0], a, value, remaining),
-        }]);
-        void refresh();
-        return;
-      }
+      // One call for all of them: they share one undo window (`UndoService::queue_together`).
+      queued(...(await call<UndoAction[]>('queue_mail_action', { ids, action: a, value: value || null })));
       // Nothing to say here: the messages already have one notice, with their count and Undo.
+    } catch (error) {
+      if (ids.length === 1) notify(errorText(error), true);
+      else notify(tr(
+        `Nessuno dei ${ids.length} messaggi è stato modificato. ${errorText(error)}`,
+        `None of the ${ids.length} messages was changed. ${errorText(error)}`,
+      ), true, [{ label: tr('Riprova', 'Retry'), run: () => void action(id, a, value, ids) }]);
+      void refresh();
+      return;
     } finally {
       setBusy(ids, false);
     }
@@ -1643,35 +1627,28 @@ function MainWindow() {
   function selectedRowButton() {
     return mailRowButton(selectedListId());
   }
-  function queued(pending: UndoAction) {
+  function queued(...actions: UndoAction[]) {
     ++v.workspaceRequest;
     const workspace = s.workspace;
-    if (workspace)
-      s.workspace = {
-        ...workspace,
-        undo_actions: [...workspace.undo_actions.filter((a) => a.id !== pending.id), pending],
-      };
+    if (!workspace) return;
+    const ids = new Set(actions.map(({ id }) => id));
+    s.workspace = {
+      ...workspace,
+      undo_actions: [...workspace.undo_actions.filter((a) => !ids.has(a.id)), ...actions],
+    };
   }
   /** Takes back the actions of a notice, or of the last command: one, or the messages that share it. */
   async function undoPending(actions: UndoAction[]) {
-    const asked = actions.filter(({ id }) => !v.undoing.has(id));
-    if (!asked.length) return;
-    for (const { id } of asked) v.undoing.add(id);
+    const ids = actions.map(({ id }) => id).filter((id) => !v.undoing.has(id));
+    if (!ids.length) return;
+    for (const id of ids) v.undoing.add(id);
     try {
-      // Newest first, as steps are taken back, and each is tried: one that can no longer be taken back does not keep
-      // the others. What follows (the message opened again, the draft) is for the newest that came back.
-      let restored: UndoAction | undefined;
-      const failures: unknown[] = [];
-      for (const action of [...asked].reverse()) {
-        try {
-          await call('undo_action', { id: action.id });
-          restored ??= action;
-        } catch (error) {
-          failures.push(error);
-        }
-      }
-      if (failures.length) notify(errorText(failures[0]), true);
+      const back = await call<UndoAction[]>('undo_action', { ids });
+      if (back.length < ids.length)
+        notify(tr('Per alcuni messaggi il tempo per annullare è scaduto.', 'The undo time has expired for some messages.'), true);
       await refresh();
+      // What follows (the message opened again, the draft) is for the newest that came back.
+      const restored = back.at(-1);
       if (!restored) return;
       const op = restored.operation;
       if (op.kind === 'mail') {
@@ -1687,7 +1664,7 @@ function MainWindow() {
       notify(errorText(error), true);
       await refresh();
     } finally {
-      for (const { id } of asked) v.undoing.delete(id);
+      for (const id of ids) v.undoing.delete(id);
     }
   }
   async function dismissPending(id: number) {
@@ -1899,7 +1876,7 @@ function MainWindow() {
     const chord = isAppChord(e);
     if (!inComposer && !undoesText(e.target) && chord && !e.shiftKey && e.key.toLowerCase() === 'z') {
       const waiting = (s.workspace?.undo_actions ?? []).filter(({ id }) => !v.undoing.has(id));
-      const latest = latestUndo(waiting, Date.now(), v.batches);
+      const latest = latestUndo(waiting, Date.now());
       if (latest.length) {
         e.preventDefault();
         void undoPending(latest);

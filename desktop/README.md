@@ -262,6 +262,7 @@ them open normally, evict nothing and drop the fields on the next save.
 - Email actions (including Done, Send and discarding drafts) show an
   Undo notification at the bottom right with a countdown and progress bar. The
   default is 5 seconds; Settings → General → Undo time offers 5–30 seconds.
+  An action given to several messages at once has one countdown for all of them.
   Ctrl+Z outside a text field undoes the latest available action, on every
   message it was given to.
 

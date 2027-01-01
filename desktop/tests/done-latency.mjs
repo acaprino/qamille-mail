@@ -334,10 +334,8 @@ try {
     await expect(tReaderPin).toBeEnabled();
     await tThread.locator('[data-mail-open]').hover();
   };
-  await step('A conversation is locked as a whole until all its messages are accepted', async () => {
+  await step('A conversation is locked as a whole until its messages are accepted', async () => {
     await threadReady();
-    // Each message takes 1.5 s to accept, so the second one starts at 1.5 s and ends at 3 s: the
-    // controls have 1.5 s of margin at the moment the second call is seen, not tens of ms.
     await tp.evaluate(() => (window.__previewCommandDelay = { queue_mail_action: 1500 }));
     const before = await tQueued();
     await tThreadPin.click();
@@ -345,32 +343,27 @@ try {
     await expect(tThreadPin).toBeDisabled({ timeout: 300 });
     await expect(tReaderPin).toBeDisabled({ timeout: 300 });
     await expect(tOtherPin).toBeEnabled();
-    // The second message is being accepted; the first one's controls are still locked.
-    await expect.poll(async () => (await tQueued()) - before, { intervals: [25] }).toBe(2);
-    await expect(tThreadPin).toBeDisabled();
-    await expect(tReaderPin).toBeDisabled();
     await expect(tThreadPin).toBeEnabled({ timeout: 3000 });
     await expect(tReaderPin).toBeEnabled();
-    // Its two messages had the same action: one notice.
+    // One command for its two messages, and one notice.
+    assert.equal((await tQueued()) - before, 1);
     await expect(tUndos).toHaveCount(1);
     await expect(tUndos).toContainText('2 messages');
   });
-  await step('A refusal half way through a conversation frees all its messages', async () => {
+  await step('A refused conversation frees all its messages, and Retry acts on all of them', async () => {
     await threadReady();
-    await tp.evaluate(() => (window.__previewCommandDelay = { queue_mail_action: 600 }));
-    const before = await tQueued();
-    await tThreadPin.click();
-    // The first message has been accepted and the second is being sent: refuse that one (a
-    // refusal is decided when the wait of the call ends).
-    await expect.poll(async () => (await tQueued()) - before).toBe(2);
     await tp.evaluate(
       () => (window.__previewCommandFail = { queue_mail_action: 'Synthetic refusal' }),
     );
-    await expect(tp.locator('[data-scope="toast"][data-part="root"]').filter({ hasText: 'Synthetic refusal' })).toBeVisible();
+    await tThreadPin.click();
+    const refused = tp.locator('[data-scope="toast"][data-part="root"]').filter({ hasText: 'Synthetic refusal' });
+    await expect(refused).toContainText('None of the 2 messages was changed.');
     await expect(tThreadPin).toBeEnabled();
     await expect(tReaderPin).toBeEnabled();
-    await expect(tUndos).toHaveCount(1);
-    assert.equal((await tQueued()) - before, 2);
+    await expect(tUndos).toHaveCount(0);
+    await tp.evaluate(() => (window.__previewCommandFail = {}));
+    await refused.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(tUndos).toContainText('2 messages');
   });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: results.length, errors }));

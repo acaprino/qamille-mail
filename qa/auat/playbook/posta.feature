@@ -180,6 +180,43 @@ Funzionalità: Qamille · Posta, composizione e allegati
     Allora il menu si chiude e la proposta Q4 resta aperta
     E solo la revisione tra le due righe ha ancora il pallino di messaggio da leggere
 
+  # docs/playbook/posta.md · P28
+  Scenario: QPO-066 P28 · L’avviso di più messaggi elenca gli oggetti e ogni riga ha il suo Annulla
+    Dato il profilo Sample isolato di Windows in italiano con elenco e lettore affiancati
+    E in «Tutti gli account» vedo «Posta in arrivo» con il filtro «Tutte»
+    E vedo «Design review moved to 3 pm», «Dinner on Saturday?» e «Photos from the trip»
+    Quando archivio «Design review moved to 3 pm», poi «Dinner on Saturday?», poi «Photos from the trip», entro il tempo di Annulla
+    Allora vedo un solo avviso «Archiviato: 3 messaggi» con «Annulla» e una freccia
+    Quando fermo il puntatore sull’avviso
+    Allora l’avviso elenca i tre oggetti e il primo è «Photos from the trip»
+    E ogni riga ha il suo «Annulla»
+    E i pulsanti dell’avviso restano sotto il puntatore
+    Quando allontano il puntatore dall’avviso
+    Allora l’elenco si chiude e l’avviso resta
+    Quando premo la freccia dell’avviso
+    Allora l’elenco resta aperto anche con il puntatore lontano
+    Quando premo «Annulla» sulla riga «Photos from the trip»
+    Allora «Photos from the trip» torna in «Posta in arrivo»
+    E l’avviso dice «Archiviato: 2 messaggi» e la prima riga è «Dinner on Saturday?»
+    Quando premo «Annulla» sulla prima riga
+    Allora «Dinner on Saturday?» torna in «Posta in arrivo»
+    E l’avviso dice l’oggetto del messaggio rimasto, senza elenco e senza freccia
+    Quando premo «Annulla» dell’avviso
+    Allora «Design review moved to 3 pm» torna in «Posta in arrivo» e l’avviso se ne va
+
+  # docs/playbook/posta.md · P28
+  Scenario: QPO-067 P28 · L’elenco di un avviso mostra cinque righe, scorre, e Annulla dell’avviso riporta il resto
+    Dato il profilo Sample isolato di Windows in italiano con elenco e lettore affiancati
+    E in «Tutti gli account» vedo «Posta in arrivo» con il filtro «Tutte» e almeno sette messaggi
+    Quando seleziono sette messaggi e premo «Archivia» nella barra
+    Allora vedo un solo avviso «Archiviato: 7 messaggi»
+    Quando porto il fuoco sulla freccia dell’avviso con Tab e premo Invio
+    Allora l’elenco mostra cinque righe e scorrendo raggiungo la sesta e la settima
+    Quando premo «Annulla» su una riga a metà dell’elenco
+    Allora torna in «Posta in arrivo» solo quel messaggio e l’avviso dice «Archiviato: 6 messaggi»
+    Quando premo «Annulla» dell’avviso
+    Allora tornano gli altri sei messaggi e l’avviso se ne va
+
   # docs/playbook/posta.md · Q01
   Scenario: QPO-027 Q01 · Ctrl+K, scrivi, Invio, suggerimento persona, ricerca recente, Esc e cancella
     Dato un profilo di prova isolato con i dati e i servizi di «Ricerca»

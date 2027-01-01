@@ -7,11 +7,12 @@ import { attachments, decoded, leaves, parseMime, text, words } from '../support
 import { assert, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
 import { executable } from '../support/native-app.mjs';
 import { ALBA, BRUNO, pdf } from './dati.mjs';
+import { undoButton } from '../support/undo.mjs';
 
 const CARLA = 'carla.blu@example.invalid';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const run = promisify(execFile);
-const undo = (app, subject) => app.notices.getByRole('button', { name: new RegExp(`^Annulla: .*${subject}`) });
+const undo = (app, subject) => undoButton(app.page, subject);
 const body = (app) => app.field('Corpo del messaggio', app.composer);
 const html = (message) => decoded(leaves(message.mime).find((part) => part.type === 'text/html')).toString('utf8');
 const times = (app, subject) => app.google.outbox.filter((mail) => words(mail.message.mime.get('subject')) === subject).length;

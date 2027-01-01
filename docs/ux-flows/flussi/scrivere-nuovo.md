@@ -144,7 +144,7 @@ Per un agente
 ```js
 await (async (page) => {
           await composer(page).getByRole('button', { name: 'Invia', exact: true }).click();
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').waitFor();
         })(page);
 await finish(page, false, 300);
 ```

@@ -145,8 +145,8 @@ export function applyActivityEvent(current: Activity[], event: AppEvent, now: nu
 /**
  * Adds (or refreshes) the `confirming` activity from the workspace's undo
  * actions: the confirmations past their undo window, exactly the count the old
- * "Salvataggio di N azioni…" row showed, while the actionable rows stay in
- * UndoStack. The caller feeds the previous result back in (the component keeps
+ * "Salvataggio di N azioni…" row showed, while what can still be undone stays in
+ * Notices. The caller feeds the previous result back in (the component keeps
  * it in its own state): the start of an existing count never moves, so the
  * entry can age into the stale state like any other activity, and a call that
  * changes nothing returns the very same list — safe to re-run on every tick.

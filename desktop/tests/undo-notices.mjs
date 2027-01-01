@@ -8,8 +8,7 @@ import {
   mayHaveLeft,
   queueSelection,
   retrySeconds,
-  undoNoticeGroups,
-  visibleUndoActions,
+  undoNotices,
 } from '../src/lib/undo-notices.ts';
 
 test('partial local queue failure retries only the failed message and the unattempted tail', async () => {
@@ -38,6 +37,8 @@ const action = (id, overrides = {}) => ({
   ...overrides,
 });
 const ids = (actions) => actions.map((a) => a.id);
+/** The actions that have a notice. */
+const noticed = (actions, now) => undoNotices(actions, now).flatMap((notice) => ids(notice.actions));
 const send = (id, overrides = {}) =>
   action(id, { operation: { kind: 'send_draft', draft_id: id }, ...overrides });
 /** A confirmation that never reached the provider: queued again with a backoff. */
@@ -56,31 +57,29 @@ test('a pending action can be undone only inside its window', () => {
 });
 
 test('a mail notice stays while its undo window is open', () => {
-  assert.deepEqual(ids(visibleUndoActions([action(1)], 4999)), [1]);
+  assert.deepEqual(noticed([action(1)], 4999), [1]);
   assert.deepEqual(ids(confirmingUndoActions([action(1)], 4999)), []);
 });
 
-test('after the window, mail and draft actions leave the stack and are counted as confirming', () => {
+test('after the window an action has no notice and is counted as confirming, a send included', () => {
   const actions = [
     action(1),
     action(2, { status: 'committing' }),
     action(3, { operation: { kind: 'discard_draft', draft_id: 3 } }),
     action(4, { operation: { kind: 'schedule_draft', draft_id: 4, send_at: 9 } }),
+    send(5),
+    send(6, { status: 'committing' }),
   ];
-  assert.deepEqual(ids(visibleUndoActions(actions, 5000)), []);
-  assert.deepEqual(ids(confirmingUndoActions(actions, 5000)), [1, 2, 3, 4]);
+  assert.deepEqual(noticed(actions, 5000), []);
+  assert.deepEqual(ids(confirmingUndoActions(actions, 5000)), [1, 2, 3, 4, 5, 6]);
 });
 
-test('a failed action stays until dismissed and is not counted as confirming', () => {
+test('a failed action has no notice and is not counted as confirming', () => {
   const failed = action(1, { status: 'failed', error: 'Network unavailable' });
-  assert.deepEqual(ids(visibleUndoActions([failed], 60_000)), [1]);
-  assert.deepEqual(ids(confirmingUndoActions([failed], 60_000)), []);
-});
-
-test('a send stays visible until delivery, whether waiting, sending or failed', () => {
-  const actions = [send(1), send(2, { status: 'committing' }), send(3, { status: 'failed' })];
-  assert.deepEqual(ids(visibleUndoActions(actions, 60_000)), [1, 2, 3]);
-  assert.deepEqual(ids(confirmingUndoActions(actions, 60_000)), []);
+  for (const one of [failed, send(2, { status: 'failed' })]) {
+    assert.deepEqual(noticed([one], 0), []);
+    assert.deepEqual(ids(confirmingUndoActions([one], 60_000)), []);
+  }
 });
 
 test('the countdown ticks only while some action still has an open undo window', () => {
@@ -89,7 +88,7 @@ test('the countdown ticks only while some action still has an open undo window',
   // Window closed: the action is only being confirmed, nothing on screen changes with time.
   assert.equal(hasOpenUndoWindow([action(1)], 5000), false);
   assert.equal(hasOpenUndoWindow([action(1, { status: 'committing' })], 0), false);
-  // A failed notice and a send waiting for delivery are visible but static.
+  // A failure is visible but static, and a send waiting for delivery is only counted.
   assert.equal(hasOpenUndoWindow([action(1, { status: 'failed' })], 0), false);
   assert.equal(hasOpenUndoWindow([send(1), send(2, { status: 'committing' })], 60_000), false);
   // One open window among closed ones is enough.
@@ -98,7 +97,7 @@ test('the countdown ticks only while some action still has an open undo window',
 
 test('a retrying confirmation gets its own row instead of the generic counter', () => {
   assert.equal(isRetryNotice(retrying(1), 60_000), true);
-  assert.deepEqual(ids(visibleUndoActions([retrying(1)], 60_000)), [1]);
+  assert.deepEqual(noticed([retrying(1)], 60_000), []);
   assert.deepEqual(ids(confirmingUndoActions([retrying(1)], 60_000)), []);
 });
 
@@ -112,7 +111,6 @@ test('only a closed window with attempts behind it is a retry row', () => {
   assert.equal(isRetryNotice(retrying(1, { status: 'committing' }), 60_000), true);
   // A definitive failure keeps the red row: it is not a retry.
   assert.equal(isRetryNotice(retrying(1, { status: 'failed' }), 60_000), false);
-  assert.deepEqual(ids(visibleUndoActions([retrying(1, { status: 'failed' })], 60_000)), [1]);
   assert.deepEqual(ids(confirmingUndoActions([retrying(1, { status: 'failed' })], 60_000)), []);
 });
 
@@ -145,18 +143,18 @@ test('the read mark of an opened message waits for the connection without a noti
   const operation = { kind: 'mail', email_id: 1, action: 'markAsSeen', value: null };
   const opened = (overrides = {}) => retrying(1, { operation, expires_at_ms: 0, ...overrides });
   for (const quiet of [opened(), opened({ attempts: 0 }), opened({ status: 'committing' })]) {
-    assert.deepEqual(ids(visibleUndoActions([quiet], 60_000)), []);
+    assert.deepEqual(noticed([quiet], 60_000), []);
+    assert.equal(isRetryNotice(quiet, 60_000), false);
     assert.deepEqual(ids(confirmingUndoActions([quiet], 60_000)), []);
   }
-  assert.deepEqual(ids(visibleUndoActions([opened({ status: 'failed' })], 60_000)), [1]);
   // «Segna come letto» chosen by the person keeps its undo window and its retry row.
-  assert.deepEqual(ids(visibleUndoActions([retrying(1, { operation })], 4999)), [1]);
-  assert.deepEqual(ids(visibleUndoActions([retrying(1, { operation })], 60_000)), [1]);
+  assert.deepEqual(noticed([retrying(1, { operation })], 4999), [1]);
+  assert.equal(isRetryNotice(retrying(1, { operation }), 60_000), true);
 });
 
 test('a send waiting for its retry keeps one visible row', () => {
   const queued = send(1, { attempts: 3, retry_at_ms: 90_000, error: 'IMAP connect: os error 10060' });
-  assert.deepEqual(ids(visibleUndoActions([queued], 60_000)), [1]);
+  assert.equal(isRetryNotice(queued, 60_000), true);
   assert.deepEqual(ids(confirmingUndoActions([queued], 60_000)), []);
 });
 
@@ -173,7 +171,7 @@ test('a send that nobody confirmed is told from one that was refused', () => {
 });
 
 const kind = (id, name) => action(id, { operation: { kind: 'mail', email_id: id, action: name, value: null } });
-const groups = (actions, now = 0) => undoNoticeGroups(actions, now).map((notice) => [notice.key, ids(notice.actions)]);
+const groups = (actions, now = 0) => undoNotices(actions, now).map((notice) => [notice.key, ids(notice.actions)]);
 
 test('messages that had the same action share one notice', () => {
   assert.deepEqual(groups([action(1), action(2), action(3), action(4)]), [['mail:markAsDone', [1, 2, 3, 4]]]);
@@ -205,7 +203,24 @@ test('a send and a discarded draft never join the notice of a mail action', () =
 test('an action whose window closed leaves the notice of the others', () => {
   const early = action(1, { expires_at_ms: 2000 });
   assert.deepEqual(groups([early, action(2)], 1999), [['mail:markAsDone', [1, 2]]]);
-  // Once closed it is no longer something Undo takes back: it stands alone until the stack drops it.
-  assert.deepEqual(groups([early, action(2)], 2000), [['one:1', [1]], ['mail:markAsDone', [2]]]);
-  assert.deepEqual(groups(visibleUndoActions([early, action(2)], 2000), 2000), [['mail:markAsDone', [2]]]);
+  assert.deepEqual(groups([early, action(2)], 2000), [['mail:markAsDone', [2]]]);
+});
+
+test('a notice ends with the last of its windows', () => {
+  // The time to undo was made shorter between the two actions.
+  const [notice] = undoNotices([action(1, { expires_at_ms: 9000 }), action(2)], 0);
+  assert.equal(notice.deadline, 9000);
+});
+
+test('a closed notice does not come back, and the next action has a new one', () => {
+  const [first] = undoNotices([action(1), action(2)], 0);
+  const closed = new Map([[first.key, 2]]);
+  assert.deepEqual(undoNotices([action(1), action(2)], 0, closed), []);
+  const [second] = undoNotices([action(1), action(2), action(3)], 0, closed);
+  assert.deepEqual(ids(second.actions), [3]);
+  assert.notEqual(second.id, first.id);
+  // The name stays while actions join.
+  assert.equal(undoNotices([action(3), action(4)], 0, closed)[0].id, second.id);
+  // Another kind is not closed with it.
+  assert.deepEqual(undoNotices([kind(1, 'archive')], 0, closed).map((notice) => notice.key), ['mail:archive']);
 });

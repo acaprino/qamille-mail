@@ -128,6 +128,8 @@ La domanda: che cosa resta di Qamille quando le primitive, i token, i caratteri,
   pila degli «Annulla», bozze, riunioni): sono un sostituto provvisorio, in attesa che ogni posto usi `ListItem`, `Presence` e
   `Leaving` di Sigrid (`useMotion()`). Finché non è fatto, le eccezioni della v3 restano: le righe della lista sono markup
   semplice con la casella nativa, e `UndoStack` sta fuori da Toast.
+- **Chiuso: gli «Annulla».** Dal 2027-01-01 `UndoStack` non c’è più: gli avvisi con «Annulla» sono `Toasts` di Sigrid, nella
+  stessa pila degli altri (`src/components/Notices.tsx`, `src/ui/Toaster.tsx`).
 - **Chiuso: le schede delle bozze.** `DraftTabs` è `DocumentTabs` di Sigrid, unita al compositore che le sta sopra
   (`edge="top"`, `surface="raised"`, `onReselect`): la forma e la croce sono di Sigrid. Dal 2026-12-15 la fascia non ha
   più l'etichetta «Bozze aperte» né il `+`, e la riga di stato in fondo alla finestra è tolta.

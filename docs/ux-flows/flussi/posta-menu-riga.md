@@ -82,7 +82,7 @@ await (async (page) => {
           // markAsSeen, markAsUnseen, pin, unpin, moveToInbox (lib/row-menu.ts).
           await page.evaluate(() => { window.__previewRowMenu = { calls: [], choice: 'archive' }; });
           await row(page, 'Photos from the trip').click({ button: 'right' });
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').waitFor();
         })(page);
 await finish(page, false, 300);
 ```

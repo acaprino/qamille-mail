@@ -1,6 +1,7 @@
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { openAllGroups } from './support/groups.mjs';
+import { undoButton, undoNotices } from './support/undo.mjs';
 // Browser preview only: it drives the mock backend in src/lib/preview.ts, which clamps
 // `list_mail` to 1..100 rows per call exactly like the Rust backend (INV-007).
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--force-prefers-reduced-motion'] });
@@ -238,8 +239,8 @@ try {
     await ready();
     await expect(heading(subject)).toBeVisible();
     await page.locator('.reader').getByRole('button', { name: 'Done', exact: true }).click();
-    const notices = page.getByRole('region', { name: 'Recent email actions' });
-    const undo = notices.getByRole('button', { name: /^Undo:/ });
+    const notices = undoNotices(page);
+    const undo = undoButton(page);
     await expect(undo).toBeVisible();
     await expect(heading(subject)).toHaveCount(0);
     // undoPending() waits for refresh() before it reopens the message. Waiting for a stream
@@ -317,7 +318,7 @@ try {
     assert.deepEqual(names, ['workspace_snapshot'], 'One snapshot, no list reload');
   });
   await step('Undo events change the notices without any backend call', async () => {
-    const notices = page.getByRole('region', { name: 'Recent email actions' });
+    const notices = undoNotices(page);
     const mark = await quiet();
     await announce({
       kind: 'undo-changed',
@@ -331,7 +332,7 @@ try {
         error: null,
       },
     });
-    await expect(notices.getByRole('button', { name: /^Undo: .*Announced elsewhere/ })).toBeVisible();
+    await expect(undoButton(page, 'Announced elsewhere')).toBeVisible();
     await announce({ kind: 'undo-removed', id: 9001 });
     await expect(notices).toHaveCount(0);
     const names = (await callsSince(mark)).filter((name) => !['prefetch_mail', 'read_mail'].includes(name));
@@ -546,8 +547,8 @@ try {
     await ready();
     await expect(heading(subject)).toBeVisible();
     await page.locator('.reader').getByRole('button', { name: 'Done', exact: true }).click();
-    const notices = page.getByRole('region', { name: 'Recent email actions' });
-    await expect(notices.getByRole('button', { name: /^Undo:/ })).toBeVisible();
+    const notices = undoNotices(page);
+    await expect(undoButton(page)).toBeVisible();
     // The reload after the click, and the opening of the next message, are over.
     await quiet();
     const mark = (await calls()).length;

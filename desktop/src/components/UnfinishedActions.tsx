@@ -1,6 +1,6 @@
 // The sends and the actions that did not go through, until the person dismisses them, and those that wait for another
 // attempt, for as long as the network keeps them. They stand in the page, above what it shows and above an open composer:
-// nothing is under them, while a notice that lasts as long as its undo window floats (`UndoStack`).
+// nothing is under them, while a notice that lasts as long as its undo window floats (`Notices`).
 import { useEffect, useState } from 'react';
 import Button from '../ui/Button';
 import { Cell, Cluster, Column, ScrollArea, Text } from '../ui/Layout';

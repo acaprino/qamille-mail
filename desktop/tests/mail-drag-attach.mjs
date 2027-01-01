@@ -2,6 +2,7 @@
 import { chromium, expect } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { undoButton } from './support/undo.mjs';
 
 const port = 28166;
 const url = `http://127.0.0.1:${port}`;
@@ -100,7 +101,7 @@ try {
   await page.getByRole('button', { name: new RegExp(subject) }).first().click();
   await expect(chips).toHaveText(files);
   await composer.getByRole('button', { name: 'Send', exact: true }).click();
-  await page.getByRole('button', { name: /^Undo: .*QA three messages attached/ }).click({ timeout: 3000 });
+  await undoButton(page, 'QA three messages attached').click({ timeout: 3000 });
   await expect(chips).toHaveText(files);
   await expect(editor).toContainText('Keep the attached messages.');
   await chips.nth(1).getByRole('button', { name: /^Remove / }).click();

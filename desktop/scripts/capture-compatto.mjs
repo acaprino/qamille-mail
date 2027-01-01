@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { withConversation } from '../tests/support/conversation-fixture.mjs';
+import { undoNotices } from '../tests/support/undo.mjs';
 
 const desktop = path.resolve(import.meta.dirname, '..');
 const repo = path.resolve(desktop, '..');
@@ -187,7 +188,7 @@ const VIEWS = {
     async go(page) {
       await openMail(page, 'Q4');
       await button(page, 'Completa', 'Done').click();
-      await page.locator('.undo-notice').first().waitFor();
+      await undoNotices(page).first().waitFor();
     },
   },
   history: {

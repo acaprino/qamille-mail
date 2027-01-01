@@ -1,9 +1,11 @@
-// The app's notices, in Sigrid's column. `notify(message, error, actions)` raises one: a status for outcomes that goes by
-// itself (10 s, and it waits while the pointer or focus is on it), an error that stays until it is closed. A notice may
-// carry up to two actions, buttons inside it: a click runs the action and closes the notice. A notice with the same words
-// and kind as one on screen is not added again, nor is one with the topic of a notice on screen (lib/notice-topic.ts): that
-// one goes by itself, even for an error. The column holds up to ten, the newest at the bottom; more push the oldest out. The region's
-// name and the words come from Sigrid's words (its Italian and English, in SigridRoot), so `Toaster` takes no labels.
+// The app's notices, in Sigrid's pile: the newest in front, the others behind it, listed while the pointer rests on them
+// or from their count. `notify(message, error, actions)` raises one: a status for outcomes that goes by itself (10 s, and
+// it waits while the pointer or focus is on it), an error that stays until it is closed. A notice may carry up to two
+// actions, buttons inside it: a click runs the action and closes the notice. A notice with the same words and kind as one
+// on screen is not added again, nor is one with the topic of a notice on screen (lib/notice-topic.ts): that one goes by
+// itself, even for an error. The pile holds up to ten; more push the oldest out. In front of them all stand the actions
+// that can still be taken back (`undo`): their time is the backend's and waits for nobody, so nothing may cover them.
+// The region's name and the words come from Sigrid's words (its Italian and English, in SigridRoot).
 // Drawn by Sigrid's Toasts (Ark's toast).
 import { Component, useSyncExternalStore } from 'react';
 import { Toasts, type ToastItem } from '@acaprino/sigrid/components';
@@ -17,6 +19,9 @@ export type NoticeAction = { label: string; run: () => void };
 const STATUS_MS = 10000;
 /** More do not fit beside the message and the close button. */
 const MAX_ACTIONS = 2;
+
+/** An action that can be taken back until `deadline` (as `Date.now()`). `onClose` is called at that moment too. */
+export type UndoItem = { id: string; text: string; deadline: number; onUndo: () => void; onClose: () => void };
 
 type Notice = ToastItem & { topic?: NoticeTopic };
 
@@ -74,9 +79,9 @@ export function notify(message: string, error = false, actions: NoticeAction[] =
   return () => dismiss(id);
 }
 
-// If measuring the column fails, keep the rest of the window alive. Present the newest
+// If measuring the pile fails, keep the rest of the window alive. Present the newest
 // notice on its own until it is dismissed, then the next. The store still owns every action.
-class NoticeBoundary extends Component<{ items: ToastItem[] }, { single: boolean }> {
+class NoticeBoundary extends Component<{ items: ToastItem[]; onDismiss: (id: string) => void }, { single: boolean }> {
   state = { single: false };
   static getDerivedStateFromError() { return { single: true }; }
   static getDerivedStateFromProps({ items }: { items: ToastItem[] }, { single }: { single: boolean }) {
@@ -86,18 +91,23 @@ class NoticeBoundary extends Component<{ items: ToastItem[] }, { single: boolean
     console.warn('Qamille: showing notices one at a time after a layout error');
   }
   render() {
-    const { items } = this.props;
+    const { items, onDismiss } = this.props;
     if (this.state.single) {
-      return <Toasts key={items.at(-1)?.id} items={items.slice(-1)} animated={false} durationMs={STATUS_MS} onDismiss={dismiss} />;
+      return <Toasts key={items.at(-1)?.id} items={items.slice(-1)} animated={false} durationMs={STATUS_MS} onDismiss={onDismiss} />;
     }
     // Keep persistent alerts stationary while a dialog opens above the page.
     const alert = items.some((item) => item.kind === 'error');
-    return <Toasts items={items} animated={alert ? false : undefined} durationMs={STATUS_MS} onDismiss={dismiss} />;
+    return <Toasts items={items} variant="stack-up" animated={alert ? false : undefined} durationMs={STATUS_MS} onDismiss={onDismiss} />;
   }
 }
 
-// The words are Sigrid's (WordsProvider in SigridRoot): the props are kept so the callers need not change.
-export default function Toaster(_props: { label?: string; closeLabel?: string }) {
-  const items = useSyncExternalStore(subscribe, () => notices);
-  return <NoticeBoundary items={items} />;
+export default function Toaster({ undo }: { undo: UndoItem[] }) {
+  const said = useSyncExternalStore(subscribe, () => notices);
+  const items: ToastItem[] = [...said, ...undo.map(({ id, text, deadline, onUndo }) => ({ id, text, deadline, undo: { onClick: onUndo } }))];
+  const close = (id: string) => {
+    const own = undo.find((item) => item.id === id);
+    if (own) own.onClose();
+    else dismiss(id);
+  };
+  return <NoticeBoundary items={items} onDismiss={close} />;
 }

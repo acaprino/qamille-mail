@@ -6,6 +6,7 @@ import { compose } from '../support/fake-google/index.mjs';
 import { leaves, words } from '../support/fake-google/mime.mjs';
 import { assert, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
 import { ALBA, BRUNO, date } from './dati.mjs';
+import { undoButton } from '../support/undo.mjs';
 
 const inbox = '\\Inbox';
 const archived = (m) => m.place === 'all' && !m.labels.has(inbox);
@@ -310,7 +311,7 @@ const steps = [
     await app.open('Da annullare');
     await app.command('Archivia messaggio');
     await gone(app, 'Da annullare');
-    await app.notices.getByRole('button', { name: /^Annulla: .*Da annullare/ }).click();
+    await undoButton(app.page, 'Da annullare').click();
     await app.row('Da annullare').waitFor();
     await app.page.waitForTimeout(6000);
     assert.ok(app.box.one('Da annullare').labels.has(inbox));

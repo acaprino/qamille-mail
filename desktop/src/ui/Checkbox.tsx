@@ -1,5 +1,5 @@
 // Sigrid supplies both the checkbox and its label. An unlabelled box receives the name from its caller.
-import type { ReactNode, Ref } from 'react';
+import type { ReactNode } from 'react';
 import { Checkbox as SigridCheckbox } from '@acaprino/sigrid/primitives';
 
 export type CheckboxProps = {
@@ -14,14 +14,11 @@ export type CheckboxProps = {
   children?: ReactNode;
   color?: string;
   tabIndex?: number;
-  /** The box itself, for a part that gives the focus back to it. */
-  ref?: Ref<HTMLInputElement>;
 };
 
-export default function Checkbox({ id, checked, indeterminate = false, disabled = false, animated, 'aria-label': ariaLabel, onChange, children, color, tabIndex, ref }: CheckboxProps) {
+export default function Checkbox({ id, checked, indeterminate = false, disabled = false, animated, 'aria-label': ariaLabel, onChange, children, color, tabIndex }: CheckboxProps) {
   return (
     <SigridCheckbox
-      ref={ref}
       id={id}
       checked={indeterminate ? 'indeterminate' : checked}
       disabled={disabled}

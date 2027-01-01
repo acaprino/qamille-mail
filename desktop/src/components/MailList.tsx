@@ -13,6 +13,7 @@ import { AttachmentMarks, ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
 import { COLORS } from '../ui/colors';
 import ThreadReplies from './ThreadReplies';
 import { call, fullDate } from '../lib/api';
+import { imeComposing } from '../lib/ime';
 import { rowDate } from '../lib/regional';
 import { markedParts } from '../lib/search';
 import { presetWhen } from '../lib/schedule';
@@ -403,7 +404,8 @@ export default function MailList({
   const [mode, setMode] = useState('all');
   const [checked, setChecked] = useState<number[]>([]);
   const [selecting, setSelecting] = useState(false);
-  const selectAll = useRef<HTMLInputElement>(null);
+  // The focus goes to the title when the selection ends: N, R, E and the arrows work from there, not from a box.
+  const heading = useRef<HTMLHeadingElement>(null);
   // The row ticked last, where a Shift+click starts from, and whether the click being handled held Shift: a
   // checkbox tells only its new state, so the list reads the key from the click on its way down.
   const anchor = useRef<number | null>(null);
@@ -546,10 +548,10 @@ export default function MailList({
       setChecked(items.map((item) => item.id));
       return;
     }
-    // Esc ends the selection from the list too, as from the bar. The box of a row goes with it: the focus moves over the list.
-    if (event.key === 'Escape' && selecting) {
+    // Esc ends the selection from the list too, as from the bar. The box of a row goes with it: the focus moves to the title.
+    if (event.key === 'Escape' && selecting && !imeComposing(event.nativeEvent)) {
       event.preventDefault();
-      if (!(event.target instanceof Element && event.target.closest('[data-mail-open]'))) selectAll.current?.focus({ preventScroll: true });
+      if (!(event.target instanceof Element && event.target.closest('[data-mail-open]'))) heading.current?.focus({ preventScroll: true });
       endSelection();
       return;
     }
@@ -617,9 +619,9 @@ export default function MailList({
       aria-label={threads ? t('Elenco conversazioni', 'Thread list') : t('Elenco messaggi', 'Message list')}
       aria-busy={loading}
     >
-      <div className="list-heading" onKeyDown={listKey}>
+      <div className="list-heading">
         <div className="list-title">
-          <Heading level={1} size="small" tabIndex={-1}>{search ? t('Risultati di ricerca', 'Search results') : folderLabel(view)}</Heading>{' '}
+          <Heading ref={heading} level={1} size="small" tabIndex={-1} onKeyDown={listKey}>{search ? t('Risultati di ricerca', 'Search results') : folderLabel(view)}</Heading>{' '}
           <span className="muted" aria-live="polite">
             {(loading || listError || searchError) && !page.items.length ? null : headline ? (
               headline.unread === 0 ? (
@@ -639,10 +641,9 @@ export default function MailList({
             ) : `${page.total} ${word}`}
           </span>
         </div>{' '}
-        <Cluster gap="xs" justify="end" wrap={false}>
+        <Cluster gap="xs" justify="end" wrap={false} onKeyDown={listKey}>
           {/* Always in sight: one press ticks every loaded row and brings the bar of their actions. */}
           <Checkbox
-            ref={selectAll}
             animated
             aria-label={t('Seleziona i messaggi caricati', 'Select loaded messages')}
             checked={allChecked}
@@ -704,7 +705,7 @@ export default function MailList({
             ].filter(Boolean).join(' · ')}
             clearLabel={t('Annulla selezione', 'Cancel selection')}
             onClear={endSelection}
-            returnFocus={selectAll}
+            returnFocus={heading}
           >
             {bulkEntries.map((entry) => (
               <ToolbarButton

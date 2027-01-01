@@ -142,11 +142,12 @@ try {
   await master.press('Space');
   await rows.nth(1).locator('[data-mail-open]').click({ modifiers: ['Shift'] });
   await expect(rows.getByRole('checkbox', { checked: true })).toHaveCount(1);
-  // Esc ends the selection from a row's box and from the box over the list.
+  // Esc ends the selection from a row's box and from the box over the list. The focus is then on the title, where the
+  // keys of the list and of the app work.
   await checkboxes.nth(1).press('Escape');
   await expect(checkboxes).toHaveCount(0);
-  await expect(master).toBeFocused();
-  await master.press('Control+a');
+  await expect(page.locator('.mail-list h1')).toBeFocused();
+  await page.keyboard.press('Control+a');
   await expect(master).toBeChecked();
   await master.press('Escape');
   await expect(checkboxes).toHaveCount(0);

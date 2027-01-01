@@ -114,7 +114,7 @@ def score(text, lang):
     ids = ids_for(text)
     return weights[ids].mean().item() + intercept if ids else -1.0
 
-fixture = Path(__file__).with_name("fixtures") / "mail-otp.jsonl"
+fixture = Path(__file__).resolve().parents[2] / "app/tests/messages/mail-otp.jsonl"
 cases = [json.loads(line) for line in fixture.read_text(encoding="utf-8").splitlines()]
 counts = Counter()
 for case in cases:

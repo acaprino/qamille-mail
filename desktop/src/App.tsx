@@ -6,7 +6,7 @@ import { ruleFrom, type RuleDraft } from './lib/mail-rules';
 import { isOpen, proposal, savedRun } from './lib/saved-searches';
 import { useLand } from './ui/motion';
 import Button from './ui/Button';
-import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
+import { notify as showNotice, type NoticeAction } from './ui/Toaster';
 import { listen } from '@tauri-apps/api/event';
 import Sidebar from './components/Sidebar';
 import { AppShell, DrawerButton, QamilleBrand, TitleBar, ToolbarTab, ToolbarTabs, useMedia } from './ui/AppShell';
@@ -23,6 +23,7 @@ import {
   isAppChord,
   shortcutCoveredByLayer,
   shortcutIgnored,
+  undoesText,
   zoomKey,
 } from './lib/shortcut-guard';
 import { saidOnce, syncAlert, syncErrors, type MailSyncStatus } from './lib/mail-sync';
@@ -34,7 +35,7 @@ import SavedSearchDialog from './components/SavedSearchDialog';
 import OriginalDialog from './components/OriginalDialog';
 import RuleDialog from './components/RuleDialog';
 import ConfirmDialog from './ui/ConfirmDialog';
-import { queueSelection } from './lib/undo-notices';
+import { latestUndo } from './lib/undo-notices';
 import Onboarding from './components/Onboarding';
 import UnfinishedActions from './components/UnfinishedActions';
 import LegacyLocalNotice from './components/LegacyLocalNotice';
@@ -58,7 +59,7 @@ import { installBackgroundNotices } from './lib/background-notices';
 import { noticeTopic, type NoticeTopic } from './lib/notice-topic';
 import Icon from './ui/Icon';
 import Avatar, { AvatarGroup } from './ui/Avatar';
-import UndoStack from './components/UndoStack';
+import Notices from './components/Notices';
 import { refreshActivity } from './lib/activity-center';
 import ActivityPage from './components/ActivityPage';
 import { applyActivityEvent, type Activity } from './lib/activity';
@@ -82,7 +83,6 @@ import { useStore } from './lib/store';
 import { distinctAccountColors } from './lib/account-color';
 import { PRELOAD_WAIT, neighbours, nextGeneration, type PreloadRow, type PreloadView } from './lib/preload';
 import { tick } from './lib/tick';
-import { cn } from './lib/utils';
 import {
   applyEvent,
   applyRows,
@@ -352,6 +352,8 @@ function MainWindow() {
       // when the composer closes and nothing in the list is selected.
       composerOpeners: new Map<number, HTMLElement>(),
       creatingDrafts: new Set<string>(),
+      // Actions being taken back: until they are, neither Ctrl+Z nor a notice asks for them again.
+      undoing: new Set<number>(),
       // The last workspace reload that a composer asked for (it saved or queued something): the lists it
       // rebuilds settle when this is done.
       workspaceSettling: Promise.resolve() as Promise<unknown>,
@@ -1484,29 +1486,17 @@ function MainWindow() {
     const positionBefore = leftEntry === null ? -1 : orderBefore.indexOf(leftEntry);
     setBusy(ids, true);
     try {
-      const failure = await queueSelection(ids, async (messageId) => {
-        const pending = await call<UndoAction>('queue_mail_action', {
-          id: messageId,
-          action: a,
-          value: value || null,
-        });
-        queued(pending);
-      });
-      if (failure) {
-        const { accepted, remaining, error } = failure;
-        if (ids.length === 1) notify(errorText(error), true);
-        else notify(tr(
-          `Accodati in locale ${accepted} di ${ids.length}. Errore sul messaggio #${remaining[0]}, saltati ${remaining.length - 1}. L’esito sul server è separato. ${errorText(error)}`,
-          `Queued locally ${accepted} of ${ids.length}. Error on message #${remaining[0]}, skipped ${remaining.length - 1}. Server processing is separate. ${errorText(error)}`,
-        ), true, [{
-          label: tr(`Riprova i restanti (${remaining.length})`, `Retry remaining (${remaining.length})`),
-          run: () => void action(remaining[0], a, value, remaining),
-        }]);
-        void refresh();
-        return;
-      }
-      // UndoStack shows the local queue count alongside the actions. A second toast here
-      // would cover the very Undo button the user has only a few seconds to press.
+      // One call for all of them: they share one undo window (`UndoService::queue_together`).
+      queued(...(await call<UndoAction[]>('queue_mail_action', { ids, action: a, value: value || null })));
+      // Nothing to say here: the messages already have one notice, with their count and Undo.
+    } catch (error) {
+      if (ids.length === 1) notify(errorText(error), true);
+      else notify(tr(
+        `Nessuno dei ${ids.length} messaggi è stato modificato. ${errorText(error)}`,
+        `None of the ${ids.length} messages was changed. ${errorText(error)}`,
+      ), true, [{ label: tr('Riprova', 'Retry'), run: () => void action(id, a, value, ids) }]);
+      void refresh();
+      return;
     } finally {
       setBusy(ids, false);
     }
@@ -1637,20 +1627,30 @@ function MainWindow() {
   function selectedRowButton() {
     return mailRowButton(selectedListId());
   }
-  function queued(pending: UndoAction) {
+  function queued(...actions: UndoAction[]) {
     ++v.workspaceRequest;
     const workspace = s.workspace;
-    if (workspace)
-      s.workspace = {
-        ...workspace,
-        undo_actions: [...workspace.undo_actions.filter((a) => a.id !== pending.id), pending],
-      };
+    if (!workspace) return;
+    const ids = new Set(actions.map(({ id }) => id));
+    s.workspace = {
+      ...workspace,
+      undo_actions: [...workspace.undo_actions.filter((a) => !ids.has(a.id)), ...actions],
+    };
   }
-  async function undoPending(pending: UndoAction) {
+  /** Takes back the actions of a notice, or of the last command: one, or the messages that share it. */
+  async function undoPending(actions: UndoAction[]) {
+    const ids = actions.map(({ id }) => id).filter((id) => !v.undoing.has(id));
+    if (!ids.length) return;
+    for (const id of ids) v.undoing.add(id);
     try {
-      await call('undo_action', { id: pending.id });
+      const back = await call<UndoAction[]>('undo_action', { ids });
+      if (back.length < ids.length)
+        notify(tr('Per alcuni messaggi il tempo per annullare è scaduto.', 'The undo time has expired for some messages.'), true);
       await refresh();
-      const op = pending.operation;
+      // What follows (the message opened again, the draft) is for the newest that came back.
+      const restored = back.at(-1);
+      if (!restored) return;
+      const op = restored.operation;
       if (op.kind === 'mail') {
         // A message put away from its row without being opened comes back as it was: opening it would mark it read.
         if (s.page.items.some((e) => e.read && e.message_ids.includes(op.email_id))) await open(op.email_id);
@@ -1663,6 +1663,8 @@ function MainWindow() {
     } catch (error) {
       notify(errorText(error), true);
       await refresh();
+    } finally {
+      for (const id of ids) v.undoing.delete(id);
     }
   }
   async function dismissPending(id: number) {
@@ -1872,12 +1874,10 @@ function MainWindow() {
     const editing = shortcutIgnored(e.target);
     // AltGr is Ctrl+Alt on Windows: a typed character, never a chord (Ctrl+AltGr+K, Ctrl+AltGr+Z).
     const chord = isAppChord(e);
-    if (!inComposer && !editing && chord && !e.shiftKey && e.key.toLowerCase() === 'z') {
-      const workspace = s.workspace;
-      const latest =
-        workspace &&
-        [...workspace.undo_actions].reverse().find((a) => a.status === 'pending' && a.expires_at_ms > Date.now());
-      if (latest) {
+    if (!inComposer && !undoesText(e.target) && chord && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      const waiting = (s.workspace?.undo_actions ?? []).filter(({ id }) => !v.undoing.has(id));
+      const latest = latestUndo(waiting, Date.now());
+      if (latest.length) {
         e.preventDefault();
         void undoPending(latest);
       }
@@ -2281,7 +2281,7 @@ function MainWindow() {
         />
       ) : workspace ? (
         <div
-          className={cn('app-shell', s.composers.length > 0 && 'has-composers')}
+          className="app-shell"
           inert={s.closingWindow}
         >
           <AppShell
@@ -2728,9 +2728,6 @@ function MainWindow() {
           <p>{tr('I tuoi messaggi saranno qui tra un attimo.', 'Your messages will be here in a moment.')}</p>
         </main>
       )}
-      {!!workspace?.undo_actions.length && (
-        <UndoStack actions={workspace.undo_actions} undo={undoPending} />
-      )}
       {workspace && s.leaveTarget && (
         <UnsavedDialog
           save={() => void finishLeaving(true)}
@@ -2808,7 +2805,7 @@ function MainWindow() {
       {workspace && s.printPreview && (
         <PrintPreview emails={s.printPreview.emails} title={s.printPreview.title} close={() => (s.printPreview = null)} />
       )}
-      <Toaster label={tr('Notifiche', 'Notifications')} closeLabel={tr('Chiudi la notifica', 'Dismiss notification')} />
+      <Notices actions={workspace?.undo_actions ?? []} undo={undoPending} />
     </Reading.Provider>
   );
 }

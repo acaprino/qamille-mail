@@ -1,4 +1,4 @@
-// The single-key shortcuts of App.svelte (N, R, E, the arrows, Ctrl+Z) belong to the page, not to
+// The single-key shortcuts of App.tsx (N, R, E, the arrows) belong to the page, not to
 // a control that is typing or choosing. A key pressed inside a text field, an editable area or a
 // part of an Ark widget that reads keys itself (the listbox of a Select or Combobox, a tags input,
 // a date picker, the thumb of a slider) is the widget's: first-letter search in a list must never archive the message.
@@ -9,6 +9,15 @@ const OWN_KEYS =
 
 export function shortcutIgnored(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(OWN_KEYS) !== null;
+}
+
+// Ctrl+Z belongs to a control only where there is text to take back. A bulk action leaves the focus in the bar of the
+// ticked rows, or on a box: from there it takes the action back, while the single keys stay off, because E would
+// archive the open message and not the ticked ones.
+const TEXT = 'input:not([type="checkbox"]),textarea,[contenteditable]:not([contenteditable="false"])';
+
+export function undoesText(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(TEXT) !== null;
 }
 
 // A dialog, popover or menu owns the keys while it holds the focus, and an open modal dialog owns

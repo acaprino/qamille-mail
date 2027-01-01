@@ -6,6 +6,7 @@ import { compose } from '../support/fake-google/index.mjs';
 import { leaves, words } from '../support/fake-google/mime.mjs';
 import { assert, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
 import { ALBA, BRUNO, date } from './dati.mjs';
+import { undoButton } from '../support/undo.mjs';
 
 const inbox = '\\Inbox';
 const archived = (m) => m.place === 'all' && !m.labels.has(inbox);
@@ -81,22 +82,20 @@ export async function silently(app, run) {
 }
 /**
  * Answers a command of the program in its place, where the real one opens a window nobody could close, or to make it
- * fail (`error`; only for the message `id`, if given). `run` gets a function that gives back what was asked.
+ * fail (`error`). `run` gets a function that gives back what was asked.
  */
-export async function answering(app, command, answer, run, { error = false, id } = {}) {
-  await app.page.evaluate(([command, answer, error, id]) => {
+export async function answering(app, command, answer, run, { error = false } = {}) {
+  await app.page.evaluate(([command, answer, error]) => {
     const real = window.fetch;
     const asked = [];
     window.liveAnswer = { asked, end: () => { window.fetch = real; } };
     // Tauri's own way for an `invoke`: a request to ipc.localhost.
     window.fetch = (url, options) => {
       if (!String(url).endsWith(`/${command}`)) return real(url, options);
-      const args = JSON.parse(options.body);
-      if (id !== undefined && args.id !== id) return real(url, options);
-      asked.push(args);
+      asked.push(JSON.parse(options.body));
       return Promise.resolve(new Response(JSON.stringify(answer), { headers: { 'Tauri-Response': error ? 'error' : 'ok', 'content-type': 'application/json' } }));
     };
-  }, [command, answer, error, id]);
+  }, [command, answer, error]);
   const asked = () => app.page.evaluate(() => window.liveAnswer.asked);
   try { return await run(asked); } finally { await app.page.evaluate(() => window.liveAnswer?.end()); }
 }
@@ -293,7 +292,7 @@ const steps = [
   }],
   ['Quando il messaggio lascia l’elenco si apre il seguente', async (app) => {
     const ids = await fresh(app, ['Attesa uno', 'Attesa due', 'Posticipo uno', 'Posticipo due', 'Cestino uno', 'Cestino due']);
-    for (const [index, action] of [[2, 'snooze'], [3, 'snooze'], [4, 'moveToTrash'], [5, 'moveToTrash']]) await app.invoke('queue_mail_action', { id: ids[index], action, value: action === 'snooze' ? 'Tomorrow' : null });
+    for (const [index, action] of [[2, 'snooze'], [3, 'snooze'], [4, 'moveToTrash'], [5, 'moveToTrash']]) await app.invoke('queue_mail_action', { ids: [ids[index]], action, value: action === 'snooze' ? 'Tomorrow' : null });
     for (const [name, folder, command] of [['Attesa', 'Posta in arrivo', 'Aspetto una risposta'], ['Posticipo', 'Posticipati', 'Annulla posticipo'], ['Cestino', 'Cestino', 'Sposta in Posta in arrivo']]) {
       if (name === 'Cestino') await on(app, 'Cestino uno', 'is in the bin', trashed);
       await app.folder(folder);
@@ -310,7 +309,7 @@ const steps = [
     await app.open('Da annullare');
     await app.command('Archivia messaggio');
     await gone(app, 'Da annullare');
-    await app.notices.getByRole('button', { name: /^Annulla: .*Da annullare/ }).click();
+    await undoButton(app.page, 'Da annullare').click();
     await app.row('Da annullare').waitFor();
     await app.page.waitForTimeout(6000);
     assert.ok(app.box.one('Da annullare').labels.has(inbox));
@@ -453,12 +452,23 @@ const steps = [
       if (await menu()) await windows('post', hwnd, 0x100, 0x1b);
     }
   }],
-  ['Due messaggi scelti si archiviano insieme', async (app) => {
-    await app.button('Seleziona messaggi').click();
-    for (const subject of ['Insieme uno', 'Insieme due']) await app.row(subject).locator('[data-scope="checkbox"][data-part="root"]').click();
-    await app.page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).getByRole('button', { name: 'Archivia', exact: true }).click();
-    await gone(app, 'Insieme uno');
-    await until('both archived on Gmail', () => ['Insieme uno', 'Insieme due'].every((s) => archived(app.box.one(s))));
+  ['Due messaggi scelti si archiviano insieme, e Ctrl+Z li riporta insieme', async (app) => {
+    const both = ['Insieme uno', 'Insieme due'];
+    const archive = async () => {
+      for (const subject of both) await app.row(subject).locator('[data-scope="checkbox"][data-part="root"]').click();
+      await app.page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).getByRole('button', { name: 'Archivia', exact: true }).click();
+      for (const subject of both) await gone(app, subject);
+    };
+    for (let press = 0; press < 2; press += 1) await app.page.getByRole('checkbox', { name: 'Seleziona i messaggi caricati' }).press('Space');
+    await archive();
+    // One command, one time to undo: a longer choice comes back whole too.
+    const ends = (await actions(app)).filter((a) => both.includes(a.subject)).map((a) => a.expires_at_ms);
+    assert.ok(ends.length === 2 && ends[0] === ends[1], `both end together: ${ends}`);
+    // The focus is still on «Archivia», in the bar.
+    await app.page.keyboard.press('Control+z');
+    for (const subject of both) await app.row(subject).waitFor();
+    await archive();
+    await until('both archived on Gmail', () => both.every((s) => archived(app.box.one(s))));
   }],
   ['Con i messaggi scelti: letti, non letti, completati, nel cestino e «Annulla selezione»', async (app) => {
     const pairs = [['Scelto uno', 'Scelto due'], ['Finito uno', 'Finito due'], ['Buttato uno', 'Buttato due']];
@@ -484,12 +494,11 @@ const steps = [
   }],
   ['«Seleziona i messaggi caricati», «Stampa selezionati» e «Scarica .mbox»', async (app) => {
     const ids = await fresh(app, ['In stampa uno', 'In stampa due']);
-    await app.button('Seleziona messaggi').click();
     const bar = app.page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' });
-    const all = list(app).locator('[data-scope="checkbox"][data-part="root"]').filter({ hasText: 'Seleziona i messaggi caricati' });
-    await all.click();
+    const all = app.page.getByRole('checkbox', { name: 'Seleziona i messaggi caricati' });
+    await all.press('Space');
     await bar.getByText(`${await rowsOf(app).count()} selezionati`).waitFor();
-    await all.click();
+    await all.press('Space');
     await bar.getByText('0 selezionati', { exact: true }).waitFor();
     await pick(app, ['In stampa uno', 'In stampa due']);
     await app.button('Stampa selezionati', bar).click();
@@ -507,15 +516,17 @@ const steps = [
       assert.equal((await first(asked)).token, 41);
     });
   }],
-  ['Se una parte dei messaggi scelti non si accoda, «Riprova i restanti» la finisce', async (app) => {
+  ['Se i messaggi scelti non si accodano nessuno cambia, e «Riprova» li archivia tutti', async (app) => {
     const subjects = ['Resto uno', 'Resto due', 'Resto tre'];
     const ids = await fresh(app, subjects);
     const bar = await pick(app, subjects);
-    await answering(app, 'queue_mail_action', { code: 'storage', message: 'Prova di errore' }, async () => {
+    const refused = app.page.locator('[data-toast-id]').filter({ hasText: 'Nessuno dei 3 messaggi è stato modificato.' });
+    await answering(app, 'queue_mail_action', { code: 'storage', message: 'Prova di errore' }, async (asked) => {
       await app.button('Archivia', bar).click();
-      await app.button('Riprova i restanti (2)').waitFor();
-    }, { error: true, id: ids[1] });
-    await app.button('Riprova i restanti (2)').click();
+      await refused.waitFor();
+      assert.deepEqual((await asked()).map((command) => command.ids.sort()), [ids.sort()], 'one command for the three');
+    }, { error: true });
+    await app.button('Riprova', refused).click();
     await until('Gmail: all archived', () => subjects.every((subject) => archived(app.box.one(subject))));
   }],
   ['Un elenco che non si carica lo dice, e «Riprova» lo carica', async (app) => {
@@ -1129,7 +1140,7 @@ const steps = [
     app.google.passwords.set(OTHER, 'cambiata altrove');
     try {
       const archive = async (from, to) => {
-        for (const id of ids.slice(from, to)) await app.invoke('queue_mail_action', { id, action: 'archive', value: null });
+        await app.invoke('queue_mail_action', { ids: ids.slice(from, to), action: 'archive', value: null });
         for (const session of app.google.imapSessions) session.destroy();
         await until('Gmail refused', async () => await failed() === to - from, { timeout: 60000 });
       };

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Separator } from '../ui/Layout';
-import { reportBottomRoom } from '../lib/bottom-room';
+import { reportDockRoom } from '../lib/bottom-room';
 import DraftTabs, { type DraftTab } from '../ui/DraftTabs';
 import { desktop, errorText } from '../lib/api';
 import type { ComposerHandle, ComposerState } from '../lib/composer';
@@ -62,13 +62,13 @@ export default function ComposerDock(props: ComposerDockProps) {
   useEffect(() => {
     const element = dock.current;
     if (!element) return;
-    const report = () => reportBottomRoom('dock', element.getBoundingClientRect().height);
+    const report = () => reportDockRoom(element.getBoundingClientRect().height);
     report();
     const watch = new ResizeObserver(report);
     watch.observe(element);
     return () => {
       watch.disconnect();
-      reportBottomRoom('dock', 0);
+      reportDockRoom(0);
     };
   }, []);
   useLayoutEffect(() => {

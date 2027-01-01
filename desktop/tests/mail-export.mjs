@@ -1,6 +1,7 @@
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { undoButton, undoNotices } from './support/undo.mjs';
 
 const fixture = JSON.parse(
   await fs.readFile(new URL('../src/lib/sample.json', import.meta.url), 'utf8'),
@@ -99,14 +100,16 @@ try {
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
   const rows = page.locator('.mail-row');
   const checkboxes = rows.getByRole('checkbox');
-  const select = page.getByRole('button', { name: 'Select messages', exact: true });
+  const master = page.getByRole('checkbox', { name: 'Select loaded messages' });
+  // Two presses on the box over the list: every loaded row ticked, then none, with the boxes left on the rows.
+  const select = { click: async () => { for (let press = 0; press < 2; press += 1) await master.press('Space'); } };
   // The filter over the inbox: all the mail, or one kind of it.
   const kinds = page.getByRole('group', { name: 'Kind of mail' });
   await expect(checkboxes).toHaveCount(0);
   await expect(rows.first().locator('[data-slot=avatar]')).toBeVisible();
   const reading = await page.locator('.message-title').innerText();
   await rows.first().locator('[data-mail-open]').click({ modifiers: ['Control'] });
-  await expect(select).toHaveAttribute('aria-pressed', 'true');
+  await expect(master).toHaveAttribute('aria-checked', 'mixed');
   await expect(checkboxes.first()).toBeChecked();
   await checkboxes.nth(1).press('Space');
   await expect(page.locator('.message-title')).toHaveText(reading);
@@ -120,13 +123,35 @@ try {
   await page.getByRole('button', { name: 'Print selected' }).click();
   await expect(page.locator('.print-message')).toHaveCount(2);
   await page.getByRole('button', { name: 'Close print preview' }).click();
-  const master = page.getByRole('checkbox', { name: 'Select loaded messages' });
   await expect(master).toHaveAttribute('aria-checked', 'mixed');
   await master.press('Space');
   await expect(master).toBeChecked();
   // The inbox is one list: every loaded row is on screen, none in a closed group.
   await expect(page.getByRole('status').filter({ hasText: /in collapsed groups/ })).toHaveCount(0);
   assert.equal(await checkboxes.count(), await rows.getByRole('checkbox', { checked: true }).count());
+  // Shift takes the rows from the one ticked last to the one pressed, without opening it; Ctrl+A takes every loaded row.
+  await master.press('Space');
+  await expect(rows.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await checkboxes.nth(0).press('Space');
+  await rows.nth(2).locator('[data-mail-open]').click({ modifiers: ['Shift'] });
+  await expect(rows.getByRole('checkbox', { checked: true })).toHaveCount(3);
+  await expect(page.locator('.message-title')).toHaveText(reading);
+  await rows.nth(2).locator('[data-mail-open]').press('Control+a');
+  await expect(master).toBeChecked();
+  // With none ticked any more, Shift has no row to start from.
+  await master.press('Space');
+  await rows.nth(1).locator('[data-mail-open]').click({ modifiers: ['Shift'] });
+  await expect(rows.getByRole('checkbox', { checked: true })).toHaveCount(1);
+  // Esc ends the selection from a row's box and from the box over the list. The focus is then on the title, where the
+  // keys of the list and of the app work.
+  await checkboxes.nth(1).press('Escape');
+  await expect(checkboxes).toHaveCount(0);
+  await expect(page.locator('.mail-list h1')).toBeFocused();
+  await page.keyboard.press('Control+a');
+  await expect(master).toBeChecked();
+  await master.press('Escape');
+  await expect(checkboxes).toHaveCount(0);
+  await expect(master).not.toBeChecked();
   await kinds.getByRole('button', { name: 'Notifications', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
   await select.click();
@@ -152,24 +177,36 @@ try {
   assert.deepEqual(errors, []);
   console.log('PASS folder selection reset and zero browser errors');
 
-  // A separate toast used to hide the bottom Undo until its countdown expired.
+  // A separate toast used to hide the bottom Undo until its countdown expired, and a notice for each message used to
+  // pile up over the page: the messages of one action share a notice, and its Undo brings them all back.
   await page.reload();
   await expect(page.locator('.message-title')).toHaveText(anchor.subject);
   await select.click();
   await checkboxes.first().press('Space');
   await checkboxes.nth(1).press('Space');
   await bar.getByRole('button', { name: 'Archive', exact: true }).click();
-  const recent = page.getByRole('region', { name: 'Recent email actions' });
-  await expect(recent.getByText(/2 messages queued locally/)).toBeVisible();
-  const buttons = recent.getByRole('button', { name: /^Undo:/ });
-  await expect(buttons).toHaveCount(2);
-  for (const button of await buttons.all()) await button.click({ trial: true, timeout: 1500 });
-  await buttons.first().click();
-  await expect(buttons).toHaveCount(1);
-  await expect(recent.getByText(/messages queued locally/)).toHaveCount(0);
-  await buttons.first().click();
-  await expect(recent).toHaveCount(0);
+  const recent = undoNotices(page);
+  await expect(recent).toHaveCount(1);
+  await expect(recent.getByText('Archived: 2 messages', { exact: true })).toBeVisible();
+  await undoButton(page).click({ timeout: 1500 });
+  // A message left behind would keep a notice of its own until its time ran out.
+  await expect(recent).toHaveCount(0, { timeout: 1500 });
   assert.deepEqual(errors, []);
+
+  // Ctrl+Z brings both back too, from the bar, where the press on Archive leaves the focus. Pressed again while they are
+  // on their way, it asks nothing more for them: the preview would refuse, and a notice would say so.
+  const listed = await rows.count();
+  await checkboxes.first().press('Space');
+  await checkboxes.nth(1).press('Space');
+  await bar.getByRole('button', { name: 'Archive', exact: true }).click();
+  await expect(rows).toHaveCount(listed - 2);
+  await page.evaluate(() => (window.__previewCommandDelay = { undo_action: 200 }));
+  for (let press = 0; press < 2; press += 1) await page.keyboard.press('Control+z');
+  await expect(rows).toHaveCount(listed, { timeout: 1500 });
+  await expect(page.locator('[data-scope="toast"][data-part="root"]')).toHaveCount(0, { timeout: 1500 });
+  await page.evaluate(() => delete window.__previewCommandDelay);
+  assert.deepEqual(errors, []);
+  console.log('PASS Undo and Ctrl+Z bring back every message of one action');
 
   // The desktop answers an export with a token for the saved file, and the notice offers Open and Show in
   // folder. The preview only downloads, so its export module is made to answer like the desktop; the

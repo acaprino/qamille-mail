@@ -102,7 +102,7 @@ Per un agente
 ```js
 await (async (page) => {
           await composer(page).getByRole('button', { name: 'Invia', exact: true }).click();
-          await page.getByRole('button', { name: /^Annulla: .*Prova annullamento/ }).click({ timeout: 4000 });
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').filter({ hasText: 'Prova annullamento' }).getByRole('button', { name: 'Annulla', exact: true }).click({ timeout: 4000 });
           await composer(page).getByText('Testo da recuperare').waitFor();
         })(page);
 await finish(page, false, 300);

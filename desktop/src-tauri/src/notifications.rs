@@ -407,7 +407,7 @@ fn announce(app: &AppHandle, context: &ServiceContext, mail: &MailService, fact:
 
 #[cfg(windows)]
 fn verification_code(mail: &MailService, email: &qamille::model::Email) -> Option<String> {
-    use crate::mail_otp;
+    use qamille::domain::mail_otp;
 
     if !email.remote_only || mail_otp::is_reply_or_forward(&email.subject) {
         return mail_otp::find(&email.subject, &email.body);

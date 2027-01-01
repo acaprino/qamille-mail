@@ -1,0 +1,17 @@
+From: Example <alert@example.test>
+To: Reader <reader@example.test>
+Subject: example.test | 2FA Code
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<!DOCTYPE html>
+<html>
+<head><title>example.test | 2FA Code</title></head>
+<body>
+<table role="presentation"><tr><td>&nbsp;</td><td>
+Hello there,<br><br>
+<p>Your 2FA code is:</p><div style="font-weight:bold; letter-spacing:4px">QWXJTRNBZY</div><p>Sent Jan 1 at 2:10 PM UTC. This code works until 2:15 PM UTC.</p>
+<br>Thank you,<br>The Example Team
+</td></tr></table>
+<footer>12345 Example Road, Suite 54321<br>Example, OR 98765, US<br>1.800.555.0100</footer>
+</body></html>

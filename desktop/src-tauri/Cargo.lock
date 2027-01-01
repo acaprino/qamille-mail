@@ -3340,7 +3340,7 @@ dependencies = [
 
 [[package]]
 name = "qamille"
-version = "0.0.14"
+version = "0.0.15"
 dependencies = [
  "argon2",
  "chrono",
@@ -3356,6 +3356,7 @@ dependencies = [
  "mail-parser",
  "native-tls",
  "open",
+ "regex",
  "ring",
  "rusqlite",
  "serde",
@@ -3373,11 +3374,10 @@ dependencies = [
 
 [[package]]
 name = "qamille-desktop"
-version = "0.0.14"
+version = "0.0.15"
 dependencies = [
  "open",
  "qamille",
- "regex",
  "rfd",
  "serde",
  "serde_json",

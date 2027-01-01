@@ -490,7 +490,10 @@ export default [
     // one row on the screen, so the oldest, which only «Carica altri» reaches, is another action.
     await app.page.evaluate(async (id) => {
       const { invoke } = window.__TAURI_INTERNALS__;
-      for (let i = 0; i <= 100; i++) await invoke('undo_action', { id: (await invoke('queue_mail_action', { id, action: i ? 'archive' : 'moveToTrash', value: null })).id });
+      for (let i = 0; i <= 100; i++) {
+        const [queued] = await invoke('queue_mail_action', { ids: [id], action: i ? 'archive' : 'moveToTrash', value: null });
+        await invoke('undo_action', { ids: [queued.id] });
+      }
     }, items[0].id);
     await app.folder('Cronologia delle attività');
     const page = app.page.locator('section.activity-page');

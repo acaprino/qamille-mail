@@ -165,7 +165,7 @@ test('events of other kinds leave the registry untouched (same object)', () => {
 });
 
 test('an undo action past its window is counted as confirming, with a stable start', () => {
-  // Inside the window the action is UndoStack's: the indicator does not count it.
+  // Inside the window the action has its notice: the indicator does not count it.
   assert.deepEqual(withConfirming([], [undoAction(1)], 4999), []);
   // The window closes (or the event says `committing`): the count appears.
   const committing = undoAction(1, { status: 'committing' });
@@ -188,7 +188,7 @@ test('an undo action past its window is counted as confirming, with a stable sta
   assert.deepEqual(withConfirming(two, [], 8000), []);
   // A failed action is a notice of its own, never a confirmation in progress.
   assert.deepEqual(withConfirming([], [undoAction(1, { status: 'failed', error: 'x' })], 6000), []);
-  // A retrying confirmation keeps its own row in the stack: not counted here.
+  // A retrying confirmation has its own row in the page: not counted here.
   assert.deepEqual(
     withConfirming([], [undoAction(1, { attempts: 1, retry_at_ms: 20_000 })], 6000),
     [],

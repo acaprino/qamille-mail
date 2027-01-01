@@ -2,6 +2,7 @@ import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { openAllGroups } from './support/groups.mjs';
+import { undoButton, undoNotices } from './support/undo.mjs';
 // Browser preview only: it slows the mock backend through `window.__previewCommandDelay`
 // (src/lib/preview.ts). INV-006: a triage action disables only the element acted on, and
 // only until the backend has accepted it; opening the next message never holds the interface.
@@ -26,8 +27,7 @@ const done = reader.getByRole('button', { name: 'Done', exact: true });
 const archive = reader.getByRole('button', { name: 'Archive message', exact: true });
 const heading = (subject) => reader.getByRole('heading', { name: subject, exact: true });
 const row = (subject) => page.locator('.mail-row', { hasText: subject });
-const notices = page.getByRole('region', { name: 'Recent email actions' });
-const undos = notices.getByRole('button', { name: /^Undo:/ });
+const undos = undoNotices(page);
 const delay = (commands) =>
   page.evaluate((value) => (window.__previewCommandDelay = value), commands);
 const calls = () => page.evaluate(() => [...window.__previewCalls]);
@@ -60,7 +60,7 @@ try {
     await complete(subjects.b).click();
     await expect(row(subjects.b)).toHaveCount(0);
     await expect(heading(subjects.a)).toBeVisible();
-    await undos.first().click();
+    await undoButton(page).click();
     await expect(row(subjects.b)).toHaveClass(/unread/);
     await expect(heading(subjects.a)).toBeVisible();
   });
@@ -165,7 +165,9 @@ try {
     await expect(heading(subjects.b)).toBeVisible();
     await done.click({ timeout: 300 });
     await expect(heading(subjects.c)).toBeVisible();
-    await expect(undos).toHaveCount(2);
+    // The two messages share one notice.
+    await expect(undos).toHaveCount(1);
+    await expect(undos).toContainText('2 messages');
     await expect(row(subjects.a)).toHaveCount(0);
     await expect(row(subjects.b)).toHaveCount(0);
     await expect(row(subjects.c)).toHaveClass(/(^|\s)selected(\s|$)/);
@@ -217,7 +219,7 @@ try {
     await expect(undos).toHaveCount(1);
     await expect(heading(subjects.b)).toBeVisible();
     await page.keyboard.press('e');
-    await expect(undos).toHaveCount(2, { timeout: 500 });
+    await expect(undos).toContainText('2 messages', { timeout: 500 });
   });
   await step('A refused action says why, frees its buttons and reloads the list', async () => {
     await ready();
@@ -320,9 +322,7 @@ try {
   const tThread = tRows.filter({ has: tp.locator('.thread-toggle', { hasText: '2' }) });
   const tThreadPin = tThread.locator('.row-pin');
   const tOtherPin = tRows.filter({ hasText: subjects.c }).locator('.row-pin');
-  const tUndos = tp
-    .getByRole('region', { name: 'Recent email actions' })
-    .getByRole('button', { name: /^Undo:/ });
+  const tUndos = undoNotices(tp);
   const tQueued = () =>
     tp.evaluate(() => window.__previewCalls.filter((c) => c === 'queue_mail_action').length);
   const threadReady = async () => {
@@ -334,10 +334,8 @@ try {
     await expect(tReaderPin).toBeEnabled();
     await tThread.locator('[data-mail-open]').hover();
   };
-  await step('A conversation is locked as a whole until all its messages are accepted', async () => {
+  await step('A conversation is locked as a whole until its messages are accepted', async () => {
     await threadReady();
-    // Each message takes 1.5 s to accept, so the second one starts at 1.5 s and ends at 3 s: the
-    // controls have 1.5 s of margin at the moment the second call is seen, not tens of ms.
     await tp.evaluate(() => (window.__previewCommandDelay = { queue_mail_action: 1500 }));
     const before = await tQueued();
     await tThreadPin.click();
@@ -345,30 +343,27 @@ try {
     await expect(tThreadPin).toBeDisabled({ timeout: 300 });
     await expect(tReaderPin).toBeDisabled({ timeout: 300 });
     await expect(tOtherPin).toBeEnabled();
-    // The second message is being accepted; the first one's controls are still locked.
-    await expect.poll(async () => (await tQueued()) - before, { intervals: [25] }).toBe(2);
-    await expect(tThreadPin).toBeDisabled();
-    await expect(tReaderPin).toBeDisabled();
     await expect(tThreadPin).toBeEnabled({ timeout: 3000 });
     await expect(tReaderPin).toBeEnabled();
-    await expect(tUndos).toHaveCount(2);
+    // One command for its two messages, and one notice.
+    assert.equal((await tQueued()) - before, 1);
+    await expect(tUndos).toHaveCount(1);
+    await expect(tUndos).toContainText('2 messages');
   });
-  await step('A refusal half way through a conversation frees all its messages', async () => {
+  await step('A refused conversation frees all its messages, and Retry acts on all of them', async () => {
     await threadReady();
-    await tp.evaluate(() => (window.__previewCommandDelay = { queue_mail_action: 600 }));
-    const before = await tQueued();
-    await tThreadPin.click();
-    // The first message has been accepted and the second is being sent: refuse that one (a
-    // refusal is decided when the wait of the call ends).
-    await expect.poll(async () => (await tQueued()) - before).toBe(2);
     await tp.evaluate(
       () => (window.__previewCommandFail = { queue_mail_action: 'Synthetic refusal' }),
     );
-    await expect(tp.locator('[data-scope="toast"][data-part="root"]').filter({ hasText: 'Synthetic refusal' })).toBeVisible();
+    await tThreadPin.click();
+    const refused = tp.locator('[data-scope="toast"][data-part="root"]').filter({ hasText: 'Synthetic refusal' });
+    await expect(refused).toContainText('None of the 2 messages was changed.');
     await expect(tThreadPin).toBeEnabled();
     await expect(tReaderPin).toBeEnabled();
-    await expect(tUndos).toHaveCount(1);
-    assert.equal((await tQueued()) - before, 2);
+    await expect(tUndos).toHaveCount(0);
+    await tp.evaluate(() => (window.__previewCommandFail = {}));
+    await refused.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(tUndos).toContainText('2 messages');
   });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: results.length, errors }));

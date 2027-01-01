@@ -7,10 +7,11 @@ use serde::Serialize;
 use std::time::{Duration, Instant};
 use tauri::State;
 
+/// One command on the messages `ids`, which share one undo window (`UndoService::queue_together`).
 #[tauri::command]
-pub async fn queue_mail_action(state: State<'_, DesktopState>, id: u64, action: String, value: Option<String>) -> AppResult<UndoAction> {
+pub async fn queue_mail_action(state: State<'_, DesktopState>, ids: Vec<u64>, action: String, value: Option<String>) -> AppResult<Vec<UndoAction>> {
     let s = state.undo.clone();
-    blocking(move || s.queue_mail(id, action, value)).await
+    blocking(move || s.queue_together(&ids, action, value)).await
 }
 /// `accepted`: the warnings the person read before «Invia comunque». A send that raises others is refused with
 /// `send_confirmation_required`, and the page asks for them with `send_warnings`.
@@ -23,10 +24,11 @@ pub async fn queue_draft_action(state: State<'_, DesktopState>, id: u64, action:
     })
     .await
 }
+/// Takes back together what of `ids` still can be, and answers that (`UndoService::undo_together`).
 #[tauri::command]
-pub async fn undo_action(state: State<'_, DesktopState>, id: u64) -> AppResult<UndoAction> {
+pub async fn undo_action(state: State<'_, DesktopState>, ids: Vec<u64>) -> AppResult<Vec<UndoAction>> {
     let s = state.undo.clone();
-    blocking(move || s.undo(id)).await
+    blocking(move || s.undo_together(&ids)).await
 }
 #[tauri::command]
 pub async fn dismiss_action(state: State<'_, DesktopState>, id: u64) -> AppResult<()> {

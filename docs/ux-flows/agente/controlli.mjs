@@ -4,16 +4,18 @@ const interactive = /^\s*- (button|checkbox|combobox|gridcell|link|listbox|menui
 
 // Runs in the sample preview. Inspect the centre without scrolling, focusing or clicking.
 export function buttonsUnderNotices({ document, innerWidth, innerHeight } = window) {
+  // Sigrid's notices, those with «Annulla» included.
+  const notice = '[data-scope="toast"]';
   const covered = [];
   for (const button of document.querySelectorAll('button, [role="button"]')) {
-    if (button.closest('[inert], [aria-hidden="true"], [aria-disabled="true"], :disabled, [data-scope="toast"]')) continue;
+    if (button.closest(`[inert], [aria-hidden="true"], [aria-disabled="true"], :disabled, ${notice}`)) continue;
     if (!button.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
     const box = button.getBoundingClientRect();
     const x = box.x + box.width / 2;
     const y = box.y + box.height / 2;
     if (!box.width || !box.height || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
     const hit = document.elementFromPoint(x, y);
-    if (hit?.closest('[data-scope="toast"]')) {
+    if (hit?.closest(notice)) {
       const name = button.getAttribute('aria-label') || button.innerText.trim() || '(senza nome)';
       covered.push(`${name} (${Math.round(x)}, ${Math.round(y)})`);
     }

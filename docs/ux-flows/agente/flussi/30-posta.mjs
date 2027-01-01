@@ -221,12 +221,12 @@ flowchart TD
     steps: [
       {
         user: 'Apre «Q4 proposal» e preme «Completa»',
-        see: 'La riga lascia Posta in arrivo, il pannello passa al messaggio successivo e in basso compare l’avviso «Segnato come fatto» con «Annulla» e la barra del tempo.',
+        see: 'La riga lascia Posta in arrivo, il pannello passa al messaggio successivo e in basso compare l’avviso «Segnato come fatto: Q4 proposal» con «Annulla» e la barra del tempo.',
         shot: 'completato',
         run: async (page) => {
           await row(page, 'Q4 proposal').click();
           await page.getByRole('toolbar', { name: 'Azioni sul messaggio' }).getByRole('button', { name: 'Completa', exact: true }).click();
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).getByRole('button', { name: /^Annulla/ }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').getByRole('button', { name: 'Annulla', exact: true }).waitFor();
         },
       },
       {
@@ -234,7 +234,7 @@ flowchart TD
         see: 'Il messaggio torna in Posta in arrivo, al posto della sua data.',
         shot: 'annullato',
         run: async (page) => {
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).getByRole('button', { name: /^Annulla/ }).click();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').getByRole('button', { name: 'Annulla', exact: true }).click();
           await row(page, 'Q4 proposal').waitFor();
         },
       },
@@ -246,7 +246,7 @@ flowchart TD
           await row(page, 'Photos from the trip').click();
           await page.getByRole('heading', { name: 'Photos from the trip', level: 2 }).waitFor();
           await page.getByRole('button', { name: 'Archivia messaggio' }).click();
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).getByRole('button', { name: /^Annulla/ }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').getByRole('button', { name: 'Annulla', exact: true }).waitFor();
         },
       },
       {
@@ -267,7 +267,7 @@ flowchart TD
           await row(page, 'Photos from the trip').click();
           await more(page).click();
           await page.getByRole('menuitem', { name: 'Sposta il messaggio nel cestino' }).click();
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).getByRole('button', { name: /^Annulla/ }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').getByRole('button', { name: 'Annulla', exact: true }).waitFor();
         },
       },
     ],
@@ -275,11 +275,11 @@ flowchart TD
       'Tastiera, con «Scorciatoie a un tasto» attive: `E` archivia il messaggio aperto. In Inviati e in Archivio «Archivia» è spento, tranne per un messaggio scritto a sé stessi che è ancora in Posta in arrivo.',
       'In Posta in arrivo «Completa messaggio» e «Fissa messaggio» compaiono al passaggio del puntatore o con il focus da tastiera. La sola selezione lascia libero lo spazio. Su touch restano visibili. Durante la ricerca o la selezione multipla manca «Completa messaggio».',
       'Il tempo per annullare si sceglie in Impostazioni → Generali → «Tempo per annullare».',
-      'Più azioni vicine si impilano, un avviso ciascuna. Ciò che non è riuscito sta in cima alla pagina, in ogni sezione, finché non si chiude: due o più conferme non riuscite sono un solo avviso «n azioni non confermate», e «Ignora tutte» le toglie tutte.',
+      'Più azioni vicine stanno in una pila, un avviso per tipo di azione, la più recente davanti. La pila si apre verso l’alto al passaggio del puntatore, con Tab o premendo il numero degli avvisi dietro. La croce chiude l’avviso e lascia l’azione: fino alla scadenza la annulla ancora `Ctrl+Z`. Ciò che non è riuscito sta in cima alla pagina, in ogni sezione, finché non si chiude: due o più conferme non riuscite sono un solo avviso «n azioni non confermate», e «Ignora tutte» le toglie tutte.',
       'Ciò che aspetta la connessione sta anch’esso in cima alla pagina: un solo avviso dice il motivo e i secondi al prossimo tentativo, con «Rinuncia» accanto a ogni azione. Un errore definitivo offre «Ignora l’azione non riuscita». Ignorare l’avviso non ripete l’azione.',
       'Se il messaggio appartiene a una cartella diversa da Posta in arrivo ha in più, in «Altre azioni sul messaggio», la voce «Sposta in Posta in arrivo».',
     ],
-    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/UndoStack.tsx', 'desktop/src/components/UnfinishedActions.tsx', 'desktop/src/lib/undo-notices.ts', 'desktop/src/App.tsx'],
+    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/Notices.tsx', 'desktop/src/components/UnfinishedActions.tsx', 'desktop/src/lib/undo-notices.ts', 'desktop/src/App.tsx'],
   },
   {
     id: 'posta-fissare-non-letto',
@@ -365,7 +365,7 @@ flowchart TD
         shot: 'posticipato',
         run: async (page) => {
           await page.getByRole('menu', { name: 'Posticipa a…' }).getByRole('menuitem', { name: /^Domani (?!sera\b)/i }).click();
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').waitFor();
         },
       },
       {
@@ -446,11 +446,10 @@ flowchart LR
         },
       },
       {
-        user: 'Attiva «Seleziona messaggi» e «Seleziona i messaggi caricati».',
+        user: 'Spunta la casella «Seleziona i messaggi caricati» sopra l’elenco.',
         see: 'La barra indica due selezionati di cui uno in gruppi chiusi.',
         run: async (page) => {
-          await page.getByRole('button', { name: 'Seleziona messaggi' }).click();
-          await page.getByText('Seleziona i messaggi caricati', { exact: true }).click();
+          await page.getByRole('checkbox', { name: 'Seleziona i messaggi caricati' }).press('Space');
           await page.getByRole('status').filter({ hasText: /2 selezionati.*1 in gruppi chiusi/ }).waitFor();
         },
       },
@@ -461,7 +460,7 @@ flowchart LR
           await page.getByRole('button', { name: /Un giorno/ }).click();
           await page.locator('.mail-row input:checked').nth(1).waitFor({ state: 'attached' });
           await page.getByText(/in gruppi chiusi/).waitFor({ state: 'hidden' });
-          await page.getByText('Seleziona i messaggi caricati', { exact: true }).click();
+          await page.getByRole('checkbox', { name: 'Seleziona i messaggi caricati' }).press('Space');
           await page.getByRole('status').filter({ hasText: '0 selezionati' }).waitFor();
         },
       },
@@ -474,13 +473,15 @@ flowchart LR
     title: 'Agire su più messaggi insieme',
     category,
     page: 'Posta in arrivo',
-    summary: 'Entra nella selezione, spunta più righe e le archivia, completa, stampa o esporta.',
-    goal: 'Il pulsante «Seleziona messaggi» mette una casella su ogni riga e una barra di azioni sopra l’elenco: archivia, cestina, completa, segna come letto o non letto, stampa, scarica in .mbox.',
+    summary: 'Spunta tutte le righe o solo alcune e le archivia, completa, stampa o esporta.',
+    goal: 'La casella sopra l’elenco, sempre in vista, spunta tutti i messaggi caricati, mette una casella su ogni riga e apre una barra di azioni sopra l’elenco: archivia, cestina, completa, segna come letto o non letto, stampa, scarica in .mbox.',
     diagram: `
 flowchart TD
-  A[Elenco] -->|«Seleziona messaggi»| B[Caselle sulle righe, barra delle azioni spenta]
-  B -->|spunta una o più righe| C[«n selezionati», azioni accese]
-  B -->|«Seleziona i messaggi caricati»| C
+  A[Elenco] -->|casella «Seleziona i messaggi caricati»| C[«n selezionati», caselle sulle righe, azioni accese]
+  A -->|Ctrl+A nell’elenco| C
+  A -->|Ctrl+clic su una riga| C
+  C -->|toglie la spunta generale| B[«0 selezionati», azioni spente]
+  B -->|spunta una o più righe, Shift+clic per un intervallo| C
   C -->|Archivia / Sposta nel cestino / Completa| D[Righe fuori dall’elenco, avviso con «Annulla»]
   C -->|Segna come letto / non letto| E[Righe lette o non lette]
   C -->|Stampa selezionati| F[Anteprima di stampa]
@@ -488,12 +489,16 @@ flowchart TD
   C -->|«Annulla selezione»| A`,
     steps: [
       {
-        user: 'Preme «Seleziona messaggi»',
-        see: 'Ogni riga ha una casella; sopra l’elenco la barra «0 selezionati» ha le azioni spente e la casella «Seleziona i messaggi caricati».',
+        user: 'Spunta la casella sopra l’elenco, poi la toglie',
+        see: 'Alla spunta ogni riga ha la sua casella spuntata e la barra conta tutte le righe caricate. Tolta la spunta, le caselle restano sulle righe e la barra «0 selezionati» ha le azioni spente.',
         shot: 'selezione-vuota',
         run: async (page) => {
-          await page.getByRole('button', { name: 'Seleziona messaggi' }).click();
-          await page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).waitFor();
+          // Sigrid's checkbox: the <input> is visually hidden, so the key goes to it.
+          const all = page.getByRole('checkbox', { name: 'Seleziona i messaggi caricati' });
+          await all.press('Space');
+          await page.locator('.mail-row input:checked').first().waitFor({ state: 'attached' });
+          await all.press('Space');
+          await page.getByRole('status').filter({ hasText: '0 selezionati' }).waitFor();
         },
       },
       {
@@ -509,25 +514,21 @@ flowchart TD
       },
       {
         user: 'Preme «Archivia» nella barra',
-        see: 'La selezione torna a zero. In basso ci sono due avvisi «Archiviato», ognuno con il suo «Annulla». Il riepilogo conferma solo la coda locale. Il server può ancora restituire un errore.',
+        see: 'La selezione torna a zero. In basso c’è un solo avviso, «Archiviato: 2 messaggi», con un «Annulla» per entrambi.',
         shot: 'archiviati',
         recapture: true,
         run: async (page) => {
           await page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).getByRole('button', { name: 'Archivia' }).click();
-          const stack = page.getByRole('region', { name: 'Azioni recenti sulle email' });
-          for (const subject of [/Design review moved/, /Dinner on Saturday/]) {
-            await stack.getByRole('button', { name: subject }).click({ trial: true, timeout: 1500 });
-          }
+          const stack = page.locator('[data-toast-id^="undo:"]:not([inert])');
+          await stack.filter({ hasText: 'Archiviato: 2 messaggi' }).getByRole('button', { name: 'Annulla', exact: true }).click({ trial: true, timeout: 1500 });
         },
       },
       {
-        user: 'Preme subito i due «Annulla», cominciando da quello più in basso.',
-        see: 'Tornano entrambe le righe. Nessun avviso intercetta il clic e la pila si svuota.',
+        user: 'Preme «Annulla» nell’avviso.',
+        see: 'Tornano entrambe le righe e l’avviso se ne va.',
         run: async (page) => {
-          const stack = page.getByRole('region', { name: 'Azioni recenti sulle email' });
-          const undo = stack.getByRole('button', { name: /^Annulla:/ });
-          await undo.nth(1).click({ timeout: 1500 });
-          await undo.first().click({ timeout: 1500 });
+          const stack = page.locator('[data-toast-id^="undo:"]:not([inert])');
+          await stack.getByRole('button', { name: 'Annulla', exact: true }).click({ timeout: 1500 });
           await row(page, 'Design review moved').waitFor();
           await row(page, 'Dinner on Saturday').waitFor();
           await stack.waitFor({ state: 'hidden' });
@@ -535,12 +536,13 @@ flowchart TD
       },
     ],
     variants: [
-      'Ogni clic su una casella spunta o toglie solo quella riga; per prenderle tutte c’è «Seleziona i messaggi caricati».',
-      '«Seleziona i messaggi caricati» prende tutte le righe caricate; in «Da fare» include anche quelle di un gruppo chiuso, e la barra dice quante sono. Controlla il totale prima di agire. In «Conversazioni» l’azione riguarda tutti i messaggi della riga presenti nella vista. La barra distingue righe ed email.',
+      'Ogni clic su una casella spunta o toglie solo quella riga. Shift+clic prende le righe da quella spuntata per ultima a quella premuta. Ctrl+clic su una riga la spunta senza aprirla, Ctrl+A nell’elenco le prende tutte ed Esc chiude la selezione.',
+      'La casella sopra l’elenco, «Seleziona i messaggi caricati», prende tutte le righe caricate, non l’intera cartella; in «Da fare» include anche quelle di un gruppo chiuso, e la barra dice quante sono. Controlla il totale prima di agire. In «Conversazioni» l’azione riguarda tutti i messaggi della riga presenti nella vista. La barra distingue righe ed email.',
       'Tasto destro su una riga spuntata: il menu agisce su tutte le righe selezionate (vedi [Menu del tasto destro](posta-menu-riga.md)).',
+      'Il tempo per annullare è uno solo per tutti i messaggi a cui è stata data l’azione, quanti che siano. Anche `Ctrl+Z` li riporta insieme, con il fuoco ancora nella barra. Azioni date una dopo l’altra tornano una per pressione.',
       'Cambiare cartella, account o ricerca svuota la selezione.',
     ],
-    sources: ['desktop/src/components/MailList.tsx', 'desktop/src/App.tsx'],
+    sources: ['desktop/src/components/MailList.tsx', 'desktop/src/App.tsx', 'desktop/src/lib/undo-notices.ts'],
   },
   {
     id: 'posta-menu-riga',
@@ -569,7 +571,7 @@ flowchart TD
           // markAsSeen, markAsUnseen, pin, unpin, moveToInbox (lib/row-menu.ts).
           await page.evaluate(() => { window.__previewRowMenu = { calls: [], choice: 'archive' }; });
           await row(page, 'Photos from the trip').click({ button: 'right' });
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').waitFor();
         },
       },
     ],

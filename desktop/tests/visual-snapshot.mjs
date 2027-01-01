@@ -154,7 +154,8 @@ try {
     await page.getByRole('group', { name: 'Kind of mail' }).getByRole('button', { name: 'Notifications', exact: true }).click();
   });
   await state('selection-bar', {}, async (page) => {
-    await page.getByRole('button', { name: 'Select messages', exact: true }).click();
+    // Two presses on the box over the list: every row ticked, then none, with the boxes left on the rows.
+    for (let press = 0; press < 2; press += 1) await page.getByRole('checkbox', { name: 'Select loaded messages' }).press('Space');
     await page.locator('.mail-row').nth(1).getByRole('checkbox').press('Space');
     await page.getByRole('toolbar', { name: 'Selected message actions' }).waitFor();
   });
@@ -188,7 +189,8 @@ try {
     await page.getByRole('heading', { name: 'Search results' }).waitFor();
   });
   await state('print-preview', {}, async (page) => {
-    await page.getByRole('button', { name: 'Select messages', exact: true }).click();
+    // Two presses on the box over the list: every row ticked, then none, with the boxes left on the rows.
+    for (let press = 0; press < 2; press += 1) await page.getByRole('checkbox', { name: 'Select loaded messages' }).press('Space');
     await page.locator('.mail-row').nth(1).getByRole('checkbox').press('Space');
     await page.getByRole('button', { name: 'Print selected', exact: true }).click();
     await page.locator('.mail-print-preview').waitFor();

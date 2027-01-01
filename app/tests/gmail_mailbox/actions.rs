@@ -140,9 +140,8 @@ fn an_action_on_a_thousand_messages_goes_once_to_each_of_them_and_to_nothing_els
     let app = ready(&bench, &account);
     let chosen: Vec<Email> = app.rows(&account);
     assert_eq!(chosen.len(), MANY);
-    for row in &chosen {
-        app.undo.queue_mail(row.id, "archive".into(), None).unwrap();
-    }
+    let ids: Vec<u64> = chosen.iter().map(|row| row.id).collect();
+    assert_eq!(app.undo.queue_together(&ids, "archive".into(), None).unwrap().len(), MANY);
     // The answer that comes after the choice is not part of it.
     let reply = arrive(&account, "Re: Fattura 1", json!({"inReplyTo": "fattura-1@example.invalid"}));
     // Of the first request three messages are left out, and the answer to the second is lost on its way.

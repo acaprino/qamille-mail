@@ -2,6 +2,7 @@
 import { chromium, expect } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { undoButton } from './support/undo.mjs';
 
 const port = 28166;
 const url = `http://127.0.0.1:${port}`;
@@ -64,7 +65,8 @@ try {
   await expect(editor).not.toContainText('[');
   console.log('PASS one dragged message is attached as .eml');
 
-  await page.getByRole('button', { name: 'Select messages', exact: true }).click();
+  // Two presses on the box over the list: every row ticked, then none, with the boxes left on the rows.
+  for (let press = 0; press < 2; press += 1) await page.getByRole('checkbox', { name: 'Select loaded messages' }).press('Space');
   await rows.nth(1).getByRole('checkbox').press('Space');
   await rows.nth(2).getByRole('checkbox').press('Space');
   // The open draft lies over the list's middle: the row is taken by its start, which a person can see.
@@ -99,7 +101,7 @@ try {
   await page.getByRole('button', { name: new RegExp(subject) }).first().click();
   await expect(chips).toHaveText(files);
   await composer.getByRole('button', { name: 'Send', exact: true }).click();
-  await page.getByRole('button', { name: /^Undo: .*QA three messages attached/ }).click({ timeout: 3000 });
+  await undoButton(page, 'QA three messages attached').click({ timeout: 3000 });
   await expect(chips).toHaveText(files);
   await expect(editor).toContainText('Keep the attached messages.');
   await chips.nth(1).getByRole('button', { name: /^Remove / }).click();

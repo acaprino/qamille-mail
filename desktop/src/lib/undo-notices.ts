@@ -78,6 +78,11 @@ export function hasOpenUndoWindow(actions: UndoAction[], now: number): boolean {
  */
 export type UndoNotice = { key: string; id: string; actions: UndoAction[]; deadline: number };
 
+/** The subjects of the messages a notice stands for, newest first: none when it speaks of one, whose subject it says itself. */
+export function noticeSubjects(actions: UndoAction[]): string[] {
+  return actions.length > 1 ? actions.map((action) => action.subject.trim()).reverse() : [];
+}
+
 /**
  * The actions that can still be undone as notices, oldest first as the actions come. Mail actions of one kind share
  * one notice, in the place of the newest: forty archived messages are one notice with one Undo. Whatever else can be

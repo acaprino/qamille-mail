@@ -7,6 +7,7 @@ import {
   isRetryNotice,
   latestUndo,
   mayHaveLeft,
+  noticeSubjects,
   retrySeconds,
   undoNotices,
 } from '../src/lib/undo-notices.ts';
@@ -36,6 +37,11 @@ const retrying = (id, overrides = {}) =>
     error: 'IMAP connect: os error 10060',
     ...overrides,
   });
+
+test('a notice of several messages lists their subjects, newest first, and one of a single message lists none', () => {
+  assert.deepEqual(noticeSubjects([action(1), action(2, { subject: '  ' }), action(3)]), ['Message 3', '', 'Message 1']);
+  assert.deepEqual(noticeSubjects([action(1)]), []);
+});
 
 test('a pending action can be undone only inside its window', () => {
   assert.equal(canUndo(action(1), 4999), true);

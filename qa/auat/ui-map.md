@@ -1,5 +1,7 @@
 # Qamille · Mappa UI e ambienti
 
+Per la [prova nell’app Windows](../../docs/guides/AUAT.md#prova-nellapp-windows) scegli gli scenari dell’area in base al comportamento da controllare. Esegui anche le procedure manuali con il profilo richiesto dalla scheda.
+
 | Superficie | Riscontro in anteprima | Percorso completo |
 | --- | --- | --- |
 | Posta in arrivo e lettore | [smoke](playbook/smoke.feature) controlla oggetto, dettagli e messaggio successivo | [posta](playbook/posta.feature), [uso quotidiano](playbook/posta-uso-quotidiano.feature), [visualizzazione](playbook/visualizzazione-posta.feature) |
@@ -7,7 +9,7 @@
 | Calendario, Rubrica e Riunioni | [flussi](playbook/flussi.feature) e [varianti](playbook/varianti.feature) specificano cosa osservare | [calendario](playbook/calendario.feature), [rubrica](playbook/rubrica.feature), [riunioni](playbook/riunioni.feature) e [journeys](playbook/journeys.feature) |
 | Trasporto e servizi | Gli effetti locali Sample non attestano la consegna | [Gmail simulato](playbook/gmail-api.feature), [recupero](playbook/gmail-recupero.feature), [MCP](playbook/mcp.feature) e [regressioni](playbook/regressioni.feature) |
 
-## Casi collegati al motore
+## Copertura automatica della sola anteprima
 
 | Dove | Selezione nel workflow | Risultato controllato |
 | --- | --- | --- |

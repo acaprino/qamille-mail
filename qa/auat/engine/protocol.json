@@ -1,6 +1,6 @@
 {
   "name": "auat-protocol",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "engine": {
     "target": "qa/auat/engine",
     "files": [
@@ -28,7 +28,8 @@
   "managed": [
     { "source": "templates/project/qa/auat/machines.env.example", "target": "qa/auat/machines.env.example" },
     { "source": ".claude/agents/auat.md", "target": ".claude/agents/auat.md" },
-    { "source": ".claude/skills/auat/SKILL.md", "target": ".claude/skills/auat/SKILL.md" }
+    { "source": ".claude/skills/auat/SKILL.md", "target": ".claude/skills/auat/SKILL.md" },
+    { "source": "templates/project/.claude/skills/windows-vm/SKILL.md", "target": ".claude/skills/windows-vm/SKILL.md" }
   ],
   "scaffold": [
     { "source": "templates/project/.github/workflows/auat.yml", "target": ".github/workflows/auat.yml", "trackTemplate": true },

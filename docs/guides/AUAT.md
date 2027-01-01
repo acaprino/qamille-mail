@@ -1,10 +1,20 @@
 # Qamille Mail · AUAT
 
-Il [playbook Gherkin](../../qa/auat/playbook/) affianca le [schede operative](../playbook/README.md). Usa la [mappa UI](../../qa/auat/ui-map.md) per scegliere l'ambiente. Il motore 1.1.1, le definizioni e le prove sono nello stesso checkout.
+## Prova nell’app Windows
 
-## Anteprima Sample
+L’[agente AUAT](../../.claude/agents/auat.md) legge i Gherkin pertinenti e segue la [skill per il PC remoto](../../.claude/skills/windows-vm/SKILL.md). Scegli i casi dal [playbook](../../qa/auat/playbook/) e dalle [schede originali](../playbook/README.md) in base alla funzione da verificare. Includi i casi `@manual` e le varianti applicabili. Non servono funzioni JavaScript.
 
-In **Actions → AUAT → Run workflow** scegli il ramo, poi indica `connected`, `smoke` o un ID come `smp-04.02`. Il [workflow](../../.github/workflows/auat.yml) prepara una sola copia statica di `desktop/dist`. Il browser usa dati Sample, orologio fissato e rete isolata. Con `connected` vengono eseguiti tutti i casi collegati. Le prove `GUI` usano le ricette di questo checkout. I casi `ADM` usano la pagina amministrativa originale con API simulate e i casi `REM` simulano i comandi della finestra dei promemoria. La pagina delle azioni e l'allegato `auat-report` riportano le prove. Le procedure fuori dalla selezione rimangono in `not run`.
+1. Verifica la [macchina abilitata](#macchine-del-progetto), la versione dell’eseguibile e il profilo isolato con sole caselle sintetiche. Apri **Qamille Mail** nella sessione Windows.
+2. Segui il contesto e ogni azione con mouse e tastiera. Per [QVI-002 e QVI-003](../../qa/auat/playbook/visualizzazione-posta.feature) controlla la comparsa dei comandi sulla riga puntata e il percorso del focus da tastiera. Ripristina lo stato fra i casi.
+3. Registra per ID i gesti, il risultato atteso, quello osservato e le schermate. Se manca un prerequisito, indica il blocco e il punto raggiunto. Conserva il verbale in `qa/auat/engine/runs/<data>-interactive/`. Tieni separati gli esiti delle prove su MCP, dei simulatori e dell’anteprima.
+
+## Automazione facoltativa
+
+Il [playbook Gherkin](../../qa/auat/playbook/) affianca le [schede operative](../playbook/README.md). Usa la [mappa UI](../../qa/auat/ui-map.md) per scegliere l'ambiente. Il motore 1.2.0, le definizioni e le prove sono nello stesso checkout.
+
+### Anteprima Sample
+
+In **Actions → AUAT → Run workflow** scegli il ramo, poi indica `connected`, `smoke` o un ID come `smp-04.02`. Il [workflow](../../.github/workflows/auat.yml) prepara una sola copia statica di `desktop/dist`. Il browser usa dati Sample, orologio fissato e rete isolata. Il filtro `connected` seleziona soltanto i casi automatizzati per questa anteprima. La scelta dell’agente sul desktop è indipendente. Le prove `GUI` usano le ricette di questo checkout. I casi `ADM` usano la pagina amministrativa originale con API simulate e i casi `REM` simulano i comandi della finestra dei promemoria. La pagina delle azioni e l'allegato `auat-report` riportano le prove. Le procedure fuori dalla selezione rimangono in `not run`.
 
 Su `develop` la CI compila il catalogo e verifica i collegamenti ai passi senza eseguire il browser. Questi sono i comandi usati su Node 24 dalla radice del progetto.
 
@@ -21,7 +31,7 @@ Scarica `auat-report` dal workflow manuale. Apri `copertura.md` per i conteggi d
 
 | File | Cosa puoi controllare |
 | --- | --- |
-| `scenari.csv` | ID, unità, riga, collegamento ad AUAT e casi superati in questa esecuzione. Per distinguere fallimenti, blocchi e casi esclusi consulta `index.html`. |
+| `scenari.csv` | ID, unità, riga, disponibilità dell’automazione e casi superati in questa esecuzione. Per distinguere fallimenti, blocchi e casi esclusi consulta `index.html`. |
 | `controlli.csv` | Dichiarazioni di componenti, controlli, menu e condizioni di tastiera nel codice. Ogni riga rimanda al file, ai casi dell’area, a quelli del comando specifico e alle eventuali citazioni tra virgolette. |
 | `senza-riferimenti.csv` | Controlli senza un caso puntuale, una citazione esplicita o un evento con etichetta univoca, anche quando il componente ha casi associati. |
 
@@ -36,7 +46,7 @@ Le colonne degli eventi indicano il primo passo di ogni caso riuscito in cui com
 - Per i [215 controlli MCP](../../qa/auat/playbook/mcp.feature) usa i parametri e le verifiche di [mcp-playbook-native.mjs](../../desktop/tests/mcp-playbook-native.mjs) negli archivi Sample previsti. Un rifiuto richiede il codice atteso e lo stato invariato. Mantieni i controlli nativi e di rilascio del progetto.
 - Esegui `RIU-01` in [journeys](../../qa/auat/playbook/journeys.feature) tre volte. Usa un nuovo evento per ingresso, preserva lo stesso evento negli otto passi e intercetta i collegamenti. Solo sorgenti virtuali e consegne al simulatore. Per P-E5 e per il pilota Gmail reale serve un consenso esplicito separato. Non registrare segreti o dati personali.
 
-Le procedure `@manual` e `@runner_nativo` rimangono senza binding nel motore. Un caso bloccato non vale come superato. Per nuovi casi conserva l'ID e aggiorna insieme scheda, scenario e verifica del runner interessato. Le decisioni su errori AUAT si registrano per ID e codice in [judgments.json](../../qa/auat/judgments.json).
+L’agente esegue le procedure `@manual` direttamente sul desktop. Per `@runner_nativo` conserva le condizioni e le verifiche di protocollo richieste. Se mancano strumenti o dati, segnala il requisito preciso. Per i nuovi casi conserva l’ID e aggiorna la scheda e lo scenario. Per gli errori del solo runner usa ID e codice in [judgments.json](../../qa/auat/judgments.json).
 
 ## Macchine del progetto
 

@@ -3,13 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { part } from './cases.mjs';
-import { mouse, press, windows } from './windows.mjs';
-import { feature, select } from './gherkin.mjs';
 import { Stop } from './outcome.mjs';
-import { until } from './session.mjs';
-
-/** What the steps of a project get from AUAT: they live in its repository and cannot import it. */
-const TOOLS = { Stop, until, windows, press, mouse };
 
 const key = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const defaultRoot = path.join(import.meta.dirname, '../app');
@@ -55,6 +49,10 @@ function project(dir, app) {
 }
 
 export async function playbook(name, args, inventory = false, root = defaultRoot, projectRoot = process.env.AUAT_PROJECT) {
+  // VM discovery in a newly stamped project must work before the CI runner is installed.
+  const { feature, select } = await import('./gherkin.mjs');
+  const { mouse, press, windows } = await import('./windows.mjs');
+  const { until } = await import('./session.mjs');
   const embedded = root === defaultRoot && isEmbedded();
   let dir;
   if (embedded) {
@@ -75,7 +73,7 @@ export async function playbook(name, args, inventory = false, root = defaultRoot
   const stepsFile = ['steps.mjs', 'passi.mjs'].find(file => fs.existsSync(path.join(dir, file)));
   if (!stepsFile) throw new Stop('STEPS_MISSING');
   const definitions = await load(stepsFile);
-  const actions = typeof definitions === 'function' ? definitions(TOOLS) : definitions;
+  const actions = typeof definitions === 'function' ? definitions({ Stop, until, windows, press, mouse }) : definitions;
   if (!Array.isArray(actions)) throw new Stop('INVALID_DEFINITION');
   const source = project(dir, app);
   const books = new Map();

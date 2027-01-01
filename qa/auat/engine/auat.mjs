@@ -11,13 +11,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { runCases } from './core/cases.mjs';
 import { candidate, isEmbedded, playbook, stage, units } from './core/playbook.mjs';
-import { browser } from './core/web.mjs';
 import { codeOf, Stop } from './core/outcome.mjs';
 import { putBack, setAside } from './core/profile.mjs';
 import { program } from './core/program.mjs';
 import { APART, commit, Run } from './core/run.mjs';
 import { Recording } from './core/recording.mjs';
-import { Session } from './core/session.mjs';
 import { report, runsIn } from './core/report.mjs';
 
 const here = import.meta.dirname;
@@ -97,6 +95,7 @@ async function together(...args) {
 
 /** The cases of a run, whatever opens the app; then the closing, and the report also after an error. */
 async function web(plan, recording, run, results) {
+  const { browser } = await import('./core/web.mjs');
   const { mobile, source, cases } = plan;
   fs.writeFileSync(path.join(recording.folder, 'candidate.json'), JSON.stringify(candidate(plan), null, 2));
   const s = await browser({ folder: source.preview, live: source.live, photos: source.photos, mobile, recording });
@@ -106,6 +105,7 @@ async function web(plan, recording, run, results) {
 }
 
 async function desktop({ name, app, cases }, { folder }, recording, run, results) {
+  const { Session } = await import('./core/session.mjs');
   const root = path.join(os.tmpdir(), `auat-${name}`); // always the same: the next run finds what one cut short left there
   const mine = path.join(process.env.APPDATA, app.roaming), aside = path.join(here, 'restore', name);
   const holder = Number(fs.existsSync(path.join(aside, 'pid')) && fs.readFileSync(path.join(aside, 'pid'), 'utf8'));

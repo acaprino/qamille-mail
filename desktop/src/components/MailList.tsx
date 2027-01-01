@@ -258,7 +258,7 @@ function MailRow({
       current={isSelected}
       unread={!email.read}
       onClick={(event) => {
-        if (event.ctrlKey || event.metaKey) {
+        if (event.ctrlKey || event.metaKey || event.shiftKey) {
           if (!outputBusy) check(email.id);
         } else open(email.id);
       }}
@@ -404,9 +404,14 @@ export default function MailList({
   const [checked, setChecked] = useState<number[]>([]);
   const [selecting, setSelecting] = useState(false);
   const selectButton = useRef<HTMLButtonElement>(null);
+  // The row ticked last, where a Shift+click starts from, and whether the click being handled held Shift: a
+  // checkbox tells only its new state, so the list reads the key from the click on its way down.
+  const anchor = useRef<number | null>(null);
+  const shiftHeld = useRef(false);
   useEffect(() => {
     setChecked([]);
     setSelecting(false);
+    anchor.current = null;
   }, [selectionScope, mode]);
   const stableItems = page.items.map((e) =>
     sectionLocks[e.id] && !e.pinned ? { ...e, section: sectionLocks[e.id] } : e,
@@ -434,7 +439,15 @@ export default function MailList({
   });
   function check(id: number) {
     setSelecting(true);
-    setChecked((list) => (list.includes(id) ? list.filter((value) => value !== id) : [...list, id]));
+    // With Shift, every row on screen from the one ticked last to this one; a row in a closed group is not on screen.
+    const order = shownItems.map((item) => item.id);
+    const from = anchor.current === null ? -1 : order.indexOf(anchor.current);
+    const to = order.indexOf(id);
+    anchor.current = id;
+    if (shiftHeld.current && from >= 0 && to >= 0) {
+      const range = order.slice(Math.min(from, to), Math.max(from, to) + 1);
+      setChecked((list) => [...new Set([...list, ...range])]);
+    } else setChecked((list) => (list.includes(id) ? list.filter((value) => value !== id) : [...list, id]));
   }
   // The native menu of a row (docs/aspetto-nativo.md, rule 33). The row takes the event, so neither
   // WebView2's menu nor the system menu opens on it.
@@ -521,7 +534,15 @@ export default function MailList({
     const row = button?.closest<HTMLElement>('[data-row-id]');
     if (row) return items.find((entry) => entry.id === Number(row.dataset.rowId));
   }
-  function threadKey(event: KeyboardEvent) {
+  function listKey(event: KeyboardEvent) {
+    // Ctrl+A ticks every loaded row, as «Seleziona i messaggi caricati» does.
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      if (outputBusy || !items.length) return;
+      setSelecting(true);
+      setChecked(items.map((item) => item.id));
+      return;
+    }
     if (!threads || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft')) return;
     const item = openingRow(event.target);
     if (!item?.replies?.length) return;
@@ -676,6 +697,7 @@ export default function MailList({
             onClear={() => {
               setSelecting(false);
               setChecked([]);
+              anchor.current = null;
             }}
             returnFocus={selectButton}
           >
@@ -716,7 +738,10 @@ export default function MailList({
       <div
         key={resultKey}
         className="mail-scroll"
-        onKeyDown={threadKey}
+        onKeyDown={listKey}
+        onClickCapture={(event) => {
+          shiftHeld.current = event.shiftKey;
+        }}
         onContextMenu={openRowMenu}
       >
         {loading && !page.items.length && (

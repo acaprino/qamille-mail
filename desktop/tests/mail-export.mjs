@@ -127,6 +127,15 @@ try {
   // The inbox is one list: every loaded row is on screen, none in a closed group.
   await expect(page.getByRole('status').filter({ hasText: /in collapsed groups/ })).toHaveCount(0);
   assert.equal(await checkboxes.count(), await rows.getByRole('checkbox', { checked: true }).count());
+  // Shift takes the rows from the one ticked last to the one pressed, without opening it; Ctrl+A takes every loaded row.
+  await master.press('Space');
+  await expect(rows.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await checkboxes.nth(0).press('Space');
+  await rows.nth(2).locator('[data-mail-open]').click({ modifiers: ['Shift'] });
+  await expect(rows.getByRole('checkbox', { checked: true })).toHaveCount(3);
+  await expect(page.locator('.message-title')).toHaveText(reading);
+  await rows.nth(2).locator('[data-mail-open]').press('Control+a');
+  await expect(master).toBeChecked();
   await kinds.getByRole('button', { name: 'Notifications', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
   await select.click();

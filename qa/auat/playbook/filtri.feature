@@ -6,7 +6,8 @@ Funzionalità: Filtri avanzati nella posta Sample del 3 novembre 2026
     Dato il profilo Sample isolato di Qamille
 
   Schema dello scenario: FLT-01 Applicare <campo> · <scelta>
-    Quando scelgo "<scelta>" in "<campo>" e applico
+    Quando scelgo "<scelta>" in "<campo>"
+    E applico i filtri
     Allora la ricerca contiene esattamente "<ricerca>" e il pannello si chiude
     E al termine trovo <tipo> "<esito>"
 
@@ -59,14 +60,17 @@ Funzionalità: Filtri avanzati nella posta Sample del 3 novembre 2026
   Scenario: FLT-03 Impedire di applicare un tipo di file mancante
     Quando scelgo "Tipo di file" in "Allegato" senza indicare il formato
     Allora Applica è disabilitato e la ricerca è ancora vuota
-    Quando scelgo "TXT" in "Tipo" e applico
+    Quando scelgo "TXT" in "Tipo"
+    E applico i filtri
     Allora la ricerca contiene esattamente "type:txt" e il pannello si chiude
     E al termine trovo la riga "Invoice #2291"
 
   Schema dello scenario: FLT-04 Correggere un raggio non valido impostando il limite di <valido> giorni
     Quando scelgo "Intorno a una data" e imposto un raggio di <errato> giorni
     Allora Applica è disabilitato e la ricerca è ancora vuota
-    Quando correggo il raggio a <valido> giorni e vedo <totale> giorni inclusi prima di applicare
+    Quando correggo il raggio a <valido> giorni
+    Allora l'anteprima include <totale> giorni
+    Quando applico i filtri
     Allora la ricerca contiene esattamente "around:2026-11-03/<valido>d" e il pannello si chiude
     E al termine trovo <tipo> "<esito>"
 
@@ -82,25 +86,65 @@ Funzionalità: Filtri avanzati nella posta Sample del 3 novembre 2026
 
   Scenario: FLT-06 Riaprire e azzerare una ricerca mantenendo le parole libere
     Quando applico a "proposal" data, allegato, cartella e stato incompatibili
-    Allora non ho risultati e ritrovo i criteri nel modulo riaperto
-    Quando azzero e applico i filtri
+    Allora la ricerca contiene esattamente "proposal on:2026-11-03 has:attachment in:sent is:read" e il pannello si chiude
+    E la lista segnala che non ci sono risultati
+    Quando riapro i filtri avanzati
+    Allora il modulo mostra i quattro criteri applicati
+    Quando azzero i filtri
+    Allora i quattro criteri tornano ai valori iniziali
+    Quando applico i filtri
     Allora la ricerca contiene esattamente "proposal" e il pannello si chiude
     E al termine trovo la riga "Q4 proposal"
 
   Schema dello scenario: FLT-07 Selezionare <ordine> per una ricerca intorno a una data
-    Quando cerco "around:2026-11-02/2d" e scelgo "<ordine>" in "Ordina per"
+    Quando apro i filtri della ricerca "(subject:proposal OR subject:invoice OR subject:review OR subject:design) around:2026-11-01/2d"
+    E scelgo "<ordine>" in "Ordina per"
+    E applico i filtri
     Allora sopra i risultati l'ordinamento è "<atteso>"
-    E al termine trovo la riga "Q4 proposal"
+    E le tre righe iniziano con "<primo>" e "<secondo>"
+    E al termine trovo la riga "<terzo>"
 
     Esempi:
-      | ordine               | atteso      |
-      | Più pertinenti       | Pertinenza  |
-      | Più recenti          | Più recenti |
-      | Più vicine alla data | Più vicine  |
+      | ordine               | atteso      | primo         | secondo       | terzo         |
+      | Più pertinenti       | Pertinenza  | Design review | Invoice #2291 | Q4 proposal   |
+      | Più recenti          | Più recenti | Q4 proposal   | Design review | Invoice #2291 |
+      | Più vicine alla data | Più vicine  | Invoice #2291 | Q4 proposal   | Design review |
 
   Scenario: FLT-08 Conservare un intervallo scritto a mano modificando solo lo stato
-    Quando cerco "after:2026-10-25 before:2026-11-04" e ritrovo "Date della ricerca"
-    E scelgo "Da leggere" in "Stato" e applico
+    Quando apro i filtri della ricerca "after:2026-10-25 before:2026-11-04"
+    Allora il periodo indica "Date della ricerca"
+    Quando scelgo "Da leggere" in "Stato"
+    E applico i filtri
     Allora la ricerca contiene esattamente "after:2026-10-25 before:2026-11-04 is:unread" e il pannello si chiude
     E restano quattro messaggi senza la proposta aperta all'avvio
     E al termine trovo la riga "Design review moved to 3 pm"
+
+  Scenario: FLT-09 Selezionare un altro giorno nel calendario
+    Quando scelgo "Giorno preciso" in "Quando"
+    E seleziono il giorno "2026-11-01" nel calendario
+    E applico i filtri
+    Allora la ricerca contiene esattamente "on:2026-11-01" e il pannello si chiude
+    E al termine trovo la riga "Invoice #2291"
+
+  Scenario: FLT-10 Includere il primo e l'ultimo giorno di un intervallo
+    Quando scelgo "Intervallo" in "Quando"
+    E seleziono dal "2026-11-01" al "2026-11-02" nel calendario
+    E applico i filtri
+    Allora la ricerca contiene esattamente "between:2026-11-01..2026-11-02" e il pannello si chiude
+    E la lista include i messaggi dei due estremi ed esclude il 31 ottobre
+    E al termine trovo la riga "Invoice #2291"
+
+  Schema dello scenario: FLT-11 Correggere una data non accettata · <motivo>
+    Quando invio la ricerca "subject:Invoice"
+    Allora la fattura è l'unico risultato
+    Quando invio la ricerca "<query>"
+    Allora il campo segnala "<errore>"
+    E la fattura resta l'unico risultato dell'ultima ricerca valida
+    Quando invio la ricerca "on:2026-11-02"
+    Allora la ricerca contiene esattamente "on:2026-11-02" e il pannello si chiude
+    E al termine trovo la riga "Design review"
+
+    Esempi:
+      | motivo               | query                          | errore                     |
+      | giorno impossibile   | on:2026-02-30                  | La data non è valida       |
+      | intervallo invertito | between:2026-11-03..2026-11-01 | L’intervallo è invertito   |

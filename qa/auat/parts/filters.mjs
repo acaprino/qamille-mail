@@ -7,14 +7,17 @@ const apply = page => panel(page).getByRole('button', { name: 'Applica' });
 const radius = page => panel(page).getByLabel('± giorni', { exact: true });
 const more = page => panel(page).getByRole('button', { name: 'Altri filtri' });
 
+async function submit(page, query) {
+  await search(page).fill(query);
+  await search(page).press('Enter');
+}
+
 async function open(page, query) {
-  const box = search(page);
   if (query) {
-    await box.fill(query);
-    await box.press('Enter');
+    await submit(page, query);
     await page.getByRole('heading', { name: 'Risultati di ricerca', level: 1 }).waitFor();
   }
-  await box.click();
+  await search(page).click();
   await panel(page).getByRole('button', { name: 'Filtri avanzati' }).click();
   await apply(page).waitFor();
 }
@@ -23,6 +26,15 @@ async function pick(page, field, option) {
   await select(page, field).click();
   await page.getByRole('option', { name: option, exact: true }).click();
   await select(page, field).filter({ hasText: option }).waitFor();
+}
+
+async function calendar(page, days) {
+  await panel(page).locator('[data-slot="date-field"]').click();
+  const card = page.locator('[data-scope="date-picker"][data-part="content"][data-state="open"]');
+  for (const day of days) {
+    await card.locator('[data-part="table-cell-trigger"][data-view="day"][data-value="' + day + '"]:not([data-outside-range])').click();
+  }
+  await card.waitFor({ state: 'hidden' });
 }
 
 export default function filters(Stop) {
@@ -35,12 +47,12 @@ export default function filters(Stop) {
   }
 
   return [
-    [/^scelgo "([^"]+)" in "([^"]+)" e applico$/, async ({ page }, option, field) => {
+    [/^scelgo "([^"]+)" in "([^"]+)"$/, async ({ page }, option, field) => {
       if (!await panel(page).isVisible()) await open(page);
       if (['Account', 'Categoria'].includes(field)) await more(page).click();
       await pick(page, field, option);
-      await apply(page).click();
     }],
+    ['applico i filtri', ({ page }) => apply(page).click()],
     [/^scrivo "([^"]+)" in "([^"]+)" e premo Invio$/, async ({ page }, value, field) => {
       await open(page);
       if (field === 'Il nome contiene') await pick(page, 'Allegato', 'Nome del file');
@@ -67,11 +79,10 @@ export default function filters(Stop) {
       await pick(page, 'Quando', 'Intorno a una data');
       await radius(page).fill(days);
     }],
-    [/^correggo il raggio a (\d+) giorni e vedo (\d+) giorni inclusi prima di applicare$/, async ({ page }, days, count) => {
-      await radius(page).fill(days);
+    [/^correggo il raggio a (\d+) giorni$/, ({ page }, days) => radius(page).fill(days)],
+    [/^l'anteprima include (\d+) giorni$/, async ({ page }, count) => {
       const text = count === '1' ? '1 giorno incluso' : count + ' giorni inclusi';
       await panel(page).getByTestId('search-date-preview').filter({ hasText: '· ' + text }).waitFor();
-      await apply(page).click();
     }],
     ['scelgo "Inviata" in "Cartella" e premo Esc senza applicare', async ({ page }) => {
       await open(page);
@@ -86,33 +97,50 @@ export default function filters(Stop) {
       await pick(page, 'Cartella', 'Inviata');
       await pick(page, 'Stato', 'Letta');
       await apply(page).click();
-      await check(page, 'proposal on:2026-11-03 has:attachment in:sent is:read');
     }],
-    ['non ho risultati e ritrovo i criteri nel modulo riaperto', async ({ page }) => {
-      await page.getByText('Apri i filtri per modificare la ricerca').waitFor();
-      await open(page);
+    ['la lista segnala che non ci sono risultati', ({ page }) => page.getByText('Apri i filtri per modificare la ricerca').waitFor()],
+    ['riapro i filtri avanzati', ({ page }) => open(page)],
+    ['il modulo mostra i quattro criteri applicati', async ({ page }) => {
       for (const [field, value] of [['Quando', 'Giorno preciso'], ['Allegato', 'Con un allegato'], ['Cartella', 'Inviata'], ['Stato', 'Letta']]) {
         await select(page, field).filter({ hasText: value }).waitFor();
       }
     }],
-    ['azzero e applico i filtri', async ({ page }) => {
-      await panel(page).getByRole('button', { name: 'Azzera' }).click();
+    ['azzero i filtri', ({ page }) => panel(page).getByRole('button', { name: 'Azzera' }).click()],
+    ['i quattro criteri tornano ai valori iniziali', async ({ page }) => {
       for (const [field, value] of [['Quando', 'Qualsiasi data'], ['Allegato', 'Indifferente'], ['Cartella', 'Qualsiasi cartella'], ['Stato', 'Qualsiasi']]) {
         await select(page, field).filter({ hasText: value }).waitFor();
       }
-      await apply(page).click();
     }],
-    [/^cerco "([^"]+)" e scelgo "([^"]+)" in "Ordina per"$/, async ({ page }, query, order) => {
-      await open(page, query);
-      await pick(page, 'Ordina per', order);
-      await apply(page).click();
-      await check(page, query);
+    [/^apro i filtri della ricerca "([^"]+)"$/, ({ page }, query) => open(page, query)],
+    [/^sopra i risultati l'ordinamento è "([^"]+)"$/, async ({ page }, order) => {
+      await panel(page).waitFor({ state: 'hidden' });
+      await page.getByRole('combobox', { name: 'Ordina per' }).filter({ hasText: order }).waitFor();
     }],
-    [/^sopra i risultati l'ordinamento è "([^"]+)"$/, ({ page }, order) =>
-      page.getByRole('combobox', { name: 'Ordina per' }).filter({ hasText: order }).waitFor()],
-    [/^cerco "([^"]+)" e ritrovo "Date della ricerca"$/, async ({ page }, query) => {
-      await open(page, query);
-      await select(page, 'Quando').filter({ hasText: 'Date della ricerca' }).waitFor();
+    [/^le tre righe iniziano con "([^"]+)" e "([^"]+)"$/, async ({ page }, first, second) => {
+      const items = page.locator('.mail-row');
+      await items.nth(0).filter({ hasText: first }).waitFor();
+      await items.nth(1).filter({ hasText: second }).waitFor();
+      if (await items.count() !== 3) throw new Stop('FILTER_SORT_COUNT');
+    }],
+    ['il periodo indica "Date della ricerca"', ({ page }) => select(page, 'Quando').filter({ hasText: 'Date della ricerca' }).waitFor()],
+    [/^seleziono il giorno "([0-9-]+)" nel calendario$/, ({ page }, day) => calendar(page, [day])],
+    [/^seleziono dal "([0-9-]+)" al "([0-9-]+)" nel calendario$/, ({ page }, start, end) => calendar(page, [start, end])],
+    ['la lista include i messaggi dei due estremi ed esclude il 31 ottobre', async ({ page }) => {
+      await row(page, 'Invoice #2291').waitFor();
+      await row(page, 'Design review').waitFor();
+      await row(page, 'Photos from').waitFor({ state: 'hidden' });
+    }],
+    [/^invio la ricerca "([^"]+)"$/, ({ page }, query) => submit(page, query)],
+    [/^il campo segnala "([^"]+)"$/, async ({ page }, message) => {
+      await page.locator('#mail-search-error').filter({ hasText: message }).waitFor();
+      await page.locator('[data-search-error]').getByText('Ultima ricerca valida: subject:Invoice').waitFor();
+      if (await search(page).getAttribute('aria-invalid') !== 'true') throw new Stop('FILTER_INVALID_UNMARKED');
+    }],
+    [/^la fattura (?:è l'unico risultato|resta l'unico risultato dell'ultima ricerca valida)$/, async ({ page }) => {
+      await page.getByRole('heading', { name: 'Risultati di ricerca', level: 1 }).waitFor();
+      await page.locator('.mail-list[aria-busy=false]').waitFor();
+      await row(page, 'Invoice #2291').waitFor();
+      if (await page.locator('.mail-row').count() !== 1) throw new Stop('FILTER_LAST_VALID_RESULT');
     }],
   ];
 }

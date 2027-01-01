@@ -20,6 +20,12 @@ function settings(endpoints, service, body) {
     endpoints.set(service, saved);
     return { json: saved };
   }
+  if (body.provider === 'builtin') {
+    if (body.model !== null || body.base_url !== null || body.api_key) return badInput;
+    const saved = { provider: 'builtin', active: model, builtin: model, dimensions: model.dimensions };
+    endpoints.set(service, saved);
+    return { json: saved };
+  }
   const previous = endpoints.get(service);
   if (body.provider !== 'openai-compatible' || body.base_url !== exampleURL || body.model !== exampleModel) return badInput;
   if (body.remove_api_key) {
@@ -37,7 +43,7 @@ function settings(endpoints, service, body) {
   return { json: saved };
 }
 
-function change(endpoints, path, request) {
+function change(endpoints, path, request, local) {
   const { users } = endpoints.get('users');
   const user = users[0];
   const disconnect = () => {
@@ -75,7 +81,9 @@ function change(endpoints, path, request) {
       users.shift();
       return success;
     case 'POST models/locale/install':
-      endpoints.get('models').models[0].state = 'ready';
+      Object.assign(local.models.models[0], local.interrupt
+        ? { state: 'downloading', percent: 35, error: 'Trasferimento interrotto' }
+        : { state: 'ready' });
       return success;
     case 'DELETE models/locale':
       endpoints.get('models').models[0].state = 'missing';
@@ -113,7 +121,7 @@ export async function open(page) {
         local.rejectWrite = false;
         return route.fulfill({ status: 503, json: { error: { message: denied } } });
       }
-      return route.fulfill(change(endpoints, path, req));
+      return route.fulfill(change(endpoints, path, req, local));
     }
     if (path === 'users' && local.pending) {
       local.pending.resolve(route);
@@ -123,6 +131,11 @@ export async function open(page) {
     if (path === local.broken) {
       local.broken = null;
       return route.fulfill({ status: 503, json: { error: { message: error } } });
+    }
+    if (path === local.remoteService) {
+      endpoints.set(path, { ...endpoints.get(path), provider: 'openai-compatible', model: exampleModel, base_url: exampleURL,
+        active: { ...model, model: exampleModel } });
+      local.remoteService = null;
     }
     await route.fulfill({ json: endpoints.get(path) });
   });

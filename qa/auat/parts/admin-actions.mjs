@@ -1,5 +1,5 @@
 import { denied, sessions } from './admin-api.mjs';
-import { enter, nav } from './admin.mjs';
+import { confirmAction, enter, nav } from './admin.mjs';
 
 const user = page => page.locator('tr[data-user=campione]');
 const limit = page => page.locator('.max-editor input');
@@ -31,14 +31,7 @@ export default function adminActions(Stop) {
   function writes(page, count) {
     if (sessions.get(page).writes !== count) throw new Stop('ADMIN_WRITE_COUNT');
   }
-  async function confirm(page, button) {
-    const before = sessions.get(page).writes;
-    await button.click();
-    await button.and(page.locator('.confirm')).waitFor();
-    await page.clock.fastForward(600);
-    writes(page, before);
-    await button.click();
-  }
+  const confirm = (page, button) => confirmAction(page, button, Stop);
   async function disconnected(page, count) {
     await page.getByText('Nessun dispositivo attivo.').waitFor();
     await user(page).getByText('0 di 2', { exact: true }).waitFor();
@@ -181,8 +174,8 @@ export default function adminActions(Stop) {
       if (!await install(page).isEnabled()) throw new Stop('ADMIN_INSTALL_DISABLED');
       writes(page, 1);
     }],
-    ['riprovo e il modello risulta pronto', async ({ page }) => {
-      await install(page).click();
+    ["riprovo l'installazione", ({ page }) => install(page).click()],
+    ['il modello risulta pronto senza errori', async ({ page }) => {
       await page.locator('tr[data-model=locale]').getByText('Pronto', { exact: true }).waitFor();
       await page.locator('#models-error').waitFor({ state: 'hidden' });
       writes(page, 2);
@@ -212,6 +205,31 @@ export default function adminActions(Stop) {
       await page.locator('#llm-now').filter({ hasText: 'Nessun assistente.' }).waitFor();
       if (await page.locator('#llm-cap').inputValue() !== '0') throw new Stop('ADMIN_CAP_STALE');
       writes(page, 2);
+    }],
+    ['il trasferimento del modello locale si interrompe durante lo scaricamento', async ({ page }) => {
+      await models(page, 4096);
+      sessions.get(page).interrupt = true;
+      await install(page).click();
+    }],
+    ['la riga segnala una pausa al 35% e il prossimo tentativo automatico', async ({ page }) => {
+      const row = page.locator('tr[data-model=locale]');
+      await row.getByText('Trasferimento interrotto').waitFor();
+      await row.getByText('In attesa del prossimo tentativo automatico.').waitFor();
+      await row.locator('progress[value="35"]').waitFor();
+      if (await install(page).isVisible()) throw new Stop('ADMIN_DUPLICATE_INSTALL');
+      writes(page, 1);
+    }],
+    ['il server di prova completa il trasferimento', async ({ page }) => {
+      Object.assign(sessions.get(page).models.models[0], { state: 'ready', error: null, percent: 100 });
+      await page.clock.fastForward(2000);
+    }],
+    ['la pagina si aggiorna senza un secondo comando di installazione', async ({ page }) => {
+      const row = page.locator('tr[data-model=locale]');
+      await row.getByText('Pronto', { exact: true }).waitFor();
+      if (await row.locator('progress').count() || await row.getByText('Trasferimento interrotto').count()) {
+        throw new Stop('ADMIN_STALE_PROGRESS');
+      }
+      writes(page, 1);
     }],
   ];
 }

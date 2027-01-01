@@ -140,11 +140,12 @@ Funzionalità: Pannello web di amministrazione · API simulate sulla stessa orig
     Allora la riga spiega perché non posso installare
     E al termine trovo il pulsante disabilitato "Installa"
 
-  Scenario: ADM-18 Riprovare un'installazione interrotta e rimuovere il modello
+  Scenario: ADM-18 Riprovare un'installazione rifiutata e rimuovere il modello
     Quando fallisce l'installazione del modello locale
     Allora posso riprovare dalla riga del modello
-    Quando riprovo e il modello risulta pronto
-    E confermo la rimozione del modello
+    Quando riprovo l'installazione
+    Allora il modello risulta pronto senza errori
+    Quando confermo la rimozione del modello
     Allora il modello torna disponibile per l'installazione dopo tre richieste
     E al termine trovo il pulsante "Installa"
 
@@ -154,3 +155,23 @@ Funzionalità: Pannello web di amministrazione · API simulate sulla stessa orig
     Quando confermo il ripristino della configurazione del server
     Allora modello e limite tornano ai valori del server
     E al termine trovo il testo "Vale di nuovo la configurazione del server"
+
+  Scenario: ADM-20 Riprendere automaticamente uno scaricamento interrotto
+    Quando il trasferimento del modello locale si interrompe durante lo scaricamento
+    Allora la riga segnala una pausa al 35% e il prossimo tentativo automatico
+    Quando il server di prova completa il trasferimento
+    Allora la pagina si aggiorna senza un secondo comando di installazione
+    E al termine trovo il pulsante "Rimuovi"
+
+  Schema dello scenario: ADM-21 Tornare al modello locale per <servizio>
+    Quando apro "<servizio>" con il modello esterno già attivo
+    E scelgo il modello locale per "<servizio>"
+    Allora il modello di "<servizio>" è applicato sul server di prova
+    Quando aggiorno la configurazione di "<servizio>"
+    Allora in "<servizio>" resta selezionato il modello locale
+    E al termine trovo il testo "sample"
+
+    Esempi:
+      | servizio      |
+      | embedding     |
+      | transcription |

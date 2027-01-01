@@ -28,10 +28,16 @@ Revisione del prodotto `2cce3878`. [App](../../desktop/src/App.tsx) e [Impostazi
 
 | Pagina | Prima interazione possibile | Attenzioni |
 | --- | --- | --- |
-| `/` | Shell, anteprima attiva e riga Q4 visibile. Per i casi di accesso vale il primo riscontro della ricetta | Attendere il cambio della lista. Dopo l'avviso verificare la destinazione o l'annullamento. |
+| `/` | Shell, anteprima attiva e riga Q4 visibile. Per i casi di accesso vale il primo riscontro della ricetta | Q4 si apre e diventa letto. `FLT-01.01` e `FLT-08` cercano gli altri quattro messaggi da leggere. Attendere il cambio della lista. Dopo l'avviso verificare la destinazione o l'annullamento. |
 | `/reminder.html` | Secondo promemoria visibile | Il primo clic è protetto per 600 ms. L'errore resta per 6 s. Il tempo è simulato. |
 | `/admin/index.html` | Campo chiave visibile e pannello nascosto | La sezione corrente cambia dopo il caricamento. Una risposta tardiva deve lasciare la sessione chiusa. |
 
 Le [API simulate](parts/admin-api.mjs) rifiutano le operazioni impreviste. Il pannello verifica conferme, numero di richieste e stato dopo la risposta. La prova degli appunti disabilita l'accesso nel browser e controlla la selezione manuale. Le prove dei modelli riproducono le risposte del server senza installare nulla.
 
 Il flusso è per desktop Windows. I gesti di una finestra stretta non simulano un telefono. La conferma di un effetto esterno richiede il relativo test nativo. Per i dettagli delle frasi vedi [ricette](parts/recipes.mjs), [posta](parts/mail.mjs), [tastiera](parts/keys.mjs), [filtri](parts/filters.mjs), [promemoria](parts/reminder.mjs), [amministrazione](parts/admin.mjs), [azioni amministrative](parts/admin-actions.mjs) e [riscontri finali](parts/outcomes.mjs).
+
+## 8. Osservazioni sull'interfaccia
+
+| Caso e prova | Osservazione | Miglioramento |
+| --- | --- | --- |
+| [GUI-047](playbook/percorsi-lavoro.feature) · [esecuzione Windows](https://github.com/acaprino/qamille-mail/actions/runs/53182271993) · `images/GUI-047.jpg` | L'interfaccia italiana mostra in inglese il messaggio che richiede l'app desktop. Il pulsante «Riprova» resta in italiano. Il caso verifica la gestione del rifiuto in anteprima. | Tradurre il messaggio dell'[anteprima](../../desktop/src/lib/preview.ts) e indicare che per continuare serve l'app desktop. La risposta di un assistente reale richiede una prova separata. |

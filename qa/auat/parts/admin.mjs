@@ -8,16 +8,19 @@ const parameters = {
 const modelField = (page, service) => page.locator('#' + service + '-model');
 const keyField = (page, service) => page.locator('#' + service + '-key');
 
-async function save(page, service, Stop) {
-  const button = page.locator('#' + service + '-save');
+export async function confirmAction(page, button, Stop) {
   const sent = sessions.get(page).writes;
   await button.click();
-  if (service === 'embedding') {
-    await page.locator('#embedding-save.confirm').waitFor();
-    if (sessions.get(page).writes !== sent) throw new Stop('ADMIN_UNCONFIRMED_MODEL');
-    await page.clock.fastForward(600);
-    await button.click();
-  }
+  await button.and(page.locator('.confirm')).waitFor();
+  await page.clock.fastForward(600);
+  if (sessions.get(page).writes !== sent) throw new Stop('ADMIN_UNCONFIRMED_WRITE');
+  await button.click();
+}
+
+async function save(page, service, Stop) {
+  const button = page.locator('#' + service + '-save');
+  if (service === 'embedding') await confirmAction(page, button, Stop);
+  else await button.click();
 }
 
 export const nav = (page, name) => page.locator('[data-view="' + name + '"]');
@@ -198,6 +201,29 @@ export default function adminSteps(Stop) {
       for (const [field, value] of Object.entries(parameters[service])) {
         if (await page.locator('#' + service + '-' + field).inputValue() !== value) throw new Stop('ADMIN_PARAMETER_LOST');
       }
+    }],
+    [/^apro "(embedding|transcription)" con il modello esterno già attivo$/, async ({ page }, service) => {
+      sessions.get(page).remoteService = service;
+      await enter(page);
+      await nav(page, service).click();
+      await page.locator('#' + service + '-now').filter({ hasText: exampleModel }).waitFor();
+    }],
+    [/^scelgo il modello locale per "(embedding|transcription)"$/, async ({ page }, service) => {
+      await page.locator('input[name="' + service + '-provider"][value=builtin]').check();
+      await save(page, service, Stop);
+    }],
+    [/^il modello di "(embedding|transcription)" è applicato sul server di prova$/, async ({ page }, service) => {
+      await page.locator('#' + service + '-status').filter({ hasText: 'applicato' }).waitFor();
+      if (sessions.get(page).writes !== 1) throw new Stop('ADMIN_PROVIDER_WRITES');
+    }],
+    [/^aggiorno la configurazione di "(embedding|transcription)"$/, async ({ page }, service) => {
+      await page.locator('#' + service + '-refresh').click();
+      await page.locator('#' + service + '-refresh:not([aria-busy])').waitFor();
+    }],
+    [/^in "(embedding|transcription)" resta selezionato il modello locale$/, async ({ page }, service) => {
+      await page.locator('input[name="' + service + '-provider"][value=builtin]:checked').waitFor();
+      await page.locator('#' + service + '-now').filter({ hasText: 'sample' }).waitFor();
+      if (await modelField(page, service).isVisible()) throw new Stop('ADMIN_REMOTE_FIELDS_VISIBLE');
     }],
   ];
 }

@@ -221,6 +221,7 @@ flowchart TD
         settle: 1200,
         run: async (page) => {
           await page.getByRole('button', { name: 'Nuovo messaggio' }).click();
+          await composer(page).locator('input:focus').waitFor();
           await composer(page).getByRole('textbox', { name: 'Oggetto' }).fill('Ordine del giorno di lunedì');
           await composer(page).getByText('Salvato nelle bozze').waitFor();
         },
@@ -241,6 +242,7 @@ flowchart TD
         settle: 900,
         run: async (page) => {
           await page.getByRole('button', { name: 'Nuovo messaggio', exact: true }).click();
+          await composer(page).locator('input:focus').waitFor();
           await composer(page).getByRole('textbox', { name: 'Oggetto' }).fill('Preventivo');
           await page.getByRole('tablist', { name: 'Schede delle bozze' }).getByRole('tab', { name: /Preventivo/ }).waitFor();
         },

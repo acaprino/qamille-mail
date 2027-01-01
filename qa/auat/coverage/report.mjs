@@ -7,7 +7,7 @@ import { links } from './links.mjs';
 
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const { entries, labels } = read('../../../desktop/dist/auat-controls.json');
-const { cases, sources, references } = await links();
+const { cases, sources, references, specific } = await links();
 const last = new Map();
 for (const run of runsIn('runs')) for (const row of run.lines) last.set(row.id, row.outcome);
 const passed = new Set([...last.keys()].filter(id => last.get(id) === 'passed'));
@@ -29,7 +29,7 @@ assert.equal(quote('=1+2'), '"\'=1+2"');
 const csv = (name, rows) => fs.writeFileSync('runs/' + name + '.csv', '\uFEFF' +
   rows.map(row => row.map(quote).join(';')).join('\r\n') + '\r\n');
 
-const header = ['File', 'Riga', 'Tipo', 'Etichetta statica', 'Espressione', 'Casi del componente',
+const header = ['File', 'Riga', 'Tipo', 'Etichetta statica', 'Espressione', 'Casi del componente', 'Casi del comando',
   'Casi che citano l’etichetta', 'Etichetta osservata in caso/passo', 'Evento con etichetta in caso/passo', 'Da verificare'];
 const rows = [];
 const gaps = [];
@@ -38,15 +38,16 @@ for (const e of entries) if (e.label !== null) counts.set(e.label, (counts.get(e
 for (const { file, line, kind, description, label } of entries) {
   const key = path.basename(file).replace(/\.tsx$/, '');
   const related = [...new Set([...(sources.get(file) ?? []), ...(references[key] ?? [])])];
+  const direct = specific(file, description);
   const mentions = named.get(label) ?? [];
   const seen = locations('seen', label);
   const used = locations('used', label);
-  const note = !related.length && !mentions.length ? 'Nessun riferimento' : kind === 'Componente' ? 'Verificare i singoli comandi' :
+  const note = !related.length && !mentions.length && !direct.length ? 'Nessun riferimento' : kind === 'Componente' ? 'Verificare i singoli comandi' :
     label === null ? 'Senza etichetta statica' : counts.get(label) > 1 ? 'Etichetta non univoca' :
       used.length ? 'Verificare effetto' : seen.length ? 'Solo osservazione' : 'Nessun evento o osservazione';
-  const row = [file, line, kind, labels[label] ?? '', description, related.join(' '), mentions.join(' '), seen.join(' '), used.join(' '), note];
+  const row = [file, line, kind, labels[label] ?? '', description, related.join(' '), direct.join(' '), mentions.join(' '), seen.join(' '), used.join(' '), note];
   rows.push(row);
-  if (kind !== 'Componente' && !mentions.length && (!used.length || counts.get(label) > 1)) gaps.push(row);
+  if (kind !== 'Componente' && !direct.length && !mentions.length && (!used.length || counts.get(label) > 1)) gaps.push(row);
 }
 csv('controlli', [header, ...rows]);
 csv('senza-riferimenti', [header, ...gaps]);
@@ -59,7 +60,7 @@ console.log([
   '## Censimento UI di Qamille',
   '',
   '- ' + components.length + ' moduli React dell’app, ' + (rows.length - components.length) + ' dichiarazioni rilevate tra controlli, menu, contenitori e condizioni di tastiera.',
-  '- ' + gaps.length + ' dichiarazioni senza citazione o evento univoco. Vedi \`senza-riferimenti.csv\`.',
+  '- ' + gaps.length + ' dichiarazioni senza caso puntuale, citazione o evento univoco. Vedi \`senza-riferimenti.csv\`.',
   '- ' + labels.length + ' etichette statiche distinte. Nelle prove superate ne compaiono ' + distinct('seen') + ' nell’albero accessibile e ' + distinct('used') + ' negli eventi.',
   '- ' + passed.size + ' casi superati su ' + cases.filter(c => c.run).length + ' collegati. Vedi \`scenari.csv\` e il report AUAT per gli esiti.',
   '',

@@ -22,8 +22,8 @@ Scarica `auat-report` dal workflow manuale. Apri `copertura.md` per i conteggi d
 | File | Cosa puoi controllare |
 | --- | --- |
 | `scenari.csv` | ID, unità, riga, collegamento ad AUAT e casi superati in questa esecuzione. Per distinguere fallimenti, blocchi e casi esclusi consulta `index.html`. |
-| `controlli.csv` | Dichiarazioni di componenti, controlli, menu e condizioni di tastiera nel codice. Ogni riga rimanda al file, ai casi dell’area e alle eventuali citazioni tra caporali. |
-| `senza-riferimenti.csv` | Controlli privi di citazione esplicita e di un evento con etichetta univoca, anche quando il componente ha casi associati. |
+| `controlli.csv` | Dichiarazioni di componenti, controlli, menu e condizioni di tastiera nel codice. Ogni riga rimanda al file, ai casi dell’area, a quelli del comando specifico e alle eventuali citazioni tra caporali. |
+| `senza-riferimenti.csv` | Controlli senza un caso puntuale, una citazione esplicita o un evento con etichetta univoca, anche quando il componente ha casi associati. |
 
 Le colonne degli eventi indicano il primo passo di ogni caso riuscito in cui compare l’etichetta statica. Per `GUI` il passo 0 è la schermata iniziale e gli altri numeri seguono la ricetta. Le altre unità usano la numerazione Gherkin. L'osservazione usa l'albero accessibile. Gli eventi rilevati sono clic, input, cambio e menu contestuale. Le tracce salvano riferimenti numerici e conteggi, senza valori digitati. L’esito riguarda soltanto le asserzioni eseguite.
 

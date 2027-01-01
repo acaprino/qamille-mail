@@ -16,7 +16,7 @@
 | Scrittura e moduli | [percorsi-lavoro](playbook/percorsi-lavoro.feature) | Bozze, calendario, rubrica, riunioni, assistente e attività |
 | Impostazioni | [percorsi-impostazioni](playbook/percorsi-impostazioni.feature), [regole](playbook/regole.feature), [indici](playbook/indici.feature) | Sezioni delle impostazioni, priorità e cancellazione delle regole, quattro stati degli indici |
 | Avvisi | [storico](playbook/storico.feature), [promemoria](playbook/promemoria.feature) | Invio e spazio accidentali, coda delle caselle, protezione del clic e gestione degli errori |
-| Amministrazione | [amministrazione](playbook/amministrazione.feature) | Utenti, assistente, embedding, trascrizione, modelli, uscita e risposte tardive |
+| Amministrazione | [amministrazione](playbook/amministrazione.feature) | Utenti, assistente, embedding, trascrizione, modelli, salvataggi rifiutati e riprovati, uscita e risposte tardive |
 
 Il [confronto per file e comando](../../docs/guides/AUAT.md#leggere-la-copertura) usa i riferimenti dichiarati nelle ricette e [i collegamenti aggiuntivi](coverage/links.mjs). Mantieni distinto il riscontro in anteprima dalle prove sulla finestra di Windows, sulle periferiche e sul server.
 

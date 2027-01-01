@@ -3,6 +3,23 @@ import { randomUUID } from 'node:crypto';
 const origin = 'https://auat.invalid/admin/api/';
 const error = 'Servizio modelli non disponibile';
 const sessions = new WeakMap();
+const denied = 'Salvataggio non riuscito';
+const exampleURL = 'https://modello.invalid/v1';
+const exampleModel = 'esempio';
+const modelField = (page, service) => page.locator('#' + service + '-model');
+const keyField = (page, service) => page.locator('#' + service + '-key');
+
+async function save(page, service, Stop) {
+  const button = page.locator('#' + service + '-save');
+  const sent = sessions.get(page).writes;
+  await button.click();
+  if (service === 'embedding') {
+    await page.locator('#embedding-save.confirm').waitFor();
+    if (sessions.get(page).writes !== sent) throw new Stop('ADMIN_UNCONFIRMED_MODEL');
+    await page.clock.fastForward(600);
+    await button.click();
+  }
+}
 
 async function open(page) {
   const local = { key: randomUUID(), writes: 0 };
@@ -19,11 +36,30 @@ async function open(page) {
   await page.route(origin + '**', async route => {
     const req = route.request();
     const path = req.url().slice(origin.length);
+    if (req.headers().authorization !== 'Bearer ' + local.key) return route.fulfill({ status: 401 });
     if (req.method() !== 'GET') {
       local.writes++;
+      if (local.rejectWrite) {
+        local.rejectWrite = false;
+        return route.fulfill({ status: 503, json: { error: { message: denied } } });
+      }
+      if (path === 'users' && req.method() === 'POST') {
+        const { username } = req.postDataJSON();
+        if (username !== 'prova') return route.fulfill({ status: 400 });
+        endpoints.get('users').users.push({ id: 'new', username, active_devices: 0 });
+        return route.fulfill({ status: 201, json: { username, temporary_password: 'solo-simulazione' } });
+      }
+      if (['llm', 'embedding', 'transcription'].includes(path) && req.method() === 'PUT') {
+        const body = req.postDataJSON();
+        if (body.provider !== 'openai-compatible' || body.base_url !== exampleURL ||
+            body.model !== exampleModel || body.api_key !== 'campione') return route.fulfill({ status: 400 });
+        const saved = { ...endpoints.get(path), provider: body.provider, base_url: body.base_url, model: body.model,
+          active: { ...model, model: body.model, label: 'Prova' }, api_key: { from: 'admin', hint: '…' } };
+        endpoints.set(path, saved);
+        return route.fulfill({ json: saved });
+      }
       return route.fulfill({ status: 405 });
     }
-    if (req.headers().authorization !== 'Bearer ' + local.key) return route.fulfill({ status: 401 });
     if (path === 'users' && local.pending) {
       local.pending.resolve(route);
       return;
@@ -35,6 +71,7 @@ async function open(page) {
     }
     await route.fulfill({ json: endpoints.get(path) });
   });
+  await page.clock.install();
   await page.goto('/admin/index.html');
 }
 const nav = (page, name) => page.locator('[data-view="' + name + '"]');
@@ -140,6 +177,57 @@ export default function adminSteps(Stop) {
       await page.locator('#new-user-form').waitFor({ state: 'hidden' });
       await page.locator('#new-user-toggle').click();
       if (await page.locator('#new-username').inputValue() || sessions.get(page).writes) throw new Stop('ADMIN_NEW_USER_CANCEL');
+    }],
+    ['la prima creazione di un utente viene rifiutata', async ({ page }) => {
+      await enter(page);
+      await page.locator('#new-user-toggle').click();
+      await page.locator('#new-username').fill('prova');
+      sessions.get(page).rejectWrite = true;
+      await page.locator('#new-user-submit').click();
+    }],
+    ['il modulo conserva il nome e la lista rimane invariata', async ({ page }) => {
+      await page.locator('#error').filter({ hasText: denied }).waitFor();
+      if (await page.locator('#new-username').inputValue() !== 'prova' ||
+          await page.locator('tr[data-user]').count() !== 1) throw new Stop('ADMIN_LOST_INPUT');
+    }],
+    ['invio di nuovo il modulo e chiudo la credenziale provvisoria', async ({ page }) => {
+      await page.locator('#new-user-submit').click();
+      await page.locator('#secret-value').filter({ hasText: 'solo-simulazione' }).waitFor();
+      await page.locator('#secret-close').click();
+    }],
+    ['la credenziale sparisce e il nuovo utente compare una sola volta dopo Aggiorna', async ({ page }) => {
+      await page.locator('#secret-box').waitFor({ state: 'hidden' });
+      await page.locator('#refresh').click();
+      await page.locator('#refresh:not([aria-busy])').waitFor();
+      await page.locator('tr[data-user=prova]').waitFor();
+      if (await page.locator('#secret-value').textContent() || await page.locator('tr[data-user]').count() !== 2 ||
+          sessions.get(page).writes !== 2) throw new Stop('ADMIN_USER_WRITE');
+    }],
+    [/^il primo salvataggio di "(llm|embedding|transcription)" viene rifiutato$/, async ({ page }, service) => {
+      await enter(page);
+      await nav(page, service).click();
+      await page.locator('input[name="' + service + '-provider"][value=openai-compatible]').check();
+      await page.locator('#' + service + '-base-url').fill(exampleURL);
+      await modelField(page, service).fill(exampleModel);
+      await keyField(page, service).fill('campione');
+      sessions.get(page).rejectWrite = true;
+      await save(page, service, Stop);
+    }],
+    [/^il modulo di "(llm|embedding|transcription)" conserva modello e chiave per riprovare$/, async ({ page }, service) => {
+      await page.locator('#' + service + '-error').filter({ hasText: denied }).waitFor();
+      if (await modelField(page, service).inputValue() !== exampleModel ||
+          await keyField(page, service).inputValue() !== 'campione') throw new Stop('ADMIN_LOST_SETTINGS');
+    }],
+    [/^confermo di nuovo il modello di "(llm|embedding|transcription)"$/, async ({ page }, service) => {
+      await save(page, service, Stop);
+      await page.locator('#' + service + '-status').filter({ hasText: /applicat/ }).waitFor();
+    }],
+    [/^in "(llm|embedding|transcription)" il modello resta dopo Aggiorna e il campo chiave si svuota$/, async ({ page }, service) => {
+      if (await keyField(page, service).inputValue() || sessions.get(page).writes !== 2) throw new Stop('ADMIN_SAVE_EFFECT');
+      await modelField(page, service).fill('non-salvato');
+      await page.locator('#' + service + '-refresh').click();
+      await page.waitForFunction(([name, expected]) => document.getElementById(name + '-model').value === expected, [service, exampleModel]);
+      if (await keyField(page, service).inputValue()) throw new Stop('ADMIN_KEY_ECHO');
     }],
   ];
 }

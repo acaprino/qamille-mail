@@ -145,7 +145,8 @@ Per un agente
 ```js
 await (async (page) => {
           await page.locator('.composer-panel').getByRole('button', { name: 'Elimina bozza' }).click();
-          await page.getByText('Bozza eliminata', { exact: true }).waitFor();
+          await page.locator('.composer-panel').waitFor({ state: 'hidden' });
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').filter({ hasText: 'Bozza eliminata' }).getByRole('button', { name: 'Annulla', exact: true }).waitFor();
           await page.getByRole('searchbox', { name: 'Cerca nei contatti' }).fill('');
           await sidebar(page).getByRole('button', { name: 'Locale', exact: true }).click();
         })(page);

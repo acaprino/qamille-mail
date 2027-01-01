@@ -46,3 +46,21 @@ Funzionalità: Pannello web di amministrazione · API simulate sulla stessa orig
     Quando compilo il nuovo utente e annullo
     Allora il modulo chiuso e riaperto è vuoto senza richieste di modifica
     E vedo un solo utente nel pannello
+
+  Scenario: ADM-08 Creare un utente dopo un rifiuto senza duplicarlo
+    Quando la prima creazione di un utente viene rifiutata
+    Allora il modulo conserva il nome e la lista rimane invariata
+    Quando invio di nuovo il modulo e chiudo la credenziale provvisoria
+    Allora la credenziale sparisce e il nuovo utente compare una sola volta dopo Aggiorna
+
+  Schema dello scenario: ADM-09 Correggere il salvataggio del servizio <servizio>
+    Quando il primo salvataggio di "<servizio>" viene rifiutato
+    Allora il modulo di "<servizio>" conserva modello e chiave per riprovare
+    Quando confermo di nuovo il modello di "<servizio>"
+    Allora in "<servizio>" il modello resta dopo Aggiorna e il campo chiave si svuota
+
+    Esempi:
+      | servizio      |
+      | llm           |
+      | embedding     |
+      | transcription |

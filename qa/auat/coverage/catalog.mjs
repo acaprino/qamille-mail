@@ -26,19 +26,40 @@ function props(nodes) {
 }
 function scan(file, source) {
   const doc = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  function enclosingLabel(node) {
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (!ts.isJsxElement(parent)) continue;
+      const opening = parent.openingElement;
+      if (/^(FieldRow|FormField|Field|SettingRow)$/.test(opening.tagName.getText())) {
+        return props(opening.attributes.properties).label;
+      }
+    }
+  }
   function visit(node) {
     const record = (kind, text, label) => add(file, doc.getLineAndCharacterOfPosition(node.getStart(doc)).line + 1, kind, text, label);
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = node.tagName.getText();
       const p = props(node.attributes.properties);
       const role = literal(p.role);
+      if (tag === 'CaptionButtons') {
+        for (const key of ['onMinimize', 'onMaximizeToggle', 'onClose']) {
+          if (p[key]) record('Finestra', key + ' ' + p[key].getText());
+        }
+      }
       if (/(?:button|^a$|input|textarea|field|select|combobox|checkbox|switch|toggle|radio|menu|toolbar|tabs?|tabitem|modal|dialog|[pP]opover|window|command|navitem|itemrow|option|link|form|slider|searchbox|textbox|spinbutton|listbox|treeitem)$/i.test(tag) ||
           /^(button|link|textbox|dialog|alertdialog|menu|tab|checkbox|switch|option|combobox|slider|radio|searchbox)$/.test(role) ||
           Object.keys(p).some(key => /^(onClick|onDoubleClick|onChange|onSelect|onPress|onSubmit|onValueChange|onCheckedChange|onContextMenu|onKeyDown|contentEditable)$/.test(key))) {
         const children = ts.isJsxOpeningElement(node) ? node.parent.children.filter(c => !ts.isJsxText(c) || norm(c.text)) : [];
-        const name = p['aria-label'] ?? p.label ?? p.title ?? p.placeholder ?? children.find(n => literal(n)) ?? p.id;
+        const name = p['aria-label'] ?? p.label ?? p.title ?? enclosingLabel(node) ?? p.placeholder ?? children.find(n => literal(n)) ?? p.id ?? children[0];
         const handler = p.onClick ?? p.onChange ?? p.onSelect ?? p.onSubmit ?? p.onKeyDown;
         record(role ?? tag, (name?.getText() ?? tag) + (handler ? ' ' + handler.getText() : ''), literal(name));
+      }
+    } else if (ts.isVariableDeclaration(node) && ['SECTION_NAMES', 'FOLDERS', 'SECTIONS', 'CATEGORIES'].includes(node.name.getText()) &&
+        node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
+      for (const field of node.initializer.properties) {
+        if (!field.initializer || !ts.isArrayLiteralExpression(field.initializer)) continue;
+        add(file, doc.getLineAndCharacterOfPosition(field.getStart(doc)).line + 1,
+          'Navigazione', field.getText(), literal(field.initializer.elements[0]));
       }
     } else if (ts.isObjectLiteralExpression(node)) {
       const p = props(node.properties);
@@ -55,7 +76,7 @@ function scan(file, source) {
       }
     } else if (ts.isIfStatement(node) || ts.isConditionalExpression(node)) {
       const condition = (ts.isIfStatement(node) ? node.expression : node.condition).getText();
-      if (/\b(?:e|event|ev|keyboardEvent|nativeEvent)\.(?:key|code|ctrlKey|metaKey|altKey)\b/.test(condition) && !condition.includes('qamille:')) record('Tastiera', condition);
+      if (/\b(?:e|event|ev|keyboardEvent|nativeEvent)\.(?:key|ctrlKey|metaKey|altKey)\b|event\.code\s*===?\s*['"](?:Numpad|Digit)/.test(condition) && !condition.includes('qamille:')) record('Tastiera', condition);
     } else if (ts.isCaseClause(node) && /\.(key|code)\b/.test(node.parent.parent.expression.getText())) {
       record('Tastiera', node.expression.getText());
     }
@@ -98,5 +119,10 @@ for (const name of ['native_feel', 'window_shell']) {
 }
 assert.ok(entries.some(e => e.kind === 'Tray') && entries.some(e => e.kind === 'Tastiera'));
 assert.equal(entries.filter(e => e.file === admin && e.kind === 'section').length, 5);
+assert.ok(entries.some(e => e.kind === 'Tastiera nativa' && e.description.includes('VK_SPACE')));
+assert.ok(entries.some(e => e.kind === 'Menu nativo' && e.description.includes('moveToTrash')));
+assert.ok(entries.some(e => e.kind === 'Finestra' && e.description.includes('onMaximizeToggle')));
+assert.ok(entries.some(e => e.kind === 'Navigazione' && labels[e.label] === 'Regole'));
+assert.ok(!entries.some(e => e.kind === 'Tastiera' && e.description.includes('CommandError')));
 fs.writeFileSync('desktop/dist/auat-controls.json', JSON.stringify({ entries, labels }));
 console.log(entries.length + ' riferimenti UI e ' + labels.length + ' etichette statiche.');

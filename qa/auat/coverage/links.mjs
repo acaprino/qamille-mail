@@ -17,10 +17,45 @@ const extra = {
   MeetingNoTranscript: 'QRI-040', MeetingNotice: 'QRI-041', MeetingPane: 'GUI-044',
   MeetingProgress: 'QRI-041 QRI-042', MeetingRowItem: 'QRI-033 GUI-044', MeetingSummary: 'GUI-044',
   MeetingTranscript: 'GUI-044 QRI-036', DeviceName: 'GUI-001 GUI-003', Reminder: 'REM QRI-021 QRI-022 QRI-023',
-  'index.html': 'ADM', 'app.js': 'ADM', Composer: 'KBD-05', MailList: 'KBD-03 KBD-04',
+  'i18n.ts': 'QPO-002 QPO-003 WIN-06', 'saved-file.ts': 'GUI-022 GUI-024', Composer: 'KBD-05', MailList: 'KBD-03 KBD-04',
   Reader: 'REG KBD', SearchBar: 'KBD-01', Commands: 'KBD-02 KEY-02', LookSettings: 'GUI-050',
   'browser-guards.ts': 'KEY-09', 'appearance.ts': 'GUI-011',
 };
+
+// More specific than sharing a component. Keep section-only associations out of this list.
+const commands = [
+  ['index.html', /data-view="(users|llm|embedding|transcription|models)"|id="lock"/, 'ADM-01'],
+  ['index.html', /id="key-/, 'ADM-02'],
+  ['index.html', /id="refresh"/, 'ADM-05 ADM-08'],
+  ['index.html', /id="new-(user|username)/, 'ADM-07 ADM-08'],
+  ['index.html', /id="secret-close"/, 'ADM-08'],
+  ['index.html', /id="models-refresh"/, 'ADM-04'],
+  ['index.html', /id="llm-(?:refresh|save|model|key|base-url)"|name="llm-provider"/, 'ADM-09.01'],
+  ['index.html', /id="embedding-(?:refresh|save|model|key|base-url)"|name="embedding-provider"/, 'ADM-09.02'],
+  ['index.html', /id="transcription-(?:refresh|save|model|key|base-url)"|name="transcription-provider"/, 'ADM-09.03'],
+  ['app.js', /Cancella|Gestisci/, 'ADM-06'],
+  ['WindowControls.tsx', /onMinimize|onMaximizeToggle|onClose/, 'WIN-03'],
+  ['window_shell.rs', /VK_SPACE/, 'WIN-04'],
+  ['background.rs', /tray:show/, 'TRAY-03'],
+  ['background.rs', /tray:quit/, 'TRAY-04'],
+  ['shortcut-guard.ts', /Numpad|Digit0/, 'KEY-08'],
+  ['App.tsx', /toLowerCase\(\) === 'k'/, 'KBD-01 KBD-02'],
+  ['App.tsx', /toLowerCase\(\) === 'z'/, 'KBD-04'],
+  ['App.tsx', /toLowerCase\(\) === 'n'/, 'KBD-05.01'],
+  ['App.tsx', /toLowerCase\(\) === 'r'/, 'KBD-05.02'],
+  ['App.tsx', /toLowerCase\(\) === 'e'/, 'KBD-04'],
+  ['App.tsx', /ArrowDown/, 'KBD-03'],
+  ['RuleSettings.tsx', /Sposta su|Sposta giù/, 'REG-01 REG-02'],
+  ['RuleSettings.tsx', /Elimina/, 'REG-03 REG-04'],
+  ['Reminder.tsx', /event.key/, 'REM-03'],
+  ['HistoryUnreadDialog.tsx', /Lascia così|Segna come letti/, 'OLD-01 OLD-02 OLD-03'],
+  ['IndexingSettings.tsx', /Includi Spam/, 'IDX-01'],
+  ['row-menu.ts', /reply|forward/, 'QPO-008'],
+  ['row-menu.ts', /'archive'/, 'GUI-021'],
+  ['row-menu.ts', /'rule'/, 'QQU-013'],
+  ['row-menu.ts', /'original'/, 'QQU-022'],
+  ['row-menu.ts', /'edit'|'delete'|'up'|'down'/, 'QQU-010'],
+];
 
 export function checkPairs(cases, flows) {
   const sources = new Map();
@@ -58,5 +93,10 @@ export async function links() {
       return match.map(c => c.id);
     });
   }
-  return { cases, flows, sources, references };
+  const ids = new Set(cases.flatMap(c => [c.id, c.base]));
+  for (const [, , selection] of commands) for (const id of selection.split(' ')) assert.ok(ids.has(id), id);
+  const specific = (file, description) => commands
+    .filter(([name, pattern]) => file.endsWith('/' + name) && pattern.test(description))
+    .flatMap(([, , selection]) => selection.split(' '));
+  return { cases, flows, sources, references, specific };
 }

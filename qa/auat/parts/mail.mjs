@@ -20,9 +20,9 @@ async function create(page, word) {
   await dialog.getByRole('combobox', { name: /^Azione/ }).click();
   await page.getByRole('option', { name: 'Archivia', exact: true }).click();
   await button(dialog, 'Salva regola').click();
-  const saved = page.getByRole('dialog', { name: 'Applica alla posta precedente' });
-  await button(saved, 'Chiudi').first().click();
-  await saved.waitFor({ state: 'hidden' });
+  // Neither synthetic subject matches existing mail, so the editor closes without an apply step.
+  await dialog.waitFor({ state: 'hidden' });
+  await button(page, 'Altre azioni sul messaggio').waitFor();
 }
 
 async function order(page, first, second) {

@@ -17,7 +17,8 @@ function settings(dir, env) {
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!stat) {
     // Unprefixed VM_WINDOWS_* variables also exist in shared administration sessions.
-    const keys = Object.keys(env).filter(key => key.startsWith('AUAT_VM_WINDOWS_'));
+    // Cloud jobs must never select a login cached on the host.
+    const keys = Object.keys(env).filter(key => key.startsWith('AUAT_VM_WINDOWS_') && key !== 'AUAT_VM_WINDOWS_GOOGLE_ACCOUNT');
     return Object.fromEntries(keys.map(key => [key.slice('AUAT_'.length), env[key]]));
   }
   if (!stat.isFile()) throw new Stop('MACHINES_ENV_UNREADABLE');
@@ -43,6 +44,12 @@ function connection(provider, config) {
   const zone = config.VM_WINDOWS_GOOGLE_ZONE?.trim() || 'europe-west8-b';
   const name = config.VM_WINDOWS_GOOGLE_NAME?.trim() || 'test-windows';
   if (![project, zone, name].every(value => /^[a-z0-9][a-z0-9-]*$/.test(value))) throw new Stop('INVALID_GOOGLE_TARGET');
+  const account = config.VM_WINDOWS_GOOGLE_ACCOUNT?.trim();
+  if (account) {
+    if (config.VM_WINDOWS_GOOGLE_CHIAVE?.trim()) throw new Stop('AMBIGUOUS_GOOGLE_AUTH');
+    if (!/^[a-z0-9][a-z0-9._%+-]*@[a-z0-9.-]+$/i.test(account)) throw new Stop('INVALID_VM_WINDOWS_GOOGLE_ACCOUNT');
+    return { project, zone, name, account };
+  }
   const key = Buffer.from(required(config, 'VM_WINDOWS_GOOGLE_CHIAVE'), 'base64');
   let credentials;
   try { credentials = JSON.parse(key); }
@@ -65,20 +72,23 @@ async function awsStatus({ url, key }) {
   return state;
 }
 
-async function googleStatus({ project, zone, name, key }, env) {
-  // Isolate gcloud's credentials and cache from the user's account and other projects.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auat-gcloud-'));
+async function googleStatus({ project, zone, name, key, account }, env) {
+  const dir = key && fs.mkdtempSync(path.join(os.tmpdir(), 'auat-gcloud-'));
   try {
-    const file = path.join(dir, 'key.json');
-    fs.writeFileSync(file, key, { mode: 0o600 });
+    const file = key && path.join(dir, 'key.json');
+    if (key) fs.writeFileSync(file, key, { mode: 0o600 });
     const { stdout } = await promisify(execFile)(bash, [
       '-c', 'exec gcloud "$@"', 'gcloud', '--quiet', '--project=' + project,
+      // Ignore credential overrides or impersonation in the active gcloud configuration.
+      ...(account ? ['--configuration=NONE', '--account=' + account] : []),
       'compute', 'instances', 'describe', name, '--zone=' + zone, '--format=value(status)',
     ], {
-      cwd: dir, timeout: 30_000, windowsHide: true,
+      // On Windows a gcloud helper can keep the working directory locked after exit.
+      cwd: os.tmpdir(), timeout: 30_000, windowsHide: true,
       env: {
         PATH: env.PATH, SystemRoot: env.SystemRoot, USERPROFILE: env.USERPROFILE, HOME: env.HOME,
-        TEMP: env.TEMP, TMP: env.TMP, CLOUDSDK_CONFIG: dir, CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE: file,
+        TEMP: env.TEMP, TMP: env.TMP,
+        ...(account ? { APPDATA: env.APPDATA } : { CLOUDSDK_CONFIG: dir, CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE: file }),
       },
     });
     const state = stdout.trim();
@@ -88,7 +98,7 @@ async function googleStatus({ project, zone, name, key }, env) {
     }
     return state.toLowerCase();
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 

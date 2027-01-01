@@ -5,12 +5,19 @@
 L’[agente AUAT](../../.claude/agents/auat.md) legge i Gherkin pertinenti e segue la [skill per il PC remoto](../../.claude/skills/windows-vm/SKILL.md). Scegli i casi dal [playbook](../../qa/auat/playbook/) e dalle [schede originali](../playbook/README.md) in base alla funzione da verificare. Includi i casi `@manual` e le varianti applicabili. Non servono funzioni JavaScript.
 
 1. Verifica la [macchina abilitata](#macchine-del-progetto), la versione dell’eseguibile e il profilo isolato con sole caselle sintetiche. Apri **Qamille Mail** nella sessione Windows.
-2. Segui il contesto e ogni azione con mouse e tastiera. Per [QVI-002 e QVI-003](../../qa/auat/playbook/visualizzazione-posta.feature) controlla la comparsa dei comandi sulla riga puntata e il percorso del focus da tastiera. Ripristina lo stato fra i casi.
-3. Registra per ID i gesti, il risultato atteso, quello osservato e le schermate. Se manca un prerequisito, indica il blocco e il punto raggiunto. Conserva il verbale in `qa/auat/engine/runs/<data>-interactive/`. Tieni separati gli esiti delle prove su MCP, dei simulatori e dell’anteprima.
+2. Prepara i dati della scheda e controlla lo stato iniziale a schermo. Se il caso manca, scrivilo ora nel playbook e nella scheda con l’esito previsto dai requisiti.
+3. Segui il contesto e ogni azione con mouse e tastiera. Per [QVI-002 e QVI-003](../../qa/auat/playbook/visualizzazione-posta.feature) usa il rapporto HTML e le varianti di [Elenco e lettore](../playbook/visualizzazione-posta.md#elenco-e-lettore). Ripristina lo stato fra i casi.
+4. Registra per ID i gesti, il risultato atteso, quello osservato e le schermate. Se manca un prerequisito, indica il blocco e il punto raggiunto. Conserva il verbale in `qa/auat/engine/runs/<data>-interactive/`. Tieni separati gli esiti delle prove su MCP, dei simulatori e dell’anteprima.
+
+### Profilo Sample per P27
+
+1. Con Qamille chiuso, prepara una cartella nuova scrivibile dall’utente di prova. Copia [sample.json](../../desktop/src/lib/sample.json) come `store.json` in UTF-8. Imposta `settings.locale` su `it-IT` nella copia e verifica che Work e Personal siano entrambe di tipo `Sample`. Crea `background.json` con `{"close_to_tray":false,"tray_notice_shown":true}`.
+2. Avvia la build Windows verificata con `QAMILLE_DATA` sulla nuova cartella, `QAMILLE_DEMO=1` e `WEBVIEW2_USER_DATA_FOLDER` sulla sottocartella `webview` vuota. Limita queste variabili al processo e blocca gli accessi esterni. Verifica il titolo «Qamille — Sample workspace».
+3. A 1280 × 800, scala 100%, ingrandisci la finestra. Controlla che la proposta Q4 sia aperta e letta e che «Design review moved to 3 pm» sia ancora da leggere. Esegui [QPO-065](../../qa/auat/playbook/posta.feature). Per ripetere, chiudi l’app e riparti da una copia pulita.
 
 ## Automazione facoltativa
 
-Il [playbook Gherkin](../../qa/auat/playbook/) affianca le [schede operative](../playbook/README.md). Usa la [mappa UI](../../qa/auat/ui-map.md) per scegliere l'ambiente. Il motore 1.2.0, le definizioni e le prove sono nello stesso checkout.
+Il [playbook Gherkin](../../qa/auat/playbook/) affianca le [schede operative](../playbook/README.md). Usa la [mappa UI](../../qa/auat/ui-map.md) per scegliere l'ambiente. Il motore 1.3.0, le definizioni e le prove sono nello stesso checkout.
 
 ### Anteprima Sample
 
@@ -49,5 +56,7 @@ Le colonne degli eventi indicano il primo passo di ogni caso riuscito in cui com
 L’agente esegue le procedure `@manual` direttamente sul desktop. Per `@runner_nativo` conserva le condizioni e le verifiche di protocollo richieste. Se mancano strumenti o dati, segnala il requisito preciso. Per i nuovi casi conserva l’ID e aggiorna la scheda e lo scenario. Per gli errori del solo runner usa ID e codice in [judgments.json](../../qa/auat/judgments.json).
 
 ## Macchine del progetto
+
+Per Google indica progetto, zona e nome della VM. Nel solo file privato puoi indicare un account già autenticato in gcloud con `VM_WINDOWS_GOOGLE_ACCOUNT` e lasciare vuota `VM_WINDOWS_GOOGLE_CHIAVE`. Per l’esecuzione cloud usa la chiave del progetto.
 
 Per il laboratorio copia [machines.env.example](../../qa/auat/machines.env.example) in `qa/auat/machines.env`, escluso da Git. Usa `node qa/auat/engine/auat.mjs machines desktop --status`. Senza file locale, aggiungi `--env` per leggere solo le variabili `AUAT_VM_WINDOWS_*` del progetto. Il comando non accende la VM. L'anteprima su GitHub non richiede credenziali cloud.

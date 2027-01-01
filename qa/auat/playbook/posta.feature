@@ -158,6 +158,28 @@ Funzionalità: Qamille · Posta, composizione e allegati
     Quando Apri «Nuovo messaggio» e lascialo aperto. Completa quattro messaggi uno dopo l’altro entro il tempo di Annulla, poi archiviane un quinto. Ripeti selezionandone quattro e completandoli insieme. Guarda a 1000 e 1440 px, in chiaro e in scuro. Porta il puntatore sugli avvisi, poi apri la pila anche dal numero degli avvisi dietro. Premi Annulla sull’avviso dei quattro. Ripeti e chiudi un avviso con la croce, poi premi Ctrl+Z prima della scadenza. Completane di nuovo quattro insieme dalla barra e premi subito Ctrl+Z; poi completane tre uno dopo l’altro e premi Ctrl+Z tre volte. Infine selezionane almeno cinquanta, completali insieme e premi Annulla quando il tempo sta per finire.
     Allora Un solo avviso «Segnato come fatto: 4 messaggi», con il tempo dell’ultimo; il numero scende man mano che il tempo dei primi scade. L’archiviato ha un avviso suo, davanti agli altri nella pila. La pila si apre verso l’alto e si richiude quando il puntatore se ne va. Nessuna riga «accodati in locale». Con un solo avviso «Invia», allegati e firma della bozza restano visibili e si possono premere. Annulla riporta i quattro messaggi che l’avviso contava. La croce toglie solo l’avviso: l’azione resta, e Ctrl+Z la annulla ancora. Dalla barra un solo Ctrl+Z riporta i quattro messaggi; i tre completati uno alla volta tornano uno per pressione. I cinquanta completati insieme hanno un tempo solo: il numero non scende e tornano tutti.
 
+  # docs/playbook/posta.md · P27
+  Scenario: QPO-065 P27 · Due Esc separano la chiusura del menu dalla fine della selezione
+    Dato il profilo Sample isolato di Windows in italiano con elenco e lettore affiancati
+    E in «Tutti gli account» vedo «Posta in arrivo» con il filtro «Tutte»
+    E «Q4 proposal: can you review by Thursday?» è aperta nel lettore e risulta letta
+    E «Design review moved to 3 pm» ha il pallino di messaggio da leggere
+    Quando faccio Ctrl+clic sull’oggetto della proposta Q4
+    E faccio Ctrl+clic sull’oggetto di «Design review moved to 3 pm»
+    Allora vedo «2 selezionati» e la proposta Q4 resta aperta
+    Quando faccio clic destro sull’oggetto di «Design review moved to 3 pm»
+    Allora il menu contiene «Segna come letto» e «Segna come non letto» ma non «Rispondi»
+    Quando premo Esc una volta
+    Allora il menu si chiude e restano le due spunte e «2 selezionati»
+    E la proposta Q4 resta aperta e la revisione resta da leggere
+    Quando premo Esc una seconda volta
+    Allora spariscono la barra di selezione e le due spunte
+    Quando premo Maiusc+F10 senza fare altri clic
+    Allora sulla riga della revisione si apre il menu con «Rispondi» e «Segna come letto» ma senza «Segna come non letto»
+    Quando premo Esc
+    Allora il menu si chiude e la proposta Q4 resta aperta
+    E solo la revisione tra le due righe ha ancora il pallino di messaggio da leggere
+
   # docs/playbook/posta.md · Q01
   Scenario: QPO-027 Q01 · Ctrl+K, scrivi, Invio, suggerimento persona, ricerca recente, Esc e cancella
     Dato un profilo di prova isolato con i dati e i servizi di «Ricerca»

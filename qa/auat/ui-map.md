@@ -7,4 +7,29 @@
 | Calendario, Rubrica e Riunioni | [flussi](playbook/flussi.feature) e [varianti](playbook/varianti.feature) specificano cosa osservare | [calendario](playbook/calendario.feature), [rubrica](playbook/rubrica.feature), [riunioni](playbook/riunioni.feature) e [journeys](playbook/journeys.feature) |
 | Trasporto e servizi | Gli effetti locali Sample non attestano la consegna | [Gmail simulato](playbook/gmail-api.feature), [recupero](playbook/gmail-recupero.feature), [MCP](playbook/mcp.feature) e [regressioni](playbook/regressioni.feature) |
 
+## Casi collegati al motore
+
+| Dove | Selezione nel workflow | Risultato controllato |
+| --- | --- | --- |
+| Avvio e finestra | [percorsi-avvio](playbook/percorsi-avvio.feature) | Accesso, recupero, palette, tema, finestra stretta |
+| Posta e ricerca | [percorsi-posta](playbook/percorsi-posta.feature), [tastiera](playbook/tastiera.feature) | Azioni su uno o più messaggi, ripristino, scorciatoie, ricerca |
+| Scrittura e moduli | [percorsi-lavoro](playbook/percorsi-lavoro.feature) | Bozze, calendario, rubrica, riunioni, assistente e attività |
+| Impostazioni | [percorsi-impostazioni](playbook/percorsi-impostazioni.feature), [regole](playbook/regole.feature), [indici](playbook/indici.feature) | Sezioni delle impostazioni, priorità e cancellazione delle regole, quattro stati degli indici |
+| Avvisi | [storico](playbook/storico.feature), [promemoria](playbook/promemoria.feature) | Invio e spazio accidentali, coda delle caselle, protezione del clic e gestione degli errori |
+| Amministrazione | [amministrazione](playbook/amministrazione.feature) | Utenti, assistente, embedding, trascrizione, modelli, uscita e risposte tardive |
+
+Il [confronto per file e comando](../../docs/guides/AUAT.md#leggere-la-copertura) usa i riferimenti dichiarati nelle ricette e [i collegamenti aggiuntivi](coverage/links.mjs). Mantieni distinto il riscontro in anteprima dalle prove sulla finestra di Windows, sulle periferiche e sul server.
+
 Usa [setup.mjs](setup.mjs) e [steps.mjs](steps.mjs) per l'anteprima, le [schede originali](../../docs/playbook/README.md) per i prerequisiti nativi. A ogni variante assegna il proprio esito e indica la build verificata.
+
+## Riferimenti e segnali di avvio
+
+Revisione del prodotto `2cce3878`. [App](../../desktop/src/App.tsx) e [Impostazioni](../../desktop/src/components/Settings.tsx) definiscono la navigazione. [Reminder](../../desktop/src/reminder/Reminder.tsx) e [Admin](../../server/src/http/admin/index.html) hanno pagine indipendenti. [IndexingSettings](../../desktop/src/components/IndexingSettings.tsx) mostra «Indice per parola» e «Indice per significato». In `IDX-01` i precedenti «In elenco» e «Indicizzati per contenuto» sono stati sostituiti mantenendo deduplicazione e preferenze per casella.
+
+| Pagina | Prima interazione possibile | Attenzioni |
+| --- | --- | --- |
+| `/` | Shell, anteprima attiva e riga Q4 visibile. Per i casi di accesso vale il primo riscontro della ricetta | Attendere il cambio della lista. Dopo l'avviso verificare la destinazione o l'annullamento. |
+| `/reminder.html` | Secondo promemoria visibile | Il primo clic è protetto per 600 ms. L'errore resta per 6 s. Il tempo è simulato. |
+| `/admin/index.html` | Campo chiave visibile e pannello nascosto | La sezione corrente cambia dopo il caricamento. Una risposta tardiva deve lasciare la sessione chiusa. |
+
+Il flusso è per desktop Windows. I gesti di una finestra stretta non simulano un telefono. La conferma di un effetto esterno richiede il relativo test nativo. Per i dettagli delle frasi vedi [ricette](parts/recipes.mjs), [posta](parts/mail.mjs), [tastiera](parts/keys.mjs), [promemoria](parts/reminder.mjs) e [amministrazione](parts/admin.mjs).

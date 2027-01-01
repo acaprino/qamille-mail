@@ -1,0 +1,48 @@
+# language: it
+@sample @admin
+Funzionalità: Pannello web di amministrazione · API simulate sulla stessa origine
+
+  Contesto:
+    Dato il pannello bloccato con un solo utente fittizio
+
+  Schema dello scenario: ADM-01 Passare da un'altra sezione a <nome>
+    Quando accedo e seleziono la sezione "<vista>"
+    Allora soltanto "<vista>" è corrente con il titolo "<nome>"
+    E l'uscita nasconde il pannello e svuota il campo chiave
+
+    Esempi:
+      | vista         | nome          |
+      | users         | Utenti        |
+      | llm           | Assistente    |
+      | embedding     | Modello di embedding |
+      | transcription | Trascrizione  |
+      | models        | Modelli       |
+
+  Scenario: ADM-02 Riprovare dopo una chiave rifiutata
+    Quando la prima autenticazione viene rifiutata
+    Allora vedo il rifiuto senza accesso né chiave residua
+    Quando ripeto l'accesso con la chiave di prova
+    Allora vedo un solo utente nel pannello
+
+  Scenario: ADM-03 Nascondere una sezione assente mantenendo operative le altre
+    Quando accedo a un server che non offre la trascrizione
+    Allora posso aprire Modelli ma la voce Trascrizione è assente
+
+  Scenario: ADM-04 Ricaricare una sezione dopo un guasto temporaneo
+    Quando la prima lettura dei modelli fallisce
+    Allora vedo il guasto e posso aggiornare Modelli senza uscire
+    E i dati del server sostituiscono l'errore
+
+  Scenario: ADM-05 Ignorare la risposta ricevuta dopo l'uscita
+    Quando esco durante un aggiornamento degli utenti
+    Allora la risposta in ritardo lascia la sessione chiusa
+
+  Scenario: ADM-06 Annullare la cancellazione prima della conferma
+    Quando premo Cancella una volta e poi Esc
+    Allora la conferma sparisce senza richieste di modifica
+    E vedo un solo utente nel pannello
+
+  Scenario: ADM-07 Abbandonare il nuovo utente
+    Quando compilo il nuovo utente e annullo
+    Allora il modulo chiuso e riaperto è vuoto senza richieste di modifica
+    E vedo un solo utente nel pannello

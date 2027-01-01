@@ -10,3 +10,5 @@ export async function openSample(page, Stop) {
   await page.waitForFunction(() => Array.isArray(window.__previewCalls) && !window.__TAURI_INTERNALS__);
   await page.locator('.message-title').filter({ hasText: 'Q4 proposal' }).first().waitFor();
 }
+
+export const row = (page, subject) => page.locator('.mail-row', { hasText: subject }).locator('[data-slot=item-row-button]');

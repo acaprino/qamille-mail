@@ -444,7 +444,7 @@ Funzionalità: Qamille · Finestre, impostazioni e scorciatoie
   Scenario: IDX-01 In Ricerca avviare un censimento con messaggi duplicati tra cartelle e allegati incompleti
     Dato un profilo di prova isolato con i dati e i servizi di «Ricerca, assistente e calcolo»
     Quando In Ricerca avviare un censimento con messaggi duplicati tra cartelle e allegati incompleti. Alternare Includi Spam e Cestino per A e B.
-    Allora Il totale conta messaggi unici. «In elenco» e «Indicizzati per contenuto» distinguono i due avanzamenti. La scelta delle cartelle vale per il singolo account.
+    Allora Il totale conta messaggi unici. «Indice per parola» e «Indice per significato» mostrano conteggi distinti. Senza modello la barra per significato resta nascosta. Finché il totale è ignoto mancano percentuali e barre. La scelta delle cartelle vale per il singolo account.
 
   # docs/playbook/finestre.md · IDX-02
   Scenario: IDX-02 Premere Pausa, riavviare e scegliere Riprendi

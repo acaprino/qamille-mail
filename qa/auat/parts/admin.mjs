@@ -1,0 +1,145 @@
+import { randomUUID } from 'node:crypto';
+
+const origin = 'https://auat.invalid/admin/api/';
+const error = 'Servizio modelli non disponibile';
+const sessions = new WeakMap();
+
+async function open(page) {
+  const local = { key: randomUUID(), writes: 0 };
+  sessions.set(page, local);
+  const model = { model: 'sample', state: 'ready', dimensions: 384 };
+  const endpoints = new Map([
+    ['users', { users: [{ id: 'test', username: 'campione', active_devices: 0 }], default_max_devices: 2 }],
+    ['users/test/devices', { devices: [] }],
+    ['models', { models: [], host: { available_memory_mb: 4096 } }],
+    ['llm', { provider: 'builtin', active: null }],
+    ['embedding', { provider: 'builtin', active: model, builtin: model, dimensions: 384 }],
+    ['transcription', { provider: 'builtin', active: model, builtin: model }],
+  ]);
+  await page.route(origin + '**', async route => {
+    const req = route.request();
+    const path = req.url().slice(origin.length);
+    if (req.method() !== 'GET') {
+      local.writes++;
+      return route.fulfill({ status: 405 });
+    }
+    if (req.headers().authorization !== 'Bearer ' + local.key) return route.fulfill({ status: 401 });
+    if (path === 'users' && local.pending) {
+      local.pending.resolve(route);
+      return;
+    }
+    if (path === local.absent || !endpoints.has(path)) return route.fulfill({ status: 404 });
+    if (path === local.broken) {
+      local.broken = null;
+      return route.fulfill({ status: 503, json: { error: { message: error } } });
+    }
+    await route.fulfill({ json: endpoints.get(path) });
+  });
+  await page.goto('/admin/index.html');
+}
+const nav = (page, name) => page.locator('[data-view="' + name + '"]');
+async function enter(page, valid = true) {
+  await page.locator('#key-input').fill(valid ? sessions.get(page).key : 'rifiutata');
+  await page.locator('#key-submit').click();
+  await page.locator('#key-submit:not([aria-busy])').waitFor({ state: 'attached' });
+  if (valid) await page.locator('#shell').waitFor();
+}
+async function locked(page, Stop) {
+  await page.locator('#key-input').waitFor();
+  await page.locator('#shell').waitFor({ state: 'hidden' });
+  if (await page.locator('#key-input').inputValue() || await page.locator('#users-body tr').count()) {
+    throw new Stop('ADMIN_STALE_SESSION');
+  }
+}
+async function current(page, view, title, Stop) {
+  await page.locator('#' + view + '-section.current').getByRole('heading', { name: title, exact: true, level: 1 }).waitFor();
+  if (await nav(page, view).getAttribute('aria-current') !== 'page' ||
+      await page.locator('[data-view][aria-current]').count() !== 1 ||
+      await page.locator('.view:visible').count() !== 1) throw new Stop('ADMIN_NAVIGATION');
+}
+
+export default function adminSteps(Stop) {
+  return [
+    ['il pannello bloccato con un solo utente fittizio', async ({ page }) => {
+      await open(page);
+      await locked(page, Stop);
+    }],
+    [/^accedo e seleziono la sezione "(users|llm|models|embedding|transcription)"$/, async ({ page }, view) => {
+      await enter(page);
+      if (view === 'users') await nav(page, 'models').click();
+      await nav(page, view).click();
+    }],
+    [/^soltanto "(users|llm|models|embedding|transcription)" è corrente con il titolo "([^"]+)"$/,
+      ({ page }, view, title) => current(page, view, title, Stop)],
+    ["l'uscita nasconde il pannello e svuota il campo chiave", async ({ page }) => {
+      await page.locator('#lock').click();
+      await locked(page, Stop);
+    }],
+    ['la prima autenticazione viene rifiutata', ({ page }) => enter(page, false)],
+    ['vedo il rifiuto senza accesso né chiave residua', async ({ page }) => {
+      await page.locator('#key-error').filter({ hasText: 'La chiave non è valida' }).waitFor();
+      await locked(page, Stop);
+    }],
+    ["ripeto l'accesso con la chiave di prova", ({ page }) => enter(page)],
+    ['vedo un solo utente nel pannello', async ({ page }) => {
+      await page.locator('#users-body tr[data-user=campione]').waitFor();
+      if (await page.locator('#users-body tr[data-user]').count() !== 1) throw new Stop('ADMIN_USER_COUNT');
+    }],
+    ['accedo a un server che non offre la trascrizione', async ({ page }) => {
+      sessions.get(page).absent = 'transcription';
+      await enter(page);
+    }],
+    ['posso aprire Modelli ma la voce Trascrizione è assente', async ({ page }) => {
+      await nav(page, 'models').click();
+      await current(page, 'models', 'Modelli', Stop);
+      if (await nav(page, 'transcription').isVisible()) throw new Stop('ADMIN_MISSING_SERVICE');
+    }],
+    ['la prima lettura dei modelli fallisce', async ({ page }) => {
+      sessions.get(page).broken = 'models';
+      await enter(page);
+      await nav(page, 'models').click();
+    }],
+    ['vedo il guasto e posso aggiornare Modelli senza uscire', async ({ page }) => {
+      await page.locator('#models-error').filter({ hasText: error }).waitFor();
+      await page.locator('#models-refresh').click();
+    }],
+    ["i dati del server sostituiscono l'errore", async ({ page }) => {
+      await page.locator('#models-host').filter({ hasText: 'Memoria libera' }).waitFor();
+      await page.locator('#models-error').waitFor({ state: 'hidden' });
+    }],
+    ['esco durante un aggiornamento degli utenti', async ({ page }) => {
+      await enter(page);
+      const pending = sessions.get(page).pending = Promise.withResolvers();
+      await page.locator('#refresh').click();
+      const route = await pending.promise;
+      await page.locator('#lock').click();
+      await route.fulfill({ json: { users: [{ id: 'late', username: 'ritardo' }], default_max_devices: 1 } });
+    }],
+    ['la risposta in ritardo lascia la sessione chiusa', async ({ page }) => {
+      await page.locator('#refresh:not([aria-busy])').waitFor({ state: 'attached' });
+      await locked(page, Stop);
+    }],
+    ['premo Cancella una volta e poi Esc', async ({ page }) => {
+      await enter(page);
+      await page.getByRole('button', { name: 'Gestisci', exact: true }).click();
+      await page.locator('.row-actions .guarded.danger').filter({ hasText: 'Cancella' }).click();
+      await page.locator('.row-actions .confirm').waitFor();
+      await page.keyboard.press('Escape');
+    }],
+    ['la conferma sparisce senza richieste di modifica', async ({ page }) => {
+      await page.locator('.row-actions .confirm').waitFor({ state: 'hidden' });
+      if (sessions.get(page).writes) throw new Stop('ADMIN_WRITE_ON_CANCEL');
+    }],
+    ['compilo il nuovo utente e annullo', async ({ page }) => {
+      await enter(page);
+      await page.locator('#new-user-toggle').click();
+      await page.locator('#new-username').fill('prova');
+      await page.locator('#new-user-cancel').click();
+    }],
+    ['il modulo chiuso e riaperto è vuoto senza richieste di modifica', async ({ page }) => {
+      await page.locator('#new-user-form').waitFor({ state: 'hidden' });
+      await page.locator('#new-user-toggle').click();
+      if (await page.locator('#new-username').inputValue() || sessions.get(page).writes) throw new Stop('ADMIN_NEW_USER_CANCEL');
+    }],
+  ];
+}

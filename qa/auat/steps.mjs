@@ -1,10 +1,16 @@
-import { openSample } from './setup.mjs';
+import { openSample, row } from './setup.mjs';
+import adminSteps from './parts/admin.mjs';
+import keys from './parts/keys.mjs';
+import mailSteps from './parts/mail.mjs';
+import recipeSteps from './parts/recipes.mjs';
+import reminder from './parts/reminder.mjs';
+import { traced } from './parts/trace.mjs';
 
-const row = (page, subject) => page.locator('.mail-row', { hasText: subject }).locator('[data-slot=item-row-button]');
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const heading = (page, name, level) => page.getByRole('heading', { name, level, exact: true });
 
-export default ({ Stop }) => [
+export default ({ Stop }) => traced([
+  ...adminSteps(Stop), ...keys(Stop), ...mailSteps(Stop), ...recipeSteps(Stop), ...reminder(Stop),
   ['il profilo Sample isolato di Qamille', ({ page }) => openSample(page, Stop)],
   ['apro il messaggio di revisione', ({ page }) => row(page, 'Design review moved to 3 pm').click()],
   ['il lettore mostra il messaggio di revisione', ({ page }) => heading(page, 'Design review moved to 3 pm', 2).waitFor()],
@@ -45,4 +51,4 @@ export default ({ Stop }) => [
     });
     if (!visible) throw new Stop('FOCUS_OR_VIEWPORT');
   }],
-];
+], Stop);

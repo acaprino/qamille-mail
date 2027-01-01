@@ -12,7 +12,7 @@ Funzionalità: Filtri avanzati nella posta Sample del 3 novembre 2026
 
     Esempi:
       | campo     | scelta                                 | ricerca                        | tipo     | esito                                   |
-      | Stato     | Da leggere                             | is:unread                      | la riga  | Q4 proposal                             |
+      | Stato     | Da leggere                             | is:unread                      | la riga  | Design review moved to 3 pm             |
       | Stato     | Letta                                  | is:read                        | la riga  | Invoice #2291                           |
       | Stato     | Speciale                               | is:starred                     | il testo | Apri i filtri per modificare la ricerca |
       | Stato     | Fissata                                | is:pinned                      | la riga  | Invitation:                             |
@@ -102,4 +102,5 @@ Funzionalità: Filtri avanzati nella posta Sample del 3 novembre 2026
     Quando cerco "after:2026-10-25 before:2026-11-04" e ritrovo "Date della ricerca"
     E scelgo "Da leggere" in "Stato" e applico
     Allora la ricerca contiene esattamente "after:2026-10-25 before:2026-11-04 is:unread" e il pannello si chiude
-    E al termine trovo la riga "Q4 proposal"
+    E restano quattro messaggi senza la proposta aperta all'avvio
+    E al termine trovo la riga "Design review moved to 3 pm"

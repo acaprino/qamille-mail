@@ -1,3 +1,5 @@
+import { row } from '../setup.mjs';
+
 const panel = page => page.locator('#search-filters-popover');
 const search = page => page.getByRole('searchbox', { name: 'Cerca email', exact: true });
 const select = (page, name) => panel(page).getByRole('combobox', { name, exact: true });
@@ -48,6 +50,10 @@ export default function filters(Stop) {
       await input.press('Enter');
     }],
     [/^la ricerca contiene esattamente "([^"]+)" e il pannello si chiude$/, ({ page }, query) => check(page, query)],
+    ["restano quattro messaggi senza la proposta aperta all'avvio", async ({ page }) => {
+      await row(page, 'Q4 proposal').waitFor({ state: 'hidden' });
+      if (await page.locator('.mail-row').count() !== 4) throw new Stop('FILTER_UNREAD_COUNT');
+    }],
     ['scelgo "Tipo di file" in "Allegato" senza indicare il formato', async ({ page }) => {
       await open(page);
       await pick(page, 'Allegato', 'Tipo di file');

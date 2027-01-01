@@ -446,11 +446,10 @@ flowchart LR
         },
       },
       {
-        user: 'Attiva «Seleziona messaggi» e «Seleziona i messaggi caricati».',
+        user: 'Spunta la casella «Seleziona i messaggi caricati» sopra l’elenco.',
         see: 'La barra indica due selezionati di cui uno in gruppi chiusi.',
         run: async (page) => {
-          await page.getByRole('button', { name: 'Seleziona messaggi' }).click();
-          await page.getByText('Seleziona i messaggi caricati', { exact: true }).click();
+          await page.getByRole('checkbox', { name: 'Seleziona i messaggi caricati' }).press('Space');
           await page.getByRole('status').filter({ hasText: /2 selezionati.*1 in gruppi chiusi/ }).waitFor();
         },
       },
@@ -461,7 +460,7 @@ flowchart LR
           await page.getByRole('button', { name: /Un giorno/ }).click();
           await page.locator('.mail-row input:checked').nth(1).waitFor({ state: 'attached' });
           await page.getByText(/in gruppi chiusi/).waitFor({ state: 'hidden' });
-          await page.getByText('Seleziona i messaggi caricati', { exact: true }).click();
+          await page.getByRole('checkbox', { name: 'Seleziona i messaggi caricati' }).press('Space');
           await page.getByRole('status').filter({ hasText: '0 selezionati' }).waitFor();
         },
       },
@@ -474,13 +473,15 @@ flowchart LR
     title: 'Agire su più messaggi insieme',
     category,
     page: 'Posta in arrivo',
-    summary: 'Entra nella selezione, spunta più righe e le archivia, completa, stampa o esporta.',
-    goal: 'Il pulsante «Seleziona messaggi» mette una casella su ogni riga e una barra di azioni sopra l’elenco: archivia, cestina, completa, segna come letto o non letto, stampa, scarica in .mbox.',
+    summary: 'Spunta tutte le righe o solo alcune e le archivia, completa, stampa o esporta.',
+    goal: 'La casella sopra l’elenco, sempre in vista, spunta tutti i messaggi caricati, mette una casella su ogni riga e apre una barra di azioni sopra l’elenco: archivia, cestina, completa, segna come letto o non letto, stampa, scarica in .mbox.',
     diagram: `
 flowchart TD
-  A[Elenco] -->|«Seleziona messaggi»| B[Caselle sulle righe, barra delle azioni spenta]
-  B -->|spunta una o più righe| C[«n selezionati», azioni accese]
-  B -->|«Seleziona i messaggi caricati»| C
+  A[Elenco] -->|casella «Seleziona i messaggi caricati»| C[«n selezionati», caselle sulle righe, azioni accese]
+  A -->|Ctrl+A nell’elenco| C
+  A -->|Ctrl+clic su una riga| C
+  C -->|toglie la spunta generale| B[«0 selezionati», azioni spente]
+  B -->|spunta una o più righe, Shift+clic per un intervallo| C
   C -->|Archivia / Sposta nel cestino / Completa| D[Righe fuori dall’elenco, avviso con «Annulla»]
   C -->|Segna come letto / non letto| E[Righe lette o non lette]
   C -->|Stampa selezionati| F[Anteprima di stampa]
@@ -488,12 +489,16 @@ flowchart TD
   C -->|«Annulla selezione»| A`,
     steps: [
       {
-        user: 'Preme «Seleziona messaggi»',
-        see: 'Ogni riga ha una casella; sopra l’elenco la barra «0 selezionati» ha le azioni spente e la casella «Seleziona i messaggi caricati».',
+        user: 'Spunta la casella sopra l’elenco, poi la toglie',
+        see: 'Alla spunta ogni riga ha la sua casella spuntata e la barra conta tutte le righe caricate. Tolta la spunta, le caselle restano sulle righe e la barra «0 selezionati» ha le azioni spente.',
         shot: 'selezione-vuota',
         run: async (page) => {
-          await page.getByRole('button', { name: 'Seleziona messaggi' }).click();
-          await page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).waitFor();
+          // Sigrid's checkbox: the <input> is visually hidden, so the key goes to it.
+          const all = page.getByRole('checkbox', { name: 'Seleziona i messaggi caricati' });
+          await all.press('Space');
+          await page.locator('.mail-row input:checked').first().waitFor({ state: 'attached' });
+          await all.press('Space');
+          await page.getByRole('status').filter({ hasText: '0 selezionati' }).waitFor();
         },
       },
       {
@@ -531,12 +536,13 @@ flowchart TD
       },
     ],
     variants: [
-      'Ogni clic su una casella spunta o toglie solo quella riga; per prenderle tutte c’è «Seleziona i messaggi caricati».',
-      '«Seleziona i messaggi caricati» prende tutte le righe caricate; in «Da fare» include anche quelle di un gruppo chiuso, e la barra dice quante sono. Controlla il totale prima di agire. In «Conversazioni» l’azione riguarda tutti i messaggi della riga presenti nella vista. La barra distingue righe ed email.',
+      'Ogni clic su una casella spunta o toglie solo quella riga. Shift+clic prende le righe da quella spuntata per ultima a quella premuta. Ctrl+clic su una riga la spunta senza aprirla, Ctrl+A nell’elenco le prende tutte ed Esc chiude la selezione.',
+      'La casella sopra l’elenco, «Seleziona i messaggi caricati», prende tutte le righe caricate, non l’intera cartella; in «Da fare» include anche quelle di un gruppo chiuso, e la barra dice quante sono. Controlla il totale prima di agire. In «Conversazioni» l’azione riguarda tutti i messaggi della riga presenti nella vista. La barra distingue righe ed email.',
       'Tasto destro su una riga spuntata: il menu agisce su tutte le righe selezionate (vedi [Menu del tasto destro](posta-menu-riga.md)).',
+      'Anche `Ctrl+Z` riporta insieme tutti i messaggi dell’ultima azione, con il fuoco ancora nella barra. Azioni date una dopo l’altra tornano una per pressione.',
       'Cambiare cartella, account o ricerca svuota la selezione.',
     ],
-    sources: ['desktop/src/components/MailList.tsx', 'desktop/src/App.tsx'],
+    sources: ['desktop/src/components/MailList.tsx', 'desktop/src/App.tsx', 'desktop/src/lib/undo-notices.ts'],
   },
   {
     id: 'posta-menu-riga',

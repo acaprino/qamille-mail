@@ -92,8 +92,9 @@ flowchart LR
 ```mermaid
 flowchart TD
   list[Elenco della cartella] -->|clic su una riga| reader[Pannello di lettura]
-  list -->|«Seleziona messaggi»| multi[Selezione multipla]
-  multi -->|«Seleziona i messaggi caricati»| selected[Tutte le righe caricate] -->|«Annulla selezione»| list
+  list -->|casella «Seleziona i messaggi caricati»| selected[Tutte le righe caricate]
+  selected -->|toglie spunte| multi[Selezione multipla] -->|«Annulla selezione»| list
+  selected -->|«Annulla selezione»| list
   list -->|tasto destro| rowmenu[Menu della riga]
   list -->|filtro Tutte / Urgenti / Notifiche / Newsletter| list
   list -->|«Conversazioni»| threads[Conversazioni] -->|espandi e scegli un messaggio| reader

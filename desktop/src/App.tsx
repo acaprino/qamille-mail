@@ -23,6 +23,7 @@ import {
   isAppChord,
   shortcutCoveredByLayer,
   shortcutIgnored,
+  undoesText,
   zoomKey,
 } from './lib/shortcut-guard';
 import { saidOnce, syncAlert, syncErrors, type MailSyncStatus } from './lib/mail-sync';
@@ -34,7 +35,7 @@ import SavedSearchDialog from './components/SavedSearchDialog';
 import OriginalDialog from './components/OriginalDialog';
 import RuleDialog from './components/RuleDialog';
 import ConfirmDialog from './ui/ConfirmDialog';
-import { queueSelection } from './lib/undo-notices';
+import { latestUndo, queueSelection } from './lib/undo-notices';
 import Onboarding from './components/Onboarding';
 import UnfinishedActions from './components/UnfinishedActions';
 import LegacyLocalNotice from './components/LegacyLocalNotice';
@@ -351,6 +352,10 @@ function MainWindow() {
       // when the composer closes and nothing in the list is selected.
       composerOpeners: new Map<number, HTMLElement>(),
       creatingDrafts: new Set<string>(),
+      // The actions each command on several messages queued: Ctrl+Z takes them back together (`latestUndo`).
+      batches: [] as number[][],
+      // Actions being taken back, a call for each: until they are, neither Ctrl+Z nor a notice asks for them again.
+      undoing: new Set<number>(),
       // The last workspace reload that a composer asked for (it saved or queued something): the lists it
       // rebuilds settle when this is done.
       workspaceSettling: Promise.resolve() as Promise<unknown>,
@@ -1482,6 +1487,8 @@ function MainWindow() {
     const leftEntry = s.selected && orderBefore.includes(s.selected.id) ? s.selected.id : rowOfSelected() ?? selectedListId();
     const positionBefore = leftEntry === null ? -1 : orderBefore.indexOf(leftEntry);
     setBusy(ids, true);
+    const batch: number[] = [];
+    if (ids.length > 1) v.batches.push(batch);
     try {
       const failure = await queueSelection(ids, async (messageId) => {
         const pending = await call<UndoAction>('queue_mail_action', {
@@ -1489,6 +1496,7 @@ function MainWindow() {
           action: a,
           value: value || null,
         });
+        batch.push(pending.id);
         queued(pending);
       });
       if (failure) {
@@ -1644,14 +1652,17 @@ function MainWindow() {
         undo_actions: [...workspace.undo_actions.filter((a) => a.id !== pending.id), pending],
       };
   }
-  /** Takes back the actions of a notice: one, or the messages that share it. */
+  /** Takes back the actions of a notice, or of the last command: one, or the messages that share it. */
   async function undoPending(actions: UndoAction[]) {
+    const asked = actions.filter(({ id }) => !v.undoing.has(id));
+    if (!asked.length) return;
+    for (const { id } of asked) v.undoing.add(id);
     try {
       // Newest first, as steps are taken back, and each is tried: one that can no longer be taken back does not keep
       // the others. What follows (the message opened again, the draft) is for the newest that came back.
       let restored: UndoAction | undefined;
       const failures: unknown[] = [];
-      for (const action of [...actions].reverse()) {
+      for (const action of [...asked].reverse()) {
         try {
           await call('undo_action', { id: action.id });
           restored ??= action;
@@ -1675,6 +1686,8 @@ function MainWindow() {
     } catch (error) {
       notify(errorText(error), true);
       await refresh();
+    } finally {
+      for (const { id } of asked) v.undoing.delete(id);
     }
   }
   async function dismissPending(id: number) {
@@ -1884,14 +1897,12 @@ function MainWindow() {
     const editing = shortcutIgnored(e.target);
     // AltGr is Ctrl+Alt on Windows: a typed character, never a chord (Ctrl+AltGr+K, Ctrl+AltGr+Z).
     const chord = isAppChord(e);
-    if (!inComposer && !editing && chord && !e.shiftKey && e.key.toLowerCase() === 'z') {
-      const workspace = s.workspace;
-      const latest =
-        workspace &&
-        [...workspace.undo_actions].reverse().find((a) => a.status === 'pending' && a.expires_at_ms > Date.now());
-      if (latest) {
+    if (!inComposer && !undoesText(e.target) && chord && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      const waiting = (s.workspace?.undo_actions ?? []).filter(({ id }) => !v.undoing.has(id));
+      const latest = latestUndo(waiting, Date.now(), v.batches);
+      if (latest.length) {
         e.preventDefault();
-        void undoPending([latest]);
+        void undoPending(latest);
       }
       return;
     }

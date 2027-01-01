@@ -13,6 +13,7 @@ import { AttachmentMarks, ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
 import { COLORS } from '../ui/colors';
 import ThreadReplies from './ThreadReplies';
 import { call, fullDate } from '../lib/api';
+import { imeComposing } from '../lib/ime';
 import { rowDate } from '../lib/regional';
 import { markedParts } from '../lib/search';
 import { presetWhen } from '../lib/schedule';
@@ -258,7 +259,7 @@ function MailRow({
       current={isSelected}
       unread={!email.read}
       onClick={(event) => {
-        if (event.ctrlKey || event.metaKey) {
+        if (event.ctrlKey || event.metaKey || event.shiftKey) {
           if (!outputBusy) check(email.id);
         } else open(email.id);
       }}
@@ -403,7 +404,12 @@ export default function MailList({
   const [mode, setMode] = useState('all');
   const [checked, setChecked] = useState<number[]>([]);
   const [selecting, setSelecting] = useState(false);
-  const selectButton = useRef<HTMLButtonElement>(null);
+  // The focus goes to the title when the selection ends: N, R, E and the arrows work from there, not from a box.
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The row ticked last, where a Shift+click starts from, and whether the click being handled held Shift: a
+  // checkbox tells only its new state, so the list reads the key from the click on its way down.
+  const anchor = useRef<number | null>(null);
+  const shiftHeld = useRef(false);
   useEffect(() => {
     setChecked([]);
     setSelecting(false);
@@ -434,7 +440,19 @@ export default function MailList({
   });
   function check(id: number) {
     setSelecting(true);
-    setChecked((list) => (list.includes(id) ? list.filter((value) => value !== id) : [...list, id]));
+    // With Shift, every row on screen from the one ticked last, if it still is, to this one; a row in a closed group is not on screen.
+    const order = shownItems.map((item) => item.id);
+    const from = anchor.current !== null && selectedIds.has(anchor.current) ? order.indexOf(anchor.current) : -1;
+    const to = order.indexOf(id);
+    anchor.current = id;
+    if (shiftHeld.current && from >= 0 && to >= 0) {
+      const range = order.slice(Math.min(from, to), Math.max(from, to) + 1);
+      setChecked((list) => [...new Set([...list, ...range])]);
+    } else setChecked((list) => (list.includes(id) ? list.filter((value) => value !== id) : [...list, id]));
+  }
+  function endSelection() {
+    setSelecting(false);
+    setChecked([]);
   }
   // The native menu of a row (docs/aspetto-nativo.md, rule 33). The row takes the event, so neither
   // WebView2's menu nor the system menu opens on it.
@@ -521,7 +539,22 @@ export default function MailList({
     const row = button?.closest<HTMLElement>('[data-row-id]');
     if (row) return items.find((entry) => entry.id === Number(row.dataset.rowId));
   }
-  function threadKey(event: KeyboardEvent) {
+  function listKey(event: KeyboardEvent) {
+    // Ctrl+A ticks every loaded row, as the box over the list does.
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      if (outputBusy || !items.length) return;
+      setSelecting(true);
+      setChecked(items.map((item) => item.id));
+      return;
+    }
+    // Esc ends the selection from the list too, as from the bar. The box of a row goes with it: the focus moves to the title.
+    if (event.key === 'Escape' && selecting && !imeComposing(event.nativeEvent)) {
+      event.preventDefault();
+      if (!(event.target instanceof Element && event.target.closest('[data-mail-open]'))) heading.current?.focus({ preventScroll: true });
+      endSelection();
+      return;
+    }
     if (!threads || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft')) return;
     const item = openingRow(event.target);
     if (!item?.replies?.length) return;
@@ -577,7 +610,7 @@ export default function MailList({
     ? checkedRows.length - shownItems.filter((item) => selectedIds.has(item.id)).length
     : 0;
   const lockedRows = checkedMessageIds.some((id) => busyIds.has(id));
-  const bulkEntries = rowMenuEntries(checkedRows.length ? checkedRows : items.slice(0, 1), view, lockedRows, t)
+  const bulkEntries = rowMenuEntries(checkedRows.length ? checkedRows : items.slice(0, 1), view, lockedRows, t, !!search.trim())
     .filter((entry): entry is RowMenuEntry & { value: string } => entry.value !== null && Object.hasOwn(BULK, entry.value))
     .filter((entry, _, all) => entry.value !== 'markAsUnseen' || !all.some((other) => other.value === 'markAsSeen'));
   return (
@@ -588,7 +621,7 @@ export default function MailList({
     >
       <div className="list-heading">
         <div className="list-title">
-          <Heading level={1} size="small" tabIndex={-1}>{search ? t('Risultati di ricerca', 'Search results') : folderLabel(view)}</Heading>{' '}
+          <Heading ref={heading} level={1} size="small" tabIndex={-1} onKeyDown={listKey}>{search ? t('Risultati di ricerca', 'Search results') : folderLabel(view)}</Heading>{' '}
           <span className="muted" aria-live="polite">
             {(loading || listError || searchError) && !page.items.length ? null : headline ? (
               headline.unread === 0 ? (
@@ -608,21 +641,19 @@ export default function MailList({
             ) : `${page.total} ${word}`}
           </span>
         </div>{' '}
-        <Cluster gap="xs" justify="end" wrap={false}>
-          <Button
-            ref={selectButton}
-            variant="icon"
-            tip={t('Seleziona messaggi', 'Select messages')}
-            aria-label={t('Seleziona messaggi', 'Select messages')}
-            aria-pressed={selecting}
-            disabled={outputBusy || (!selecting && !items.length)}
-            onClick={() => {
-              setSelecting(!selecting);
-              setChecked([]);
+        <Cluster gap="xs" justify="end" wrap={false} onKeyDown={listKey}>
+          {/* Always in sight: one press ticks every loaded row and brings the bar of their actions. */}
+          <Checkbox
+            animated
+            aria-label={t('Seleziona i messaggi caricati', 'Select loaded messages')}
+            checked={allChecked}
+            indeterminate={checkedItems.length > 0 && !allChecked}
+            disabled={!items.length || outputBusy}
+            onChange={() => {
+              setSelecting(true);
+              setChecked(allChecked ? [] : items.map((e) => e.id));
             }}
-          >
-            <Icon name="check" size={16} />
-          </Button>
+          />
           <ToggleGroup
             value={threads ? 'threads' : 'emails'}
             onValueChange={(value) => setThreads(value === 'threads')}
@@ -673,11 +704,8 @@ export default function MailList({
               hiddenChecked > 0 && t(`${hiddenChecked} in gruppi chiusi`, `${hiddenChecked} in collapsed groups`),
             ].filter(Boolean).join(' · ')}
             clearLabel={t('Annulla selezione', 'Cancel selection')}
-            onClear={() => {
-              setSelecting(false);
-              setChecked([]);
-            }}
-            returnFocus={selectButton}
+            onClear={endSelection}
+            returnFocus={heading}
           >
             {bulkEntries.map((entry) => (
               <ToolbarButton
@@ -701,22 +729,16 @@ export default function MailList({
               onClick={() => exportEmails([...checkedMessageIds])}
             />
           </SelectionToolbar>
-          <Checkbox
-            animated
-            checked={allChecked}
-            indeterminate={checkedItems.length > 0 && !allChecked}
-            disabled={!items.length || outputBusy}
-            onChange={() => setChecked(allChecked ? [] : items.map((e) => e.id))}
-          >
-            {t('Seleziona i messaggi caricati', 'Select loaded messages')}
-          </Checkbox>
         </Column>
       )}
       {/* Only a different result set starts at the top. Refresh, pagination and invalid queries keep the scroll. */}
       <div
         key={resultKey}
         className="mail-scroll"
-        onKeyDown={threadKey}
+        onKeyDown={listKey}
+        onClickCapture={(event) => {
+          shiftHeld.current = event.shiftKey;
+        }}
         onContextMenu={openRowMenu}
       >
         {loading && !page.items.length && (

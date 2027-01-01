@@ -65,7 +65,8 @@ try {
   await expect(editor).not.toContainText('[');
   console.log('PASS one dragged message is attached as .eml');
 
-  await page.getByRole('button', { name: 'Select messages', exact: true }).click();
+  // Two presses on the box over the list: every row ticked, then none, with the boxes left on the rows.
+  for (let press = 0; press < 2; press += 1) await page.getByRole('checkbox', { name: 'Select loaded messages' }).press('Space');
   await rows.nth(1).getByRole('checkbox').press('Space');
   await rows.nth(2).getByRole('checkbox').press('Space');
   // The open draft lies over the list's middle: the row is taken by its start, which a person can see.

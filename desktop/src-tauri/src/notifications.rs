@@ -337,7 +337,7 @@ fn announce(app: &AppHandle, context: &ServiceContext, mail: &MailService, fact:
             let mut ordinary_ids = Vec::new();
             for email in arrived {
                 #[cfg(windows)]
-                if let Some(code) = verification_code(mail, email) {
+                if let Some(code) = mail.verification_code(email) {
                     if !notify_rules::should_notify(Kind::NewMail, &current(), window_state(app)) {
                         return;
                     }
@@ -403,24 +403,6 @@ fn announce(app: &AppHandle, context: &ServiceContext, mail: &MailService, fact:
         }
         _ => {}
     }
-}
-
-#[cfg(windows)]
-fn verification_code(mail: &MailService, email: &qamille::model::Email) -> Option<String> {
-    use qamille::domain::mail_otp;
-
-    if !email.remote_only || mail_otp::is_reply_or_forward(&email.subject) {
-        return mail_otp::find(&email.subject, &email.body);
-    }
-
-    // The usual storage policy syncs headers. Use the same read-only text preview as
-    // the reader, without fetching attachments, marking Seen or saving the body. The reader
-    // keeps it for the session: a click on the notification opens the message at once.
-    let preview = mail.read(email.id).ok();
-    // A readable body can contradict a code in the subject. If the preview is
-    // unavailable, the subject can still provide the code on its own.
-    let body = preview.as_ref().map_or(email.body.as_str(), |preview| preview.body.as_str());
-    mail_otp::find(&email.subject, body)
 }
 
 /// The sound of a toast.

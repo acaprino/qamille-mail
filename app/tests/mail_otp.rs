@@ -10,6 +10,30 @@ fn copy_the_value_from_an_html_only_two_factor_message() {
 }
 
 #[test]
+fn compare_decoded_values_and_ignore_codes_inside_an_attached_message() {
+    // Both the MIME subject and the HTML body say "qA+b&Z". The second
+    // message has its own code, unrelated to the notification.
+    let raw = concat!(
+        "Subject: =?UTF-8?Q?OTP=3A_qA=2Bb=26Z?=\r\n",
+        "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=part\r\n\r\n",
+        "--part\r\nContent-Type: text/html; charset=utf-8\r\n",
+        "Content-Transfer-Encoding: quoted-printable\r\n\r\n",
+        "<p>Your 2FA code is:</p><div>qA=2B=\r\nb&amp;Z</div>\r\n",
+        "--part\r\nContent-Type: message/rfc822\r\n",
+        "Content-Disposition: attachment; filename=old.eml\r\n\r\n",
+        "Subject: OTP: QWXJTRNBZY\r\nContent-Type: text/plain\r\n\r\n",
+        "Your 2FA code is QWXJTRNBZY.\r\n--part--\r\n",
+    );
+    for (body, expected) in [("b&amp;Z", Some("qA+b&Z")), ("B&amp;Z", None)] {
+        let bytes = raw.replace("b&amp;Z", body);
+        let email = Message::parse(bytes.as_bytes()).unwrap().email(1, 1);
+        assert_eq!(email.subject, "OTP: qA+b&Z");
+        assert_eq!(email.attachments.len(), 1);
+        assert_eq!(find(&email.subject, &email.body).as_deref(), expected);
+    }
+}
+
+#[test]
 fn an_explicit_label_identifies_the_value_independently_of_its_alphabet() {
     for code in [
         "QWXJTRNBZY", "qwxjtrnbzy", "QwXjtRnbZy", "oak-fern", "Ab_cD", "aB+z!k",

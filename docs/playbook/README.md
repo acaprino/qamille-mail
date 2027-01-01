@@ -78,6 +78,7 @@ Il [prompt pronto da copiare](prompt.md) fa collaudare a un agente il Qamille in
 | R16 | Ripeti con una preferenza in modifica. Verifica i tre pulsanti anche a 480 px. Scarta la preferenza e riapri la casella. | [Conferma A05–A08](visualizzazione-posta.md) |
 | R17 | Collega un account Google con tutte le caselle spuntate. A fine accesso leggi la pagina del browser, ricaricala e premi Indietro. Ripeti dopo «Annulla». La pagina dice sempre com’è andata, mai «127.0.0.1 ha rifiutato la connessione». Calendario e Rubrica non chiedono un altro accesso. | [Accesso](../../desktop/tests/live/accesso.mjs) |
 | R18 | Apri un evento, segna dove sta «Salva» e fai comparire una notifica, ad esempio sincronizzando senza rete. La notifica sta davanti alla scheda, sopra i pulsanti. Titolo e pulsanti non si spostano, né quando arriva né quando va via. Ripeti con un’azione non riuscita, che resta finché non la chiudi: prende posto sopra la pagina, «Salva» scende ma resta visibile e si preme, anche nella finestra minima. | [Calendario](../../desktop/tests/live/calendario.mjs) |
+| R19 | Con Qamille in secondo piano, fai arrivare la [mail HTML con codice di sole lettere](../../app/tests/messages/two-factor.eml). La notifica offre «Copia codice» e nasconde oggetto e codice. Verifica gli appunti. Con due codici diversi il pulsante deve sparire. | [Windows OS-04](finestre.md#os-04-copia-codice) · [Rilevatore](../../app/tests/mail_otp.rs) · [Anteprima](../../app/tests/gmail_mailbox/content.rs) |
 
 ## Prove trasversali per ogni flusso
 

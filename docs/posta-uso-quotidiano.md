@@ -2,7 +2,7 @@
 
 [Limiti noti e verifiche ancora aperte](known-limits.md)
 
-[Precaricamento](#1-passare-da-un-messaggio-allaltro) · [Allegati](#2-controllare-gli-allegati) · [Oggetto](#3-inviare-senza-oggetto) · [Ricerche](#4-salvare-una-ricerca) · [Regole](#5-creare-una-regola-da-un-messaggio) · [Immagini](#6-bloccare-le-immagini-remote) · [Link](#7-aprire-e-copiare-un-link) · [Originale](#8-leggere-le-intestazioni-e-il-sorgente)
+[Precaricamento](#1-passare-da-un-messaggio-allaltro) · [Allegati](#2-controllare-gli-allegati) · [Oggetto](#3-inviare-senza-oggetto) · [Ricerche](#4-salvare-una-ricerca) · [Regole](#5-creare-una-regola-da-un-messaggio) · [Immagini](#6-bloccare-le-immagini-remote) · [Link](#7-aprire-e-copiare-un-link) · [Originale](#8-leggere-le-intestazioni-e-il-sorgente) · [Codici 2FA](#9-copiare-un-codice-di-verifica)
 
 ## 1. Passare da un messaggio all'altro
 
@@ -236,5 +236,25 @@ Se l'originale è solo sul server, Qamille lo recupera quando lo richiedi. In
 assenza di rete, scegli **Riprova** quando torni online. Per una mail locale
 senza originale, l'eventuale **Esporta copia ricostruita** è indicato separatamente.
 Controlla le intestazioni prima di condividerle perché possono includere dati personali.
+
+## 9. Copiare un codice di verifica
+
+1. In **Impostazioni → Generali → Windows** attiva **Notifiche di Windows** e
+   **Posta nuova in Posta in arrivo**. Lascia Qamille aperto in secondo piano.
+2. Quando arriva l’avviso **Codice di verifica ricevuto**, premi **Copia codice**.
+   La finestra resta in secondo piano e la mail resta da leggere.
+3. Incolla il codice nella schermata in cui hai richiesto l’accesso. Se invece
+   vuoi leggere la mail, fai clic sul testo della notifica.
+
+L’avviso con il pulsante nasconde l’oggetto e il codice. Qamille cerca il codice
+nell’oggetto e nel testo, anche nelle mail solo HTML. Può riconoscere anche un
+codice di sole lettere, come `QWXJTRNBZY`, o con simboli, come `qA+b&Z`.
+Mantiene le maiuscole e le minuscole. Per i numeri divisi in gruppi regolari
+toglie i separatori e conserva gli zeri iniziali, quindi `000 274` diventa `000274`.
+
+Se trovi solo una notifica ordinaria, apri la mail. Il pulsante compare quando
+Qamille riconosce un unico codice. Per esempio, se l’oggetto e il testo indicano
+due codici diversi, Qamille lascia a te la scelta. Le risposte e gli inoltri
+riconosciuti non propongono la copia.
 
 [Conversazioni e ricerca](conversazioni-e-ricerca.md) · [Specifica](specs/2026-12-27-posta-uso-quotidiano-design.md) · [Piano](superpowers/plans/2026-12-27-posta-uso-quotidiano.md) · [Casi di prova](playbook/posta-uso-quotidiano.md)

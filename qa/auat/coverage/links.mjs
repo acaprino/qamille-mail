@@ -18,7 +18,7 @@ const extra = {
   MeetingProgress: 'QRI-041 QRI-042', MeetingRowItem: 'QRI-033 GUI-044', MeetingSummary: 'GUI-044',
   MeetingTranscript: 'GUI-044 QRI-036', DeviceName: 'GUI-001 GUI-003', Reminder: 'REM QRI-021 QRI-022 QRI-023',
   'i18n.ts': 'QPO-002 QPO-003 WIN-06', 'saved-file.ts': 'GUI-022 GUI-024', Composer: 'KBD-05', MailList: 'KBD-03 KBD-04',
-  Reader: 'REG KBD', SearchBar: 'KBD-01', Commands: 'KBD-02 KEY-02', LookSettings: 'GUI-050',
+  Reader: 'REG KBD', SearchBar: 'KBD-01 FLT', SearchFilters: 'FLT', Commands: 'KBD-02 KEY-02', LookSettings: 'GUI-050',
   'browser-guards.ts': 'KEY-09', 'appearance.ts': 'GUI-011',
 };
 
@@ -45,6 +45,10 @@ const commands = [
   ['App.tsx', /toLowerCase\(\) === 'r'/, 'KBD-05.02'],
   ['App.tsx', /toLowerCase\(\) === 'e'/, 'KBD-04'],
   ['App.tsx', /ArrowDown/, 'KBD-03'],
+  ['SearchFilters.tsx', /onapply\(compose|t\('Applica'/, 'FLT-01 FLT-02 FLT-03 FLT-04 FLT-06 FLT-07 FLT-08'],
+  ['SearchFilters.tsx', /t\('Azzera'|Qualsiasi data|Qualsiasi cartella|Indifferente/, 'FLT-06'],
+  ['SearchFilters.tsx', /setRadius|± giorni/, 'FLT-04'],
+  ['SearchFilters.tsx', /type\.toUpperCase/, 'FLT-03'],
   ['RuleSettings.tsx', /Sposta su|Sposta giù/, 'REG-01 REG-02'],
   ['RuleSettings.tsx', /Elimina/, 'REG-03 REG-04'],
   ['Reminder.tsx', /event.key/, 'REM-03'],

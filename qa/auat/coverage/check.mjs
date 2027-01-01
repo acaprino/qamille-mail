@@ -3,7 +3,7 @@ import { checkPairs, links } from './links.mjs';
 
 const { cases, flows } = await links();
 const connected = cases.filter(c => c.run);
-const missing = cases.filter(c => /^(GUI|IND|KBD|OLD|REG|ADM|REM|SMP)-/.test(c.id) && !c.run);
+const missing = cases.filter(c => /^(GUI|FLT|IND|KBD|OLD|REG|ADM|REM|SMP)-/.test(c.id) && !c.run);
 assert.deepEqual(missing.map(c => c.id), []);
 // A missing binding or stale step count must turn the check red.
 const changed = patch => cases.map(c => c.id === 'GUI-001' ? { ...c, ...patch } : c);

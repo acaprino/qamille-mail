@@ -12,7 +12,7 @@
 | Dove | Selezione nel workflow | Risultato controllato |
 | --- | --- | --- |
 | Avvio e finestra | [percorsi-avvio](playbook/percorsi-avvio.feature) | Accesso, recupero, palette, tema, finestra stretta |
-| Posta e ricerca | [percorsi-posta](playbook/percorsi-posta.feature), [tastiera](playbook/tastiera.feature) | Azioni su uno o più messaggi, ripristino, scorciatoie, ricerca |
+| Posta e ricerca | [percorsi-posta](playbook/percorsi-posta.feature), [tastiera](playbook/tastiera.feature), [filtri](playbook/filtri.feature) | Azioni su uno o più messaggi, ripristino, scorciatoie, testo, operatori di ricerca, intervalli, esiti vuoti e ripristino |
 | Scrittura e moduli | [percorsi-lavoro](playbook/percorsi-lavoro.feature) | Bozze, calendario, rubrica, riunioni, assistente e attività |
 | Impostazioni | [percorsi-impostazioni](playbook/percorsi-impostazioni.feature), [regole](playbook/regole.feature), [indici](playbook/indici.feature) | Sezioni delle impostazioni, priorità e cancellazione delle regole, quattro stati degli indici |
 | Avvisi | [storico](playbook/storico.feature), [promemoria](playbook/promemoria.feature) | Invio e spazio accidentali, coda delle caselle, protezione del clic e gestione degli errori |
@@ -32,4 +32,4 @@ Revisione del prodotto `2cce3878`. [App](../../desktop/src/App.tsx) e [Impostazi
 | `/reminder.html` | Secondo promemoria visibile | Il primo clic è protetto per 600 ms. L'errore resta per 6 s. Il tempo è simulato. |
 | `/admin/index.html` | Campo chiave visibile e pannello nascosto | La sezione corrente cambia dopo il caricamento. Una risposta tardiva deve lasciare la sessione chiusa. |
 
-Il flusso è per desktop Windows. I gesti di una finestra stretta non simulano un telefono. La conferma di un effetto esterno richiede il relativo test nativo. Per i dettagli delle frasi vedi [ricette](parts/recipes.mjs), [posta](parts/mail.mjs), [tastiera](parts/keys.mjs), [promemoria](parts/reminder.mjs), [amministrazione](parts/admin.mjs) e [riscontri finali](parts/outcomes.mjs).
+Il flusso è per desktop Windows. I gesti di una finestra stretta non simulano un telefono. La conferma di un effetto esterno richiede il relativo test nativo. Per i dettagli delle frasi vedi [ricette](parts/recipes.mjs), [posta](parts/mail.mjs), [tastiera](parts/keys.mjs), [filtri](parts/filters.mjs), [promemoria](parts/reminder.mjs), [amministrazione](parts/admin.mjs) e [riscontri finali](parts/outcomes.mjs).

@@ -2,6 +2,8 @@
 
 Apri il [registro dei 60 flussi](flussi.md). Ogni riga rimanda a una ricetta, agli esiti attesi passo per passo e a una verifica finale. Esegui separatamente tutte le varianti, anche quando il percorso principale riesce. Questo è un piano di collaudo. Il risultato di una sessione va registrato a parte.
 
+Il [catalogo Gherkin](../../qa/auat/playbook/) conserva le schede, le ricette e le varianti. La [guida AUAT](../guides/AUAT.md) separa l’anteprima Sample dalle prove native e dai percorsi con consenso esplicito.
+
 | Parte dell’app | Prove complete e controlli singoli |
 |---|---|
 | [Visualizzazione posta e collegamento account](visualizzazione-posta.md) | V01–V12 elenco, lettore HTML e testo, tastiera e touch. A01–A08 colori, tempi, salvataggio e conferma di uscita. |

@@ -3,7 +3,7 @@ name: auat
 description: Select and perform Gherkin acceptance scenarios as a user on the project's remote Windows desktop. Inspect the live UI and document evidence. Also use for playbooks, UI coverage, protocol upgrades and explicitly requested CI checks.
 ---
 
-# AUAT acceptance testing · protocol 1.4.0
+# AUAT acceptance testing · protocol 1.5.0
 
 You execute the scenarios. For an AUAT request, read Gherkin and use the actual application through the remote desktop skill. A scenario needs no JavaScript function, step registration or CI pass. Do not replace a desktop session with a browser preview, replay, script, DOM inspection or internal calls. Keep automated results separate.
 
@@ -20,7 +20,7 @@ For execution, leave the playbook unchanged. Report any uncovered behavior as a 
 
 ## 2. Prepare the environment and run each existing scenario
 
-Before starting or using a VM, follow the selection procedure in `windows-vm`. Verify a VM the user named for this run. Otherwise present the compatible options in the harness's single-choice picker and wait for the user, even for one VM. Reuse that choice only within this run. An inventory request alone needs no selection.
+Before starting or using a VM or dispatching a workflow, follow the selection procedure in `windows-vm`. Verify a target the user named for this run. Otherwise present the available options in the harness's single-choice picker and wait for the user, even for one option. For an open choice include Google VM, AWS VM and GitHub Actions with their distinct roles. Filter for explicit requirements. Reuse that choice only within this run. An inventory request alone needs no selection.
 
 Use the project's `windows-vm` skill (`.claude/skills/windows-vm/SKILL.md`) for machine selection, mouse, keyboard, screen capture and cleanup. Keep the desktop exclusive. Never operate the user's own computer as a fallback. Only start a paid VM, install software, use a live service, send data or take an irreversible action with the required authorization. Use isolated synthetic accounts, files and services. Never use production data or real mailboxes.
 
@@ -55,6 +55,6 @@ Write in the project's language, with a unique ID, reproducible synthetic contex
 
 ## 5. Separate automation and protocol maintenance
 
-Only for a request concerning automation, use the project's own CI instructions. `inventory`, `check`, `units`, `connected`, `steps.mjs`, `setup.mjs` and runner-specific tags belong to this path. Follow the project guide for technical assertions, counter-proofs and failure judgments. Review the actual report, video and images where available. Label preview, simulated services and native technical checks accurately. None counts as an interactive pass.
+When the user chooses GitHub Actions or requests automation, use the project's own CI instructions. `inventory`, `check`, `units`, `connected`, `steps.mjs`, `setup.mjs` and runner-specific tags belong to this path. Follow the project guide for technical assertions, counter-proofs and failure judgments. Review the actual report, video and images where available. Label plans, previews, simulated services and native technical checks accurately. None counts as an interactive pass.
 
 For onboarding or an authorized upgrade, check the template changelog and run `node auat.mjs protocol <project>` from the template checkout. Use `init` for a new project or `upgrade` for a managed one. Check local changes first. Obtain approval for legacy adoption. Preserve project-owned files and private settings. Inspect reported template changes and missing scaffold against the project's own layout. Verify the installed version and project machine discovery. The application never calls the template repository during tests.

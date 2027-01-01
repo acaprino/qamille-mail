@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +9,7 @@ import { Stop } from './outcome.mjs';
 const capabilities = {
   GOOGLE: ['desktop', 'mouse', 'keyboard', 'auat'],
   AWS: ['wsl2', 'linux', 'powershell', 'install', 'screen'],
+  GITHUB: ['actions', 'ci'],
 };
 
 function settings(dir, env) {
@@ -33,6 +34,7 @@ function required(config, name) {
 }
 
 function connection(provider, config) {
+  if (provider === 'GITHUB') return;
   if (provider === 'AWS') {
     const url = URL.parse(required(config, 'VM_WINDOWS_AWS_URL'));
     if (url?.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
@@ -59,13 +61,22 @@ function connection(provider, config) {
 }
 
 async function awsStatus({ url, key }) {
-  const response = await fetch(new URL('/status', url), {
+  const request = route => fetch(new URL(route, url), {
     method: 'POST', headers: { authorization: 'Bearer ' + key }, body: '{}',
     redirect: 'error', signal: AbortSignal.timeout(15_000),
   });
+  let response = await request('/status');
+  if (response.status === 404 && (await response.text()).startsWith('strumenti: stato,')) {
+    response = await request('/stato');
+  }
   if (!response.ok) throw new Stop('AWS_STATUS_FAILED');
   // The gateway returns human-readable text. Only report known states, never the body.
   const text = await response.text();
+  if (text.startsWith('La VM è spenta.')) return 'stopped';
+  if (text.startsWith('La VM è pronta.')) return 'ready';
+  if (text.startsWith('La VM si sta accendendo.')) return 'starting';
+  if (text.startsWith('La VM si sta spegnendo.')) return 'stopping';
+  if (text.startsWith('La VM è accesa ma Windows non risponde ancora.')) return 'booting';
   if (text.startsWith('The VM is running but Windows is not responding yet.')) return 'booting';
   const state = /^The VM is (ready|stopped|stopping|starting)\./.exec(text)?.[1];
   if (!state) throw new Stop('UNKNOWN_AWS_STATUS');
@@ -77,7 +88,7 @@ async function googleStatus({ project, zone, name, key, account }, env) {
   try {
     const file = key && path.join(dir, 'key.json');
     if (key) fs.writeFileSync(file, key, { mode: 0o600 });
-    const { stdout } = await promisify(execFile)(bash, [
+    const { stdout } = await promisify(childProcess.execFile)(bash, [
       '-c', 'exec gcloud "$@"', 'gcloud', '--quiet', '--project=' + project,
       // Ignore credential overrides or impersonation in the active gcloud configuration.
       ...(account ? ['--configuration=NONE', '--account=' + account] : []),
@@ -102,7 +113,27 @@ async function googleStatus({ project, zone, name, key, account }, env) {
   }
 }
 
-/** List only the project's enabled VMs. The result is safe to print or pass to an agent. */
+async function githubStatus(dir, env) {
+  const cwd = path.resolve(dir, '../..');
+  if (!fs.statSync(path.join(cwd, '.github/workflows/auat.yml'), { throwIfNoEntry: false })?.isFile()) {
+    throw new Stop('MISSING_GITHUB_WORKFLOW');
+  }
+  // Resolve the repository from the project checkout, never from GH_REPO or the caller's directory.
+  const { stdout } = await promisify(childProcess.execFile)('gh', [
+    'api', 'repos/{owner}/{repo}/actions/workflows/auat.yml', '--jq', '.state',
+  ], {
+    cwd, timeout: 15_000, windowsHide: true,
+    env: {
+      PATH: env.PATH, SystemRoot: env.SystemRoot, USERPROFILE: env.USERPROFILE, HOME: env.HOME,
+      APPDATA: env.APPDATA, LOCALAPPDATA: env.LOCALAPPDATA, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1',
+      GH_TOKEN: env.GH_TOKEN, GITHUB_TOKEN: env.GITHUB_TOKEN,
+    },
+  });
+  if (stdout.trim() !== 'active') throw new Stop('GITHUB_WORKFLOW_INACTIVE');
+  return 'active';
+}
+
+/** List only the project's enabled targets. The result is safe to print or pass to an agent. */
 export async function machines(dir, args = [], env = process.env) {
   const check = args.includes('--status');
   const filters = args.filter(arg => arg !== '--status' && arg !== '--env');
@@ -123,7 +154,10 @@ export async function machines(dir, args = [], env = process.env) {
     const info = { provider, capabilities: capabilities[provider] };
     if (!check) return { ...info, status: 'configured' };
     try {
-      const status = provider === 'AWS' ? await awsStatus(access) : await googleStatus(access, env);
+      let status;
+      if (provider === 'GITHUB') status = await githubStatus(dir, env);
+      else if (provider === 'AWS') status = await awsStatus(access);
+      else status = await googleStatus(access, env);
       return { ...info, status };
     } catch (error) {
       const code = error instanceof Stop ? error.code : provider + '_STATUS_FAILED';

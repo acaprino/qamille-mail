@@ -1,7 +1,7 @@
 // AUAT: Gherkin acceptance tests on Windows and isolated web previews.
 //   node auat.mjs run [<app>] [live] [mobile] [unit …]    here: on this PC or on the VM/CI
 //   node auat.mjs units [<app>] [live] [mobile] [unit …]  unit matrix JSON for CI runners
-//   node auat.mjs machines [provider|capability] [--env] [--status]   Windows VMs enabled by this project
+//   node auat.mjs machines [provider|capability] [--env] [--status]   Project VMs and GitHub Actions
 //   node auat.mjs report [--out <dir>] [<app>] [dir …]    one report from runs of the same program
 //   node auat.mjs init|upgrade|protocol <project-dir>     manage the versioned stampino in a project
 //   node auat.mjs vm <command> [argument]                 the Windows VM on Google Cloud (vm/vm.sh)

@@ -1,6 +1,6 @@
 ---
 name: windows-vm
-description: Use the project's authorized remote Windows desktop for AUAT. Operate the real application with mouse and keyboard and inspect its screen after each action.
+description: Select this project's Google VM, AWS VM or GitHub Actions in the harness. For interactive AUAT operate the real application through the remote Windows desktop.
 ---
 
 # Use this project's Windows desktop
@@ -10,10 +10,18 @@ Read `docs/guides/AUAT.md` and the `auat` skill for the selected cases and test 
 ## Select the target
 
 1. Discover targets with `node qa/auat/engine/auat.mjs machines` in the project root. Node 24 suffices. Add `--env` to every discovery and status command only when using this project's injected `AUAT_VM_WINDOWS_*` settings. The private `qa/auat/machines.env` takes precedence in full. Never print secrets or borrow settings from another account, repository or user profile.
-2. Check eligible targets with `node qa/auat/engine/auat.mjs machines desktop --status`. For desktop work, offer only compatible targets in state `running` or `stopped`. Exclude known busy machines. Recheck transitional states read-only or report them. If none qualify, report the blocker and stop. AWS supports WSL2 but lacks interactive input. Never enable nested virtualization on Google.
-3. If the user already specified a unique VM for this run, validate it and skip the picker. If it is unavailable or incompatible, explain why and stop. Never switch silently. A choice from another project or a previous run does not count.
-4. Otherwise ask “Which remote VM should I use for this run?” in the user's language. Call the harness's native single-choice tool, such as `request_user_input_async` or `AskUserQuestion` when available. Build one option per eligible VM from the status results, showing provider, state and relevant capabilities. Include Cancel even with one VM. For a stopped target, flag paid startup and show the rate if known. If the harness has no picker, offer the same numbered list in chat. A delegated agent without user contact passes the choices to the parent agent.
-5. Wait for an explicit answer before startup, connection or input. A default, silence or timeout selects nothing. On cancellation stop. Match the reply to the offered list, clarify ambiguous replies and recheck the selected provider with `machines <provider> --status`. If the target changed, stop and refresh the choices. Keep the selection for this run only.
+2. For an open choice run `node qa/auat/engine/auat.mjs machines --status`. For a specific request, filter by provider or capability such as `desktop`, `wsl2` or `actions`. Read each result even if the command exits with 1. Exclude known busy or incompatible targets. Recheck transitional states read-only or report them. If none qualify, report the blocker and stop.
+3. If the user specified a unique target for this run, validate it and skip the picker. If unavailable or incompatible, explain why and stop. Never switch silently. A choice from another project or a previous run does not count.
+4. Otherwise ask “Which environment should I use for this run?” in the user's language. Call the harness's native single-choice tool, such as `request_user_input_async` or `AskUserQuestion` when available. Offer each eligible option below with its state and purpose, plus Cancel even for one option. Flag paid VM startup and show the rate if known. If the harness lacks a picker, use the same numbered list in chat. A delegated agent without user contact passes the choices to the parent.
+5. Wait for an explicit answer before startup, connection, input or workflow dispatch. A default, silence or timeout selects nothing. On cancellation stop. Match the reply to the offered list, clarify ambiguous replies and recheck the selected provider with `machines <provider> --status`. If the target changed, stop and refresh the choices. Keep the selection for this run only.
+
+| Environment | Eligible state | What the user selects |
+|---|---|---|
+| Google VM | `running`, `stopped` | Interactive Windows desktop, mouse, keyboard and screenshots. Never enable nested virtualization. |
+| AWS VM | `ready`, `stopped` | WSL2, Linux, PowerShell and screen inspection. No interactive input. Use the authorized project gateway. |
+| GitHub Actions | `active` | This repository's AUAT workflow. Read the guide and workflow to label what it does, including plan-only workflows. Verify ref and inputs before dispatch. |
+
+For AWS or Actions report only the requested technical output, plan or automated results. Never count them as an interactive pass. Use the AWS gateway's advertised commands. Older installations use `stato`, `accendi`, `spegni`, `powershell`, `esito` and `schermo`. The rest of this skill covers the Google desktop.
 
 Record initial power state and confirm any required startup authorization. Verify that the remote controller reaches the selected project, zone and VM. A status check cannot reserve the desktop. Wait for a free interactive Windows session with the required build and disposable profile. If the controller is missing, the target is uncertain or the desktop is busy, report the blocker. Leave the local desktop alone.
 

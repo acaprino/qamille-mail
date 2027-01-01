@@ -1,12 +1,21 @@
 # Qamille Mail · AUAT
 
+## Scegli l’ambiente
+
+Verifica lo stato delle [macchine del progetto](#macchine-del-progetto) con la skill `windows-vm`. Se l’utente ha indicato un ambiente per questa esecuzione, verifica che sia utilizzabile e usa quello. Se è inadatto o non verificabile, segnala il blocco senza sostituirlo.
+
+Se l’utente non ha indicato l’ambiente, usa il selettore a scelta singola dell’harness. Quando la scelta è aperta, mostra le tre opzioni con il loro stato. Per una prova specifica offri solo gli ambienti compatibili e verificati.
+
+- **Google VM** per il desktop Windows con mouse, tastiera e schermate.
+- **AWS VM** per WSL2, Linux e PowerShell, senza mouse e tastiera.
+- **GitHub Actions** per l’anteprima automatica con dati Sample, senza desktop interattivo.
+- **Annulla** anche quando c’è una sola opzione.
+
+Se manca il selettore, usa un elenco numerato. Se nessun ambiente è idoneo, segnala il blocco. Attendi la scelta prima di accedere alla VM, accenderla o avviare un workflow. Se l’utente annulla, fermati. Per un avvio a pagamento verifica anche l’autorizzazione alla spesa.
+
 ## Prova nell’app Windows
 
 L’[agente AUAT](../../.claude/agents/auat.md) legge i Gherkin pertinenti e segue la [skill per il PC remoto](../../.claude/skills/windows-vm/SKILL.md). Scegli i casi dal [playbook](../../qa/auat/playbook/) e dalle [schede originali](../playbook/README.md) in base alla funzione da verificare. Includi i casi `@manual` e le varianti applicabili. Non servono funzioni JavaScript.
-
-Prima di usare una VM, verifica lo stato delle [macchine del progetto](#macchine-del-progetto) con la skill `windows-vm`. Se l’utente ha già indicato una VM per questa esecuzione, verifica che sia utilizzabile e usa quella. Se è inadatta o non verificabile, segnala il blocco senza sostituirla.
-
-Se l’utente non ha indicato la VM, usa il selettore a scelta singola dell’harness. Mostra il provider e lo stato delle sole VM compatibili e verificate. Includi «Annulla» anche se c’è una sola VM. Se manca il selettore, usa un elenco numerato. Se non ci sono VM idonee, segnala il blocco. Attendi la scelta prima di accendere la VM o usare il desktop. Per un avvio a pagamento verifica anche l’autorizzazione alla spesa.
 
 1. Verifica la [macchina abilitata](#macchine-del-progetto), la versione dell’eseguibile e il profilo isolato con sole caselle sintetiche. Apri **Qamille Mail** nella sessione Windows.
 2. Per ogni caso, leggi il contesto e i passi `Dato`. Crea nell’app i dati di prova mancanti e verifica a schermo lo stato richiesto. Per esempio, se il caso richiede di modificare una bozza, prepara una bozza riconoscibile e ritrovala in «Bozze» prima di modificarla.
@@ -21,13 +30,13 @@ Se l’utente non ha indicato la VM, usa il selettore a scelta singola dell’ha
 
 ## Automazione facoltativa
 
-Il [playbook Gherkin](../../qa/auat/playbook/) affianca le [schede operative](../playbook/README.md). Usa la [mappa UI](../../qa/auat/ui-map.md) per scegliere l'ambiente. Il motore 1.4.0, le definizioni e le prove sono nello stesso checkout.
+Il [playbook Gherkin](../../qa/auat/playbook/) affianca le [schede operative](../playbook/README.md). Usa la [mappa UI](../../qa/auat/ui-map.md) per scegliere l'ambiente. Il motore 1.5.0, le definizioni e le prove sono nello stesso checkout.
 
 ### Anteprima Sample
 
-In **Actions → AUAT → Run workflow** scegli il ramo, poi indica `connected`, `smoke` o un ID come `smp-04.02`. Il [workflow](../../.github/workflows/auat.yml) prepara una sola copia statica di `desktop/dist`. Il browser usa dati Sample, orologio fissato e rete isolata. Il filtro `connected` seleziona soltanto i casi automatizzati per questa anteprima. La scelta dell’agente sul desktop è indipendente. Le prove `GUI` usano le ricette di questo checkout. I casi `ADM` usano la pagina amministrativa originale con API simulate e i casi `REM` simulano i comandi della finestra dei promemoria. La pagina delle azioni e l'allegato `auat-report` riportano le prove. Le procedure fuori dalla selezione rimangono in `not run`.
+In **Actions → AUAT → Run workflow** scegli il ramo `develop` e nel campo `cases` indica `connected`, `smoke` o un ID come `smp-04.02`. Il [workflow](../../.github/workflows/auat.yml) prepara una sola copia statica di `desktop/dist`. Il browser usa dati Sample, orologio fissato e rete isolata. Il filtro `connected` seleziona soltanto i casi automatizzati per questa anteprima. La scelta dell’agente sul desktop è indipendente. Le prove `GUI` usano le ricette di questo checkout. I casi `ADM` usano la pagina amministrativa originale con API simulate e i casi `REM` simulano i comandi della finestra dei promemoria. La pagina delle azioni e l'allegato `auat-report` riportano le prove. Le procedure fuori dalla selezione rimangono in `not run`.
 
-Su `develop` la CI compila il catalogo e verifica i collegamenti ai passi senza eseguire il browser. Questi sono i comandi usati su Node 24 dalla radice del progetto.
+A ogni push AUAT su `develop` la CI compila il catalogo e verifica i collegamenti ai passi senza eseguire il browser. Questi sono i comandi usati su Node 24 dalla radice del progetto.
 
 ```sh
 npm ci --prefix qa/auat/engine --ignore-scripts
@@ -61,6 +70,8 @@ L’agente esegue le procedure `@manual` direttamente sul desktop. Per `@runner_
 
 ## Macchine del progetto
 
-Per Google indica progetto, zona e nome della VM. Nel solo file privato puoi indicare un account già autenticato in gcloud con `VM_WINDOWS_GOOGLE_ACCOUNT` e lasciare vuota `VM_WINDOWS_GOOGLE_CHIAVE`. Per l’esecuzione cloud usa la chiave del progetto.
+Se manca il file privato `qa/auat/machines.env`, copialo da [machines.env.example](../../qa/auat/machines.env.example). Imposta `VM_WINDOWS_ENABLED=GOOGLE,AWS,GITHUB` per abilitare i tre ambienti in questo progetto. Il file è escluso da Git. In sua assenza aggiungi `--env` per leggere solo le variabili `AUAT_VM_WINDOWS_*` del progetto.
 
-Per il laboratorio copia [machines.env.example](../../qa/auat/machines.env.example) in `qa/auat/machines.env`, escluso da Git. Usa `node qa/auat/engine/auat.mjs machines desktop --status`. Senza file locale, aggiungi `--env` per leggere solo le variabili `AUAT_VM_WINDOWS_*` del progetto. Il comando non accende la VM. L'anteprima su GitHub non richiede credenziali cloud.
+Per Google indica progetto, zona e nome della VM. Solo nel file privato puoi indicare un account già autenticato in gcloud con `VM_WINDOWS_GOOGLE_ACCOUNT` e lasciare vuota `VM_WINDOWS_GOOGLE_CHIAVE`. In cloud usa la chiave del progetto. Per AWS imposta `VM_WINDOWS_AWS_URL` e `VM_WINDOWS_AWS_CHIAVE`. Il workflow GitHub non richiede le credenziali delle VM.
+
+Esegui `node qa/auat/engine/auat.mjs machines --status` per controllare i tre ambienti senza avviarli. Per limitare il controllo usa `machines desktop --status` per Google, `machines wsl2 --status` per AWS o `machines actions --status` (alias `ci`) per GitHub. Lo stato attivo di `GITHUB` indica che il workflow AUAT è abilitato. L’esito delle prove si verifica separatamente.

@@ -74,7 +74,7 @@ flowchart TD
         shot: 'inviato-annullabile',
         run: async (page) => {
           await composer(page).getByRole('button', { name: 'Invia', exact: true }).click();
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').waitFor();
         },
       },
       {
@@ -131,7 +131,7 @@ flowchart TD
         shot: 'ripresa', recapture: true,
         run: async (page) => {
           await composer(page).getByRole('button', { name: 'Invia', exact: true }).click();
-          await page.getByRole('button', { name: /^Annulla: .*Prova annullamento/ }).click({ timeout: 4000 });
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').filter({ hasText: 'Prova annullamento' }).getByRole('button', { name: 'Annulla', exact: true }).click({ timeout: 4000 });
           await composer(page).getByText('Testo da recuperare').waitFor();
         },
       },
@@ -285,7 +285,7 @@ flowchart TD
         shot: 'bozza-eliminata',
         run: async (page) => {
           await composer(page).getByRole('button', { name: 'Elimina bozza' }).click();
-          await page.getByRole('button', { name: /^Annulla: .*Ordine del giorno/ }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').filter({ hasText: 'Ordine del giorno' }).getByRole('button', { name: 'Annulla', exact: true }).waitFor();
           await page.getByRole('list', { name: 'Bozze' }).getByRole('button', { name: /Ordine del giorno/ }).waitFor({ state: 'hidden' });
           await page.getByRole('tab', { name: /Ordine del giorno/ }).waitFor({ state: 'hidden' });
           await page.getByRole('tab', { name: /Preventivo/ }).waitFor();

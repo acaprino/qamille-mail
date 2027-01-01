@@ -99,7 +99,7 @@ Per un agente
 ```js
 await (async (page) => {
           await page.getByRole('menu', { name: 'Posticipa a…' }).getByRole('menuitem', { name: /^Domani (?!sera\b)/i }).click();
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').waitFor();
         })(page);
 await finish(page, false, 300);
 ```

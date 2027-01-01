@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { settled } from './support/composer.mjs';
 import { openAllGroups } from './support/groups.mjs';
+import { undoButton } from './support/undo.mjs';
 
 const native = process.env.QAMILLE_CDP;
 const browser = native
@@ -97,7 +98,7 @@ const draftsHeading = page.locator('.drafts-page h1');
 // The preview cannot send, and a send left to run out its undo time fails with a notice that covers the page:
 // take it back and discard the draft.
 async function takeBackSend(title) {
-  await page.getByRole('button', { name: /^Undo: Sending message/ }).click();
+  await undoButton(page, 'Sending message').click();
   await expect(subject()).toHaveValue(title);
   await panel.getByRole('button', { name: 'Discard draft' }).click();
   await expect(tab(title)).toHaveCount(0);
@@ -295,7 +296,7 @@ try {
     await expect(tab(titleA)).toHaveCount(0);
     // Opened from the Drafts page, whose item goes away with the draft: the page's heading takes the focus.
     await expect(draftsHeading).toBeFocused();
-    await page.getByRole('button', { name: /^Undo: Sending message/ }).click();
+    await undoButton(page, 'Sending message').click();
     await expect(subject()).toHaveValue(titleA);
     await expect(tabs.getByRole('tab')).toHaveCount(2);
     await activate(titleB);
@@ -307,7 +308,7 @@ try {
     await expect(tab(titleA)).toHaveCount(0);
     await expect(draftsHeading).toBeFocused();
     await expect(tab(titleB)).toHaveCount(1);
-    await page.getByRole('button', { name: /^Undo: Draft discarded/ }).click();
+    await undoButton(page, 'Draft discarded').click();
     await expect(subject()).toHaveValue(titleA);
     await expect(tabs.getByRole('tab')).toHaveCount(2);
   });
@@ -321,7 +322,7 @@ try {
       await page.evaluate(() => { window.__previewCommandDelay = { workspace_snapshot: 1000 }; });
       await write('Taken back', 'Written just before Send.');
       await panel.getByRole('button', { name: 'Send', exact: true }).click();
-      await page.getByRole('button', { name: /^Undo: Sending message/ }).click();
+      await undoButton(page, 'Sending message').click();
       await page.waitForTimeout(500);
       await page.evaluate(() => {
         const action = {

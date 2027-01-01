@@ -6,7 +6,7 @@ import { ruleFrom, type RuleDraft } from './lib/mail-rules';
 import { isOpen, proposal, savedRun } from './lib/saved-searches';
 import { useLand } from './ui/motion';
 import Button from './ui/Button';
-import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
+import { notify as showNotice, type NoticeAction } from './ui/Toaster';
 import { listen } from '@tauri-apps/api/event';
 import Sidebar from './components/Sidebar';
 import { AppShell, DrawerButton, QamilleBrand, TitleBar, ToolbarTab, ToolbarTabs, useMedia } from './ui/AppShell';
@@ -58,7 +58,7 @@ import { installBackgroundNotices } from './lib/background-notices';
 import { noticeTopic, type NoticeTopic } from './lib/notice-topic';
 import Icon from './ui/Icon';
 import Avatar, { AvatarGroup } from './ui/Avatar';
-import UndoStack from './components/UndoStack';
+import Notices from './components/Notices';
 import { refreshActivity } from './lib/activity-center';
 import ActivityPage from './components/ActivityPage';
 import { applyActivityEvent, type Activity } from './lib/activity';
@@ -82,7 +82,6 @@ import { useStore } from './lib/store';
 import { distinctAccountColors } from './lib/account-color';
 import { PRELOAD_WAIT, neighbours, nextGeneration, type PreloadRow, type PreloadView } from './lib/preload';
 import { tick } from './lib/tick';
-import { cn } from './lib/utils';
 import {
   applyEvent,
   applyRows,
@@ -1505,8 +1504,7 @@ function MainWindow() {
         void refresh();
         return;
       }
-      // UndoStack shows the messages as one notice with their count. A second toast here
-      // would cover the very Undo button the user has only a few seconds to press.
+      // Nothing to say here: the messages already have one notice, with their count and Undo.
     } finally {
       setBusy(ids, false);
     }
@@ -2295,7 +2293,7 @@ function MainWindow() {
         />
       ) : workspace ? (
         <div
-          className={cn('app-shell', s.composers.length > 0 && 'has-composers')}
+          className="app-shell"
           inert={s.closingWindow}
         >
           <AppShell
@@ -2742,9 +2740,6 @@ function MainWindow() {
           <p>{tr('I tuoi messaggi saranno qui tra un attimo.', 'Your messages will be here in a moment.')}</p>
         </main>
       )}
-      {!!workspace?.undo_actions.length && (
-        <UndoStack actions={workspace.undo_actions} undo={undoPending} />
-      )}
       {workspace && s.leaveTarget && (
         <UnsavedDialog
           save={() => void finishLeaving(true)}
@@ -2822,7 +2817,7 @@ function MainWindow() {
       {workspace && s.printPreview && (
         <PrintPreview emails={s.printPreview.emails} title={s.printPreview.title} close={() => (s.printPreview = null)} />
       )}
-      <Toaster label={tr('Notifiche', 'Notifications')} closeLabel={tr('Chiudi la notifica', 'Dismiss notification')} />
+      <Notices actions={workspace?.undo_actions ?? []} undo={undoPending} />
     </Reading.Provider>
   );
 }

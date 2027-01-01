@@ -184,7 +184,7 @@ L’interfaccia è fatta solo di componenti di Sigrid. Qualche cosa da sapere pe
   `#search-filters-popover`.
 - **Attività**: la voce «Cronologia delle attività» in fondo alla barra laterale è `[data-activity=toggle]` e apre il
   pannello `#activity-panel`.
-- **Annulla** è nella regione «Azioni recenti sulle email». Nei dati di esempio il tempo è 5 secondi. Dipende da Impostazioni → Generali → «Tempo per annullare». Ciò che non è riuscito, o aspetta un nuovo tentativo, sta nella regione «Azioni non completate», in cima alla pagina: un errore finché non si chiude, un’attesa finché l’azione parte o si preme «Rinuncia».
+- **Annulla** è negli avvisi di Sigrid, `[data-toast-id^="undo:"]`: una pila con il più recente davanti. Finché la pila è chiusa si preme solo il primo. Nei dati di esempio il tempo è 5 secondi. Dipende da Impostazioni → Generali → «Tempo per annullare». Ciò che non è riuscito, o aspetta un nuovo tentativo, sta nella regione «Azioni non completate», in cima alla pagina: un errore finché non si chiude, un’attesa finché l’azione parte o si preme «Rinuncia».
 - **Finestre di dialogo**: le conferme di eliminazione sono `dialog` (non `alertdialog`) con il nome che comincia con la
   domanda, per esempio `/^Eliminare/`.
 - **Testi**: si cerca per nome accessibile esatto quando un testo è anche parte di un altro (`{ exact: true }`: «Accedi»

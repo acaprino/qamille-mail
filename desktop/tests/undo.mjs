@@ -2,6 +2,7 @@ import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { settled } from './support/composer.mjs';
 import { openAllGroups } from './support/groups.mjs';
+import { undoButton, undoNotices } from './support/undo.mjs';
 const native = process.env.QAMILLE_CDP;
 const browser = native
   ? await chromium.connectOverCDP(native)
@@ -13,25 +14,6 @@ const page = native ? context.pages()[0] : await context.newPage();
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 page.setDefaultTimeout(15000);
-// Browser preview only: counts the 50 ms intervals (the countdown tick) that are alive right now.
-if (!native)
-  await page.addInitScript(() => {
-    const live = new Map();
-    window.__intervals = live;
-    const start = window.setInterval.bind(window);
-    const stop = window.clearInterval.bind(window);
-    window.setInterval = (fn, ms, ...rest) => {
-      const id = start(fn, ms, ...rest);
-      live.set(id, ms);
-      return id;
-    };
-    window.clearInterval = (id) => {
-      live.delete(id);
-      stop(id);
-    };
-  });
-const ticks = () =>
-  page.evaluate(() => [...window.__intervals.values()].filter((ms) => ms === 50).length);
 if (!native) await page.goto(process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420');
 await page.getByRole('button', { name: /^New message/ }).waitFor();
 if (native) {
@@ -47,9 +29,11 @@ if (native) {
 }
 const subject = 'Q4 proposal: can you review by Thursday?';
 const message = page.locator('[data-mail-open]', { hasText: `${subject}` });
-const notices = page.getByRole('region', { name: 'Recent email actions' });
+const notices = undoNotices(page);
+/** The whole time of the notice, in seconds: its bar runs from when it was drawn to the limit. */
+const wholeTime = () => notices.locator('[data-slot="toast-progress"]').evaluate((bar) => Number.parseFloat(bar.style.getPropertyValue('--toast-duration')) / 1000);
 const failures = page.getByRole('region', { name: 'Unfinished actions' });
-const undo = () => notices.getByRole('button', { name: /^Undo:/ }).last();
+const undo = () => undoButton(page);
 const advance = (ms) => page.waitForTimeout(ms);
 // A Select: open its button, then choose the item by its label.
 const choose = async (select, label) => {
@@ -79,8 +63,9 @@ try {
     await open();
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(message).toHaveCount(0);
-    await expect(notices.getByText('Marked as done', { exact: true })).toBeVisible();
-    await expect(notices.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '5');
+    await expect(notices).toContainText(`Marked as done: ${subject.slice(0, 20)}`);
+    const time = await wholeTime();
+    assert.ok(time > 3 && time <= 5, `the time of the setting, 5 s: ${time}`);
     const bounds = await notices.boundingBox();
     assert.ok(bounds.y > 700 && bounds.x + bounds.width > page.viewportSize().width - 40, 'Undo sits at the bottom right, clear of the sidebar');
     await page.screenshot({ path: '../checks/undo-light.png' });
@@ -133,12 +118,13 @@ try {
       const original = await pin.getAttribute('aria-label');
       await pin.click();
       await page.getByRole('button', { name: 'Done', exact: true }).click();
-      await expect(notices.getByRole('button', { name: /^Undo:/ })).toHaveCount(2);
+      // A pile: the newest in front, the older one behind it until the pointer rests on them.
+      await expect(notices).toHaveCount(2);
+      await expect(undo()).toHaveCount(1);
+      await notices.filter({ hasText: 'Marked as done' }).hover();
+      await expect(undo()).toHaveCount(2);
       if (native) {
-        await notices
-          .getByRole('button', { name: /^Undo:/ })
-          .first()
-          .click();
+        await undoButton(page, 'Marked as done').click();
       } else {
         await page.evaluate(() => document.activeElement?.blur());
         await page.keyboard.press('Control+z');
@@ -150,28 +136,18 @@ try {
     },
   );
   await step('Expiry commits Done to Archive', async () => {
-    assert.equal(native ? 0 : await ticks(), 0, 'No notice, no tick');
     await open();
     // Browser preview: keep the action `committing` for a while after its window closes.
     if (!native) await page.evaluate(() => (window.__previewCommitHold = 2500));
     await page.getByRole('button', { name: 'Done', exact: true }).click();
-    await expect(notices.getByRole('button', { name: /^Undo:/ })).toBeVisible();
+    await expect(undo()).toBeVisible();
     if (!native) {
-      assert.equal(await ticks(), 1, 'One tick while the countdown is on screen');
       // The window closes: the action is only being confirmed, counted by the single activity
-      // indicator (ADR-0007 decision 7) — the stack no longer has a "Saving…" line.
+      // indicator (ADR-0007 decision 7), and its notice is gone.
       const activity = page.locator('[data-activity="card"]');
       await expect(activity.getByText('Confirming 1 action…')).toBeVisible({ timeout: 8000 });
-      assert.equal(
-        await page.locator('.undo-confirming').count(),
-        0,
-        'The confirming line is not duplicated in the stack',
-      );
-      await expect(notices.getByRole('button', { name: /^Undo:/ })).toHaveCount(0);
-      assert.equal(await ticks(), 0, 'No tick while actions are only confirming');
+      await expect(notices).toHaveCount(0);
       await expect(activity).toHaveCount(0, { timeout: 8000 });
-      await expect(notices).toHaveCount(0, { timeout: 8000 });
-      assert.equal(await ticks(), 0, 'No tick once the stack is gone');
       await page.evaluate(() => (window.__previewCommitHold = 0));
     } else {
       await advance(5500);
@@ -182,13 +158,31 @@ try {
     await message.click();
     await page.getByRole('button', { name: 'More message actions' }).click();
     await page.getByRole('menuitem', { name: 'Move to inbox', exact: true }).click();
-    await expect(notices.getByRole('button', { name: /^Undo:/ })).toBeVisible();
+    await expect(undo()).toBeVisible();
     await advance(5500);
     await expect(notices).toHaveCount(0);
     await inbox();
     await expect(message).toBeVisible();
   });
-  await step('Configured duration and dark-mode progress', async () => {
+  await step('Closing a notice takes nothing back, and the next action has its own', async () => {
+    await open();
+    const reader = page.getByRole('region', { name: 'Reading pane' });
+    const pin = reader.getByRole('button', { name: /^(Unpin|Pin) message$/ });
+    const original = await pin.getAttribute('aria-label');
+    await pin.click();
+    await notices.getByRole('button', { name: /^Close the notice/ }).click();
+    await expect(notices).toHaveCount(0);
+    await expect(reader.getByRole('button', { name: original, exact: true })).toHaveCount(0);
+    await pin.click();
+    await expect(notices).toHaveCount(1);
+    await undo().click();
+    await expect(notices).toHaveCount(0);
+    // The closed notice's action can still be taken back from the keyboard.
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('Control+z');
+    await expect(reader.getByRole('button', { name: original, exact: true })).toBeVisible();
+  });
+  await step('Configured duration, also in the dark look', async () => {
     await page.getByRole('button', { name: /^Settings/ }).click();
     await choose(page.getByRole('combobox', { name: /^Undo time/ }), '10 seconds');
     await choose(page.getByRole('combobox', { name: 'Appearance', exact: true }), 'Dark');
@@ -196,10 +190,9 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.scheme === 'dark');
     await open();
     await page.getByRole('button', { name: 'Done', exact: true }).click();
-    const progress = notices.getByRole('progressbar');
-    await expect(progress).toHaveAttribute('aria-valuemax', '10');
-    await advance(2000);
-    assert.ok(Number(await progress.getAttribute('aria-valuenow')) <= 8);
+    await expect(notices).toHaveCount(1);
+    const time = await wholeTime();
+    assert.ok(time > 8 && time <= 10, `the time of the setting, 10 s: ${time}`);
     await page.screenshot({ path: '../checks/undo-dark.png' });
     await undo().click();
     await expect(notices).toHaveCount(0);
@@ -219,10 +212,8 @@ try {
     await page.getByRole('textbox', { name: 'Message body' }).fill('Keep this full draft.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.locator('.composer-dialog, .composer-panel:not([hidden])')).toHaveCount(0);
-    await expect(notices.getByText('Sending message', { exact: true })).toBeVisible();
-    // Notices that stack are Sigrid's: the front one covers the one behind until the pointer spreads the stack, and the undo
-    // countdown is only 5 s here, so the button is pressed by its own click event.
-    await undo().dispatchEvent('click');
+    await expect(notices).toContainText('Sending message: Undo send check');
+    await undo().click();
     await expect(notices).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Subject', exact: true })).toHaveValue(
       'Undo send check',
@@ -233,7 +224,7 @@ try {
   });
   await step('Discard draft also supports Undo', async () => {
     await page.getByRole('button', { name: 'Discard draft' }).click();
-    await expect(notices.getByText('Draft discarded', { exact: true })).toBeVisible();
+    await expect(notices).toContainText('Draft discarded: Undo send check');
     await undo().click();
     await expect(notices).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Subject', exact: true })).toHaveValue(
@@ -286,8 +277,8 @@ try {
         .last()
         .click();
       await page.getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(notices.getByText('Sending message', { exact: true })).toBeVisible();
-      await expect(notices.getByRole('button', { name: /^Undo:/ })).toBeVisible();
+      await expect(notices).toContainText('Sending message: Undo send check');
+      await expect(undo()).toBeVisible();
       await advance(5500);
       await expect(notices).toHaveCount(0);
       await page.getByRole('button', { name: /^Sent\s*\d*$/ }).click();

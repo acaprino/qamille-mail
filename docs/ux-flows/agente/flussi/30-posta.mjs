@@ -221,12 +221,12 @@ flowchart TD
     steps: [
       {
         user: 'Apre «Q4 proposal» e preme «Completa»',
-        see: 'La riga lascia Posta in arrivo, il pannello passa al messaggio successivo e in basso compare l’avviso «Segnato come fatto» con «Annulla» e la barra del tempo.',
+        see: 'La riga lascia Posta in arrivo, il pannello passa al messaggio successivo e in basso compare l’avviso «Segnato come fatto: Q4 proposal» con «Annulla» e la barra del tempo.',
         shot: 'completato',
         run: async (page) => {
           await row(page, 'Q4 proposal').click();
           await page.getByRole('toolbar', { name: 'Azioni sul messaggio' }).getByRole('button', { name: 'Completa', exact: true }).click();
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).getByRole('button', { name: /^Annulla/ }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').getByRole('button', { name: 'Annulla', exact: true }).waitFor();
         },
       },
       {
@@ -234,7 +234,7 @@ flowchart TD
         see: 'Il messaggio torna in Posta in arrivo, al posto della sua data.',
         shot: 'annullato',
         run: async (page) => {
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).getByRole('button', { name: /^Annulla/ }).click();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').getByRole('button', { name: 'Annulla', exact: true }).click();
           await row(page, 'Q4 proposal').waitFor();
         },
       },
@@ -246,7 +246,7 @@ flowchart TD
           await row(page, 'Photos from the trip').click();
           await page.getByRole('heading', { name: 'Photos from the trip', level: 2 }).waitFor();
           await page.getByRole('button', { name: 'Archivia messaggio' }).click();
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).getByRole('button', { name: /^Annulla/ }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').getByRole('button', { name: 'Annulla', exact: true }).waitFor();
         },
       },
       {
@@ -267,7 +267,7 @@ flowchart TD
           await row(page, 'Photos from the trip').click();
           await more(page).click();
           await page.getByRole('menuitem', { name: 'Sposta il messaggio nel cestino' }).click();
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).getByRole('button', { name: /^Annulla/ }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').getByRole('button', { name: 'Annulla', exact: true }).waitFor();
         },
       },
     ],
@@ -275,11 +275,11 @@ flowchart TD
       'Tastiera, con «Scorciatoie a un tasto» attive: `E` archivia il messaggio aperto. In Inviati e in Archivio «Archivia» è spento, tranne per un messaggio scritto a sé stessi che è ancora in Posta in arrivo.',
       'In Posta in arrivo «Completa messaggio» e «Fissa messaggio» compaiono al passaggio del puntatore o con il focus da tastiera. La sola selezione lascia libero lo spazio. Su touch restano visibili. Durante la ricerca o la selezione multipla manca «Completa messaggio».',
       'Il tempo per annullare si sceglie in Impostazioni → Generali → «Tempo per annullare».',
-      'Più azioni vicine si impilano, un avviso ciascuna. Ciò che non è riuscito sta in cima alla pagina, in ogni sezione, finché non si chiude: due o più conferme non riuscite sono un solo avviso «n azioni non confermate», e «Ignora tutte» le toglie tutte.',
+      'Più azioni vicine stanno in una pila, un avviso per tipo di azione, la più recente davanti. La pila si apre verso l’alto al passaggio del puntatore, con Tab o premendo il numero degli avvisi dietro. La croce chiude l’avviso e lascia l’azione: fino alla scadenza la annulla ancora `Ctrl+Z`. Ciò che non è riuscito sta in cima alla pagina, in ogni sezione, finché non si chiude: due o più conferme non riuscite sono un solo avviso «n azioni non confermate», e «Ignora tutte» le toglie tutte.',
       'Ciò che aspetta la connessione sta anch’esso in cima alla pagina: un solo avviso dice il motivo e i secondi al prossimo tentativo, con «Rinuncia» accanto a ogni azione. Un errore definitivo offre «Ignora l’azione non riuscita». Ignorare l’avviso non ripete l’azione.',
       'Se il messaggio appartiene a una cartella diversa da Posta in arrivo ha in più, in «Altre azioni sul messaggio», la voce «Sposta in Posta in arrivo».',
     ],
-    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/UndoStack.tsx', 'desktop/src/components/UnfinishedActions.tsx', 'desktop/src/lib/undo-notices.ts', 'desktop/src/App.tsx'],
+    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/Notices.tsx', 'desktop/src/components/UnfinishedActions.tsx', 'desktop/src/lib/undo-notices.ts', 'desktop/src/App.tsx'],
   },
   {
     id: 'posta-fissare-non-letto',
@@ -365,7 +365,7 @@ flowchart TD
         shot: 'posticipato',
         run: async (page) => {
           await page.getByRole('menu', { name: 'Posticipa a…' }).getByRole('menuitem', { name: /^Domani (?!sera\b)/i }).click();
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').waitFor();
         },
       },
       {
@@ -509,21 +509,21 @@ flowchart TD
       },
       {
         user: 'Preme «Archivia» nella barra',
-        see: 'La selezione torna a zero. In basso c’è un solo avviso «Archiviato» che dice «2 messaggi», con un «Annulla» per entrambi.',
+        see: 'La selezione torna a zero. In basso c’è un solo avviso, «Archiviato: 2 messaggi», con un «Annulla» per entrambi.',
         shot: 'archiviati',
         recapture: true,
         run: async (page) => {
           await page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).getByRole('button', { name: 'Archivia' }).click();
-          const stack = page.getByRole('region', { name: 'Azioni recenti sulle email' });
-          await stack.getByRole('button', { name: /^Annulla: Archiviato — 2 messaggi$/ }).click({ trial: true, timeout: 1500 });
+          const stack = page.locator('[data-toast-id^="undo:"]:not([inert])');
+          await stack.filter({ hasText: 'Archiviato: 2 messaggi' }).getByRole('button', { name: 'Annulla', exact: true }).click({ trial: true, timeout: 1500 });
         },
       },
       {
         user: 'Preme «Annulla» nell’avviso.',
         see: 'Tornano entrambe le righe e l’avviso se ne va.',
         run: async (page) => {
-          const stack = page.getByRole('region', { name: 'Azioni recenti sulle email' });
-          await stack.getByRole('button', { name: /^Annulla:/ }).click({ timeout: 1500 });
+          const stack = page.locator('[data-toast-id^="undo:"]:not([inert])');
+          await stack.getByRole('button', { name: 'Annulla', exact: true }).click({ timeout: 1500 });
           await row(page, 'Design review moved').waitFor();
           await row(page, 'Dinner on Saturday').waitFor();
           await stack.waitFor({ state: 'hidden' });
@@ -565,7 +565,7 @@ flowchart TD
           // markAsSeen, markAsUnseen, pin, unpin, moveToInbox (lib/row-menu.ts).
           await page.evaluate(() => { window.__previewRowMenu = { calls: [], choice: 'archive' }; });
           await row(page, 'Photos from the trip').click({ button: 'right' });
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').waitFor();
         },
       },
     ],

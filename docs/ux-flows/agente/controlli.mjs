@@ -4,8 +4,8 @@ const interactive = /^\s*- (button|checkbox|combobox|gridcell|link|listbox|menui
 
 // Runs in the sample preview. Inspect the centre without scrolling, focusing or clicking.
 export function buttonsUnderNotices({ document, innerWidth, innerHeight } = window) {
-  // Sigrid's notices, and the notices with «Annulla» that stand in the same corner (`UndoStack`).
-  const notice = '[data-scope="toast"], .undo-notice';
+  // Sigrid's notices, those with «Annulla» included.
+  const notice = '[data-scope="toast"]';
   const covered = [];
   for (const button of document.querySelectorAll('button, [role="button"]')) {
     if (button.closest(`[inert], [aria-hidden="true"], [aria-disabled="true"], :disabled, ${notice}`)) continue;

@@ -3,7 +3,7 @@ name: auat
 description: Select and perform Gherkin acceptance scenarios as a user on the project's remote Windows desktop. Inspect the live UI and document evidence. Also use for playbooks, UI coverage, protocol upgrades and explicitly requested CI checks.
 ---
 
-# AUAT acceptance testing · protocol 1.3.0
+# AUAT acceptance testing · protocol 1.3.1
 
 You execute the scenarios. For an AUAT request, read Gherkin and use the actual application through the remote desktop skill. A scenario needs no JavaScript function, step registration or CI pass. Do not replace a desktop session with a browser preview, replay, script, DOM inspection or internal calls. Keep automated results separate.
 
@@ -16,14 +16,16 @@ Work in the application repository. Read its instructions, `docs/guides/AUAT.md`
 3. Read the actual steps regardless of tags or runner status. `connected`, `missing step`, automation counts and `BLOCKED_MISSING_STEP` describe the optional runner alone. Never filter the agent's selection with them. A case requiring a particular device, service or protocol keeps that requirement. Do not silently drop it or claim a similar UI action proves it.
 4. Derive controls and routes from the guide, the current UI and the task. Where wording is ambiguous, inspect the linked procedure and screen before deciding. Preserve the expected result. Identify the precise missing information if a reliable check remains impossible.
 
-## 2. Prepare the environment, define the scenario and act
+For execution, leave the playbook unchanged. Report any uncovered behavior as a coverage gap and continue with applicable scenarios. Write new Gherkin only when the user asks to extend coverage.
+
+## 2. Prepare the environment and run each existing scenario
 
 Use the project's `windows-vm` skill (`.claude/skills/windows-vm/SKILL.md`) for machine selection, mouse, keyboard, screen capture and cleanup. Keep the desktop exclusive. Never operate the user's own computer as a fallback. Only start a paid VM, install software, use a live service, send data or take an irreversible action with the required authorization. Use isolated synthetic accounts, files and services. Never use production data or real mailboxes.
 
 - Confirm the requested application, build, window, test profile and entry state on screen. For a desktop app, open the real executable. For a web case, use the site's authorized test instance in a visible remote browser. A device-specific claim needs the required device.
-- Before authoring a new case, prepare the environment and its concrete test data. Verify the starting screen, accounts, records, permissions and dependencies. Record how to reproduce this state and reset it. If setup is blocked, report the missing prerequisite instead of inventing a ready state.
-- Reuse the applicable scenario or write the missing Gherkin now. Make the starting state reproducible, derive the expected behavior from the requirements and specify what a user must see before testing it. Never derive the expected outcome from the test result.
-- **Given** — confirm the specified starting state. Reset independent variants and preserve state within a linked journey. Confirm the preconditions on the real surface. Provision safe missing fixtures on a dedicated test machine where authorized.
+- **Background and Given** — for each case or example row, inspect the starting state. Use the app to create any missing synthetic records and reach the required state. Use the project's authorized setup for external prerequisites. Verify the result on screen before the first When. If a prerequisite remains unavailable, mark the case blocked and record the reason. Keep the action under test for the When step.
+- Example — if the test requires an existing item to rename, create and save a test item, then find it in the list. Only then rename it and check the new name.
+- Record how to reproduce and reset the state. Reset independent variants and preserve state within a linked journey.
 - **When** — choose the next action from the current screen. Use one gesture and observe the changed screen before continuing. Follow menus, dialogs, shortcuts and navigation as a person would. Wait for visible readiness. Respect side effects and `@once`.
 - **Then** — compare each expectation with the visible state. For saved data, reopen the record or use another view when the scenario calls for persistence. Check for obscured controls, clipped text, lost focus, misleading feedback and awkward interactions even on successful paths. Capture evidence as it occurs.
 - Example — if asked to cancel a change, note the original value, edit through the visible form, choose Cancel, reopen it and read the value. Seeing a dialog close alone leaves persistence unverified.

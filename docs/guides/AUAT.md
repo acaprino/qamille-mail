@@ -5,8 +5,8 @@
 L’[agente AUAT](../../.claude/agents/auat.md) legge i Gherkin pertinenti e segue la [skill per il PC remoto](../../.claude/skills/windows-vm/SKILL.md). Scegli i casi dal [playbook](../../qa/auat/playbook/) e dalle [schede originali](../playbook/README.md) in base alla funzione da verificare. Includi i casi `@manual` e le varianti applicabili. Non servono funzioni JavaScript.
 
 1. Verifica la [macchina abilitata](#macchine-del-progetto), la versione dell’eseguibile e il profilo isolato con sole caselle sintetiche. Apri **Qamille Mail** nella sessione Windows.
-2. Prepara i dati della scheda e controlla lo stato iniziale a schermo. Se il caso manca, scrivilo ora nel playbook e nella scheda con l’esito previsto dai requisiti.
-3. Segui il contesto e ogni azione con mouse e tastiera. Per [QVI-002 e QVI-003](../../qa/auat/playbook/visualizzazione-posta.feature) usa il rapporto HTML e le varianti di [Elenco e lettore](../playbook/visualizzazione-posta.md#elenco-e-lettore). Ripristina lo stato fra i casi.
+2. Per ogni caso, leggi il contesto e i passi `Dato`. Crea nell’app i dati di prova mancanti e verifica a schermo lo stato richiesto. Per esempio, se il caso richiede di modificare una bozza, prepara una bozza riconoscibile e ritrovala in «Bozze» prima di modificarla.
+3. Esegui i passi `Quando` con mouse e tastiera e verifica ogni `Allora` a schermo. Per [QVI-002 e QVI-003](../../qa/auat/playbook/visualizzazione-posta.feature) usa il rapporto HTML e le varianti di [Elenco e lettore](../playbook/visualizzazione-posta.md#elenco-e-lettore). Ripristina lo stato fra i casi indipendenti.
 4. Registra per ID i gesti, il risultato atteso, quello osservato e le schermate. Se manca un prerequisito, indica il blocco e il punto raggiunto. Conserva il verbale in `qa/auat/engine/runs/<data>-interactive/`. Tieni separati gli esiti delle prove su MCP, dei simulatori e dell’anteprima.
 
 ### Profilo Sample per P27
@@ -17,7 +17,7 @@ L’[agente AUAT](../../.claude/agents/auat.md) legge i Gherkin pertinenti e seg
 
 ## Automazione facoltativa
 
-Il [playbook Gherkin](../../qa/auat/playbook/) affianca le [schede operative](../playbook/README.md). Usa la [mappa UI](../../qa/auat/ui-map.md) per scegliere l'ambiente. Il motore 1.3.0, le definizioni e le prove sono nello stesso checkout.
+Il [playbook Gherkin](../../qa/auat/playbook/) affianca le [schede operative](../playbook/README.md). Usa la [mappa UI](../../qa/auat/ui-map.md) per scegliere l'ambiente. Il motore 1.3.1, le definizioni e le prove sono nello stesso checkout.
 
 ### Anteprima Sample
 
@@ -53,7 +53,7 @@ Le colonne degli eventi indicano il primo passo di ogni caso riuscito in cui com
 - Per i [215 controlli MCP](../../qa/auat/playbook/mcp.feature) usa i parametri e le verifiche di [mcp-playbook-native.mjs](../../desktop/tests/mcp-playbook-native.mjs) negli archivi Sample previsti. Un rifiuto richiede il codice atteso e lo stato invariato. Mantieni i controlli nativi e di rilascio del progetto.
 - Esegui `RIU-01` in [journeys](../../qa/auat/playbook/journeys.feature) tre volte. Usa un nuovo evento per ingresso, preserva lo stesso evento negli otto passi e intercetta i collegamenti. Solo sorgenti virtuali e consegne al simulatore. Per P-E5 e per il pilota Gmail reale serve un consenso esplicito separato. Non registrare segreti o dati personali.
 
-L’agente esegue le procedure `@manual` direttamente sul desktop. Per `@runner_nativo` conserva le condizioni e le verifiche di protocollo richieste. Se mancano strumenti o dati, segnala il requisito preciso. Per i nuovi casi conserva l’ID e aggiorna la scheda e lo scenario. Per gli errori del solo runner usa ID e codice in [judgments.json](../../qa/auat/judgments.json).
+L’agente esegue le procedure `@manual` direttamente sul desktop. Per `@runner_nativo` conserva le condizioni e le verifiche di protocollo richieste. Se non riesci a predisporre un prerequisito, registra il caso come bloccato e indica cosa manca. Se manca un caso pertinente, segnala la lacuna nel verbale e lascia invariato il playbook. Aggiungi nuovi Gherkin e aggiorna le schede solo su richiesta di estendere la copertura. Per gli errori del solo runner usa ID e codice in [judgments.json](../../qa/auat/judgments.json).
 
 ## Macchine del progetto
 

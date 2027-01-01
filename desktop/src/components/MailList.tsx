@@ -411,7 +411,6 @@ export default function MailList({
   useEffect(() => {
     setChecked([]);
     setSelecting(false);
-    anchor.current = null;
   }, [selectionScope, mode]);
   const stableItems = page.items.map((e) =>
     sectionLocks[e.id] && !e.pinned ? { ...e, section: sectionLocks[e.id] } : e,
@@ -439,15 +438,19 @@ export default function MailList({
   });
   function check(id: number) {
     setSelecting(true);
-    // With Shift, every row on screen from the one ticked last to this one; a row in a closed group is not on screen.
+    // With Shift, every row on screen from the one ticked last, if it still is, to this one; a row in a closed group is not on screen.
     const order = shownItems.map((item) => item.id);
-    const from = anchor.current === null ? -1 : order.indexOf(anchor.current);
+    const from = anchor.current !== null && selectedIds.has(anchor.current) ? order.indexOf(anchor.current) : -1;
     const to = order.indexOf(id);
     anchor.current = id;
     if (shiftHeld.current && from >= 0 && to >= 0) {
       const range = order.slice(Math.min(from, to), Math.max(from, to) + 1);
       setChecked((list) => [...new Set([...list, ...range])]);
     } else setChecked((list) => (list.includes(id) ? list.filter((value) => value !== id) : [...list, id]));
+  }
+  function endSelection() {
+    setSelecting(false);
+    setChecked([]);
   }
   // The native menu of a row (docs/aspetto-nativo.md, rule 33). The row takes the event, so neither
   // WebView2's menu nor the system menu opens on it.
@@ -543,6 +546,13 @@ export default function MailList({
       setChecked(items.map((item) => item.id));
       return;
     }
+    // Esc ends the selection from the list too, as from the bar. The box of a row goes with it: the focus moves over the list.
+    if (event.key === 'Escape' && selecting) {
+      event.preventDefault();
+      if (!(event.target instanceof Element && event.target.closest('[data-mail-open]'))) selectAll.current?.focus({ preventScroll: true });
+      endSelection();
+      return;
+    }
     if (!threads || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft')) return;
     const item = openingRow(event.target);
     if (!item?.replies?.length) return;
@@ -598,7 +608,7 @@ export default function MailList({
     ? checkedRows.length - shownItems.filter((item) => selectedIds.has(item.id)).length
     : 0;
   const lockedRows = checkedMessageIds.some((id) => busyIds.has(id));
-  const bulkEntries = rowMenuEntries(checkedRows.length ? checkedRows : items.slice(0, 1), view, lockedRows, t)
+  const bulkEntries = rowMenuEntries(checkedRows.length ? checkedRows : items.slice(0, 1), view, lockedRows, t, !!search.trim())
     .filter((entry): entry is RowMenuEntry & { value: string } => entry.value !== null && Object.hasOwn(BULK, entry.value))
     .filter((entry, _, all) => entry.value !== 'markAsUnseen' || !all.some((other) => other.value === 'markAsSeen'));
   return (
@@ -607,7 +617,7 @@ export default function MailList({
       aria-label={threads ? t('Elenco conversazioni', 'Thread list') : t('Elenco messaggi', 'Message list')}
       aria-busy={loading}
     >
-      <div className="list-heading">
+      <div className="list-heading" onKeyDown={listKey}>
         <div className="list-title">
           <Heading level={1} size="small" tabIndex={-1}>{search ? t('Risultati di ricerca', 'Search results') : folderLabel(view)}</Heading>{' '}
           <span className="muted" aria-live="polite">
@@ -693,11 +703,7 @@ export default function MailList({
               hiddenChecked > 0 && t(`${hiddenChecked} in gruppi chiusi`, `${hiddenChecked} in collapsed groups`),
             ].filter(Boolean).join(' · ')}
             clearLabel={t('Annulla selezione', 'Cancel selection')}
-            onClear={() => {
-              setSelecting(false);
-              setChecked([]);
-              anchor.current = null;
-            }}
+            onClear={endSelection}
             returnFocus={selectAll}
           >
             {bulkEntries.map((entry) => (

@@ -536,7 +536,7 @@ flowchart TD
       },
     ],
     variants: [
-      'Ogni clic su una casella spunta o toglie solo quella riga. Shift+clic prende le righe da quella spuntata per ultima a quella premuta. Ctrl+clic su una riga la spunta senza aprirla, e Ctrl+A nell’elenco le prende tutte.',
+      'Ogni clic su una casella spunta o toglie solo quella riga. Shift+clic prende le righe da quella spuntata per ultima a quella premuta. Ctrl+clic su una riga la spunta senza aprirla, Ctrl+A nell’elenco le prende tutte ed Esc chiude la selezione.',
       'La casella sopra l’elenco, «Seleziona i messaggi caricati», prende tutte le righe caricate, non l’intera cartella; in «Da fare» include anche quelle di un gruppo chiuso, e la barra dice quante sono. Controlla il totale prima di agire. In «Conversazioni» l’azione riguarda tutti i messaggi della riga presenti nella vista. La barra distingue righe ed email.',
       'Tasto destro su una riga spuntata: il menu agisce su tutte le righe selezionate (vedi [Menu del tasto destro](posta-menu-riga.md)).',
       'Cambiare cartella, account o ricerca svuota la selezione.',

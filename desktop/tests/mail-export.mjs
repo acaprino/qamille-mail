@@ -138,6 +138,19 @@ try {
   await expect(page.locator('.message-title')).toHaveText(reading);
   await rows.nth(2).locator('[data-mail-open]').press('Control+a');
   await expect(master).toBeChecked();
+  // With none ticked any more, Shift has no row to start from.
+  await master.press('Space');
+  await rows.nth(1).locator('[data-mail-open]').click({ modifiers: ['Shift'] });
+  await expect(rows.getByRole('checkbox', { checked: true })).toHaveCount(1);
+  // Esc ends the selection from a row's box and from the box over the list.
+  await checkboxes.nth(1).press('Escape');
+  await expect(checkboxes).toHaveCount(0);
+  await expect(master).toBeFocused();
+  await master.press('Control+a');
+  await expect(master).toBeChecked();
+  await master.press('Escape');
+  await expect(checkboxes).toHaveCount(0);
+  await expect(master).not.toBeChecked();
   await kinds.getByRole('button', { name: 'Notifications', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
   await select.click();

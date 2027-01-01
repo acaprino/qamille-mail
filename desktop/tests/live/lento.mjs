@@ -29,8 +29,9 @@ const within = async (what, seconds, check) => {
 };
 const shown = (app, subject) => async () => (await app.row(subject).count()) > 0;
 const refused = async (app) => {
-  const notice = app.button(/^Chiudi la notifica/);
-  if (await notice.count()) assert.fail(`on the screen: ${await notice.first().locator('xpath=../..').innerText({ timeout: 1000 }).catch(() => 'an error')}`);
+  // An action that can still be taken back stands in the same pile, with its «Annulla» and a close button: it is no refusal.
+  const notice = app.button(/^Chiudi la notifica/).locator('xpath=../..').filter({ hasNot: app.page.getByRole('button', { name: /^Annulla/ }) });
+  if (await notice.count()) assert.fail(`on the screen: ${await notice.first().innerText({ timeout: 1000 }).catch(() => 'an error')}`);
 };
 /** The click of a person on a Windows notification: Rust brings the window back, then tells the page what to open. */
 const clicked = async (app, payload) => {

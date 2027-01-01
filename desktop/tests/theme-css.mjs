@@ -22,13 +22,13 @@ test('Ashfall provides the surfaces, typography and shape, with one ocean blue a
   assert.deepEqual(preset.look.surfaces, sigrid.ASHFALL_THEME.look.surfaces);
   assert.deepEqual(preset.look.radii, sigrid.ASHFALL_THEME.look.radii);
   assert.equal(preset.font, 'system');
-  assert.equal(preset.iconPack, 'lucide');
+  assert.equal(preset.iconPack, 'fluent');
 });
 
-test('every Qamille icon name resolves in the Ashfall pack', async () => {
+test('every Qamille icon name resolves in the Fluent pack', async () => {
   const { ICON_MAP } = await import('../src/ui/icon-names.ts');
-  const { LUCIDE_ICONS } = await import('../vendor/sigrid/dist/icons-lucide.js');
-  for (const icon of Object.values(ICON_MAP)) assert.ok(Object.hasOwn(LUCIDE_ICONS.icons, icon), icon);
+  const { FLUENT_ICONS } = await import('../vendor/sigrid/dist/icons-fluent.js');
+  for (const icon of Object.values(ICON_MAP)) assert.ok(Object.hasOwn(FLUENT_ICONS.icons, icon), icon);
 });
 
 test('compatto.css is what scripts/theme-css.mjs writes now', () => {

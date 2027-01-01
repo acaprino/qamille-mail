@@ -1,12 +1,12 @@
 // Qamille's icon, drawn by Sigrid's `Icon` in the pack in context. The call sites keep asking for a size in pixels: it is
-// snapped to the nearest step Sigrid's scale has (12, 14, 16, 20, 28, 32, 36). The stroke is Sigrid's (`--icon-stroke`), so
-// `stroke` is accepted and ignored: every visible difference from the old drawing is accepted (the owner's ruling).
+// snapped to a size the pack has a drawing for (12, 16, 20, 28, 32; 36 takes the 32px drawing). 14px goes to 16: a drawing
+// made for 16px and shrunk to 14 puts its lines between two pixels. The weight is the pack's own, so `stroke` is accepted
+// and ignored: every visible difference from the old drawing is accepted (the owner's ruling).
 import { Icon as SigridIcon } from '@acaprino/sigrid/primitives';
 import { sigridIcon } from './icon-names';
 
 function sizeClass(size: number): string {
   if (size <= 13) return 'size-3';
-  if (size <= 14) return 'size-3.5';
   if (size <= 18) return 'size-4';
   if (size <= 22) return 'size-5';
   if (size <= 31) return 'size-7';

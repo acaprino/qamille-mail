@@ -1,6 +1,6 @@
 // Qamille's icon, drawn by Sigrid's `Icon` in the pack in context. The call sites keep asking for a size in pixels: it is
-// snapped to a size the pack has a drawing for (12, 16, 20, 28, 32; 36 takes the 32px drawing). 14px goes to 16: a drawing
-// made for 16px and shrunk to 14 puts its lines between two pixels. The weight is the pack's own, so `stroke` is accepted
+// snapped to a step of Sigrid's scale (12, 16, 20, 28, 32, 36). Omakase draws for 16, 20 and 24px, so 14px goes to 16: a
+// drawing made for 16px and shrunk to 14 puts its lines between two pixels. The weight is the pack's own, so `stroke` is accepted
 // and ignored: every visible difference from the old drawing is accepted (the owner's ruling).
 import { Icon as SigridIcon } from '@acaprino/sigrid/primitives';
 import { sigridIcon } from './icon-names';

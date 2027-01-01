@@ -16,7 +16,7 @@ export function createLookEngine({ extendTheme, themeSpec, presetTone }: Engine)
       spot: null,
       density,
       // The id of the pack `SigridRoot` gives to `IconProvider`.
-      iconPack: 'fluent',
+      iconPack: 'omakase',
       // The field edge must meet 3:1 on the raised surface even in dark mode.
       look: { controls: 'strong', room: ROOM[density], navMark: 'edge' },
     });

@@ -38,7 +38,7 @@ dirette su nessuna libreria che Sigrid porta (`desktop/tests/only-sigrid.mjs`, A
 - `src/theme/compatto.ts` estende il preset Ashfall di Sigrid con il blu oceano, densità compatta e bordi dei campi strong.
   `npm run theme:css` genera `compatto.css` per il primo fotogramma. `tests/theme-css.mjs` controlla la corrispondenza col motore.
 - `src/theme/look.ts` e `apply-look.ts` conservano le scelte di accento, tono e densità. Entrambe le finestre usano
-  `applyThemePreset`, il carattere di sistema e le icone Fluent. I colori aggiuntivi di Qamille derivano dai token di Sigrid.
+  `applyThemePreset`, il carattere di sistema e le icone Omakase. I colori aggiuntivi di Qamille derivano dai token di Sigrid.
 - `src/ui/LookSettings.tsx` compone Swatches, TonePresetChoice, DensityChoice e MotionChoice nelle impostazioni.
 - `src/theme/qamille-tokens.css` — i soli token di Qamille che nessun aspetto cambia (livelli `--z-*`, qualche misura, la carta di una stampa).
   Non ridefinisce nulla di ciò che Sigrid possiede: colori, raggi, scala del testo, densità.

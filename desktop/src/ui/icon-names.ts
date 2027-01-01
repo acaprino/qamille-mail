@@ -1,5 +1,5 @@
 // The icon names Qamille has always used, each on the meaning Sigrid draws (its `ICON_NAMES`). The drawing is Sigrid's, in
-// the pack in context (Fluent, chosen in `SigridRoot`); Qamille keeps no path of its own. A name that is not here draws `mail`, as the old
+// the pack in context (Omakase, chosen in `SigridRoot`); Qamille keeps no path of its own. A name that is not here draws `mail`, as the old
 // primitive did. `tsc` checks that every target is one of Sigrid's `IconName`s.
 import type { IconName } from '@acaprino/sigrid/primitives';
 
@@ -46,6 +46,8 @@ export const ICON_MAP = {
   pin: 'pin',
   clip: 'attach',
   refresh: 'refresh',
+  // Omakase has no drawing for reply, reply all or forward: Sigrid gives them its undo arrow, a double chevron and its
+  // redo arrow, the closest the set has.
   reply: 'reply',
   // Waiting for an answer: Sigrid's hourglass (pause read as a media control).
   waiting: 'waiting',

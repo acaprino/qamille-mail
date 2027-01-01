@@ -19,6 +19,8 @@ version the files hold is the release's notes on GitHub; the pull request into m
 - Messages with the same action share one notice with one **Undo**, such as “Archived: 4 messages”. The notices form
   a pile that opens when you point at it, and the draft you are writing stays usable.
 - The close button of a notice only hides it. **Ctrl+Z** still undoes the action until its time runs out.
+- The Windows notification of a message offers to copy its verification code also when the code has only letters or
+  symbols, such as the two-factor codes some providers send.
 
 **Look**
 

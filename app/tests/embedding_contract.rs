@@ -400,8 +400,65 @@ fn e1_the_name_and_the_state_of_the_model_are_not_part_of_the_contract() {
         assert_eq!(world.words_only().is_empty(), embeds, "{case}");
         assert_eq!(world.ask("bonifico ottobre").by_meaning().contains(&11), embeds, "{case}");
         assert_eq!(world.search.install_status().installed, embeds, "{case}");
+        let row = world.indexer.status().unwrap().remove(0);
+        assert_eq!(row.words_present, Some(2), "{case}");
+        assert_eq!(row.semantic_present, Some(if embeds { 2 } else { 0 }), "{case}");
         assert_eq!(*world.said.0.lock().unwrap(), [""; 0], "{case}");
     }
+}
+
+#[test]
+fn search_settings_count_saved_words_while_the_server_is_unavailable_and_after_it_returns() {
+    let service = fake("texts", 256, false);
+    *service.fail.lock().unwrap() = Some((codes::UNREACHABLE, "offline".into()));
+    let world = World::new(service.clone(), &[1], invoice_and_train(1));
+    world.run();
+    let status = || world.indexer.status().unwrap().remove(0);
+    let row = status();
+    assert_eq!(world.search.install_status().reason, Some(codes::UNREACHABLE));
+    assert_eq!((row.total, row.indexed_present), (Some(2), 0));
+    assert_eq!((row.words_present, row.semantic_present), (Some(2), Some(0)));
+
+    *service.fail.lock().unwrap() = None;
+    world.a_minute_later();
+    world.run();
+    let row = status();
+    assert_eq!((row.words_present, row.semantic_present), (Some(2), Some(2)));
+    assert_eq!(row.indexed_present, 2);
+    *service.fail.lock().unwrap() = Some((codes::UNAUTHORIZED, "private response".into()));
+    let model = world.search.install_status();
+    assert_eq!((model.installed, model.reason, model.error), (false, Some(codes::UNAUTHORIZED), None));
+    let row = status();
+    assert_eq!((row.words_present, row.semantic_present), (Some(2), Some(2)));
+}
+
+#[test]
+fn a_partial_message_may_have_words_or_have_been_skipped_entirely() {
+    let (service, compute) = Service::start("a-space", 256, ("", ""));
+    *service.broken.lock().unwrap() = Some(("/health", |_, answer| {
+        // A v1 server lists the model under embedding, before embedding_profile existed.
+        answer["embedding_profile"] = Value::Null;
+        answer["embedding"] = json!({"model": "any-model", "dimensions": 256});
+        answer["models"][0]["state"] = json!("missing");
+        answer["models"][0]["error"] = json!("HTTP status 503");
+    }));
+    let mail = invoice_and_train(1);
+    let world = World::new(compute, &[1], mail.clone());
+    let model = world.search.install_status();
+    assert_eq!((model.reason, model.error.as_deref()), (Some(codes::MODEL_MISSING), Some("HTTP status 503")));
+    world.search.index_lexical(&world.store(), &with_picture(&mail[0]), &AtomicBool::new(false)).unwrap();
+    world.change(|store| {
+        for id in [11, 12] {
+            let email = store.emails.by_id_mut(id).unwrap();
+            email.search_index.version = VERSION;
+            email.search_index.content_hash = email.remote_content_hash.clone();
+            email.search_index.partial = true;
+            email.search_index.semantic_pending = id == 11;
+        }
+    });
+    let row = world.indexer.status().unwrap().remove(0);
+    assert_eq!((row.progress.partial, row.indexed_present), (2, 0));
+    assert_eq!((row.words_present, row.semantic_present), (Some(1), Some(0)));
 }
 
 // --- E2 -------------------------------------------------------------------------------------------
@@ -587,6 +644,8 @@ fn a_profile_that_cannot_be_used_is_not_a_reason_to_ask_with_the_older_contract(
     let world = World::new(compute, &[1], invoice_and_train(1));
     world.run();
     assert_eq!(world.words_only(), [11, 12]);
+    let model = world.search.install_status();
+    assert_eq!((model.installed, model.reason), (false, Some(codes::INVALID_ANSWER)));
     assert_eq!(world.ask("bonifico").ids(), [11]);
     world.a_minute_later();
     world.run();

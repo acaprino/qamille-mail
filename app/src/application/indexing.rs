@@ -2,7 +2,7 @@
 //! store transactions; progress advances only after a durable index write.
 use super::{
     AppError, AppResult, ServiceContext, activity, events::AppEvent, indexing_ports::*,
-    ports::SearchGateway,
+    ports::{IndexedSources, SearchGateway},
 };
 use crate::domain::{
     activity::{ActivityKind, NewActivity, code},
@@ -166,20 +166,21 @@ impl MailIndexService {
             .filter(|account| !account.is_pec())
             .map(|account| AccountIndexStatus {
                 vectors: self.search.vector_coverage(account.id),
-                ..self.account_status(&store, account, self.words_only.load(Ordering::Relaxed))
+                ..self.account_status(&store, account, self.words_only.load(Ordering::Relaxed), self.search.indexed_sources(account.id))
             })
             .collect();
         // Mail that could not be read would count as an empty mailbox.
         store.emails.check()?;
         Ok(accounts)
     }
-    /// One account's status, from the store alone. `status()` and the
-    /// `IndexProgress` emission share it, so an announced percent can never
-    /// disagree with a polled one.
-    fn account_status(&self, store: &crate::model::Store, account: &Account, words_only: bool) -> AccountIndexStatus {
+    /// Completion is shared with the activity indicator. Only Settings asks the two
+    /// indexes which sources they hold, never the heartbeat after each batch.
+    fn account_status(&self, store: &Store, account: &Account, words_only: bool, sources: IndexedSources) -> AccountIndexStatus {
         let mut known = std::collections::HashSet::new();
         let mut finished = std::collections::HashSet::new();
         let mut partial = std::collections::HashSet::new();
+        let mut words = std::collections::HashSet::new();
+        let mut semantic = std::collections::HashSet::new();
         let mut apart = 0;
         let read = store.emails.glances(Some(account.id), |email| {
             if left_out(account, email) {
@@ -188,13 +189,17 @@ impl MailIndexService {
             }
             known.insert(email.identity());
             let words_only_yet = email.has(mark::INDEX_WORDS_ONLY);
-            if !email.has(mark::EVICTED)
-                && email.index_version == VERSION
-                // Without a server a document cannot be read: its message is done with the words it has.
-                && (!email.has(mark::INDEX_PARTIAL) || (words_only && words_only_yet))
-                && (words_only || !words_only_yet)
-                && email.has(mark::INDEX_CURRENT)
-            {
+            let current = !email.has(mark::EVICTED) && email.index_version == VERSION && email.has(mark::INDEX_CURRENT);
+            // A warning may mean a skipped attachment OR a completely unreadable message.
+            // Only a committed row can distinguish them.
+            if current && sources.words.as_ref().and_then(|rows| rows.get(&email.id)) == Some(&email.content) {
+                words.insert(email.identity());
+            }
+            if current && !words_only_yet && sources.semantic.as_ref().is_some_and(|ids| ids.contains(&email.id)) {
+                semantic.insert(email.identity());
+            }
+            // Going offline cannot turn a skipped attachment into a fully indexed message.
+            if current && !email.has(mark::INDEX_PARTIAL) && (words_only || !words_only_yet) {
                 finished.insert(email.identity());
             }
             if email.has(mark::INDEX_PARTIAL) || email.has(mark::EVICTED) {
@@ -237,6 +242,8 @@ impl MailIndexService {
             account: account.email.clone(),
             progress,
             indexed_present: finished.len(),
+            words_present: sources.words.map(|_| words.len()),
+            semantic_present: sources.semantic.map(|_| semantic.len()),
             total,
             percent,
             listed: known.len() + apart,
@@ -263,7 +270,7 @@ impl MailIndexService {
         let words_only = self.words_only.load(Ordering::Relaxed);
         let percent = store
             .account(account_id)
-            .and_then(|account| self.account_status(&store, account, words_only).percent);
+            .and_then(|account| self.account_status(&store, account, words_only, IndexedSources::default()).percent);
         let now = self.context.clock.now();
         // A pass that only met a pause of the server did no work.
         let waits = self.waits(account_id);

@@ -11,6 +11,7 @@ import { call, desktop, errorText } from '../lib/api';
 import { parseAppEvent } from '../lib/events';
 import { listedTotal } from '../lib/mail-sync';
 import { rowDate, shortDate } from '../lib/regional';
+import { indexCoverage, semanticStatus, type SearchModelStatus } from '../lib/server-functions';
 import { backendText, failureText, tr } from '../lib/i18n';
 import { useReactive } from '../lib/store';
 
@@ -18,8 +19,9 @@ type Status = {
   account_id: number;
   account: string;
   indexed_present: number;
+  words_present: number | null;
+  semantic_present: number | null;
   total: number | null;
-  percent: number | null;
   progress: {
     enabled: boolean;
     state: string;
@@ -46,13 +48,6 @@ type History = {
   last_error: string | null;
   stopped_for_space: number | null;
 };
-type ModelStatus = {
-  installed: boolean;
-  running: boolean;
-  done_bytes: number;
-  total_bytes: number;
-  error: string | null;
-};
 
 export type IndexingSettingsProps = { professional: boolean };
 
@@ -61,24 +56,17 @@ export default function IndexingSettings({ professional }: IndexingSettingsProps
     rows: [] as Status[],
     error: '',
     busy: false,
-    model: {
-      installed: false,
-      running: false,
-      done_bytes: 0,
-      total_bytes: 0,
-      error: null,
-    } as ModelStatus,
+    model: null as SearchModelStatus | null,
   }));
   const active = useRef(true);
   const generation = useRef(0);
   const refreshing = useRef(false);
   const again = useRef(false);
   const { model } = state;
+  const service = model && semanticStatus(model);
   const labels: Record<string, string> = {
     counting: tr('Calcolo del totale', 'Counting messages'),
-    needs_server: professional
-      ? tr('Ricerca per significato: serve un abbonamento attivo', 'Semantic search: an active subscription is needed')
-      : tr('Ricerca per significato: serve un server', 'Semantic search: a server is needed'),
+    needs_server: tr('Ricerca per parola', 'Word search'),
     waiting_model: tr('In attesa che il server sia pronto', 'Waiting for the server to be ready'),
     queued: tr('In coda', 'Queued'),
     scanning: tr('Indicizzazione in corso', 'Indexing'),
@@ -103,15 +91,17 @@ export default function IndexingSettings({ professional }: IndexingSettingsProps
     again.current = false;
     const request = ++generation.current;
     try {
-      const [status, ready] = await Promise.all([
-        call<Status[]>('indexing_status'),
-        call<ModelStatus>('search_model_status'),
-      ]);
+      // Local counts remain available even when the network request is slow or fails.
+      const readiness = call<SearchModelStatus>('search_model_status').catch(() => ({
+        installed: false, running: false, done_bytes: 0, total_bytes: 0, error: null, reason: null,
+      }));
+      const status = await call<Status[]>('indexing_status');
       if (active.current && request === generation.current) {
         state.rows = status;
-        state.model = ready;
         state.error = '';
       }
+      const ready = await readiness;
+      if (active.current && request === generation.current) state.model = ready;
     } catch (e) {
       if (active.current && request === generation.current) {
         state.rows = [];
@@ -237,32 +227,35 @@ export default function IndexingSettings({ professional }: IndexingSettingsProps
         <Column gap="xs">
           <Text as="p" variant="muted">
             {tr(
-              "Prima scansione di tutte le cartelle accessibili, poi nuove email aggiunte automaticamente in background. Puoi chiudere l'app: l'avanzamento viene salvato.",
-              'Scans all accessible folders, then adds new mail automatically in the background. Progress is saved when you close the app.',
+              "Qamille salva sul dispositivo due indici, uno per le parole e uno per il significato. Aggiunge le nuove email in background e salva l'avanzamento quando chiudi l'app.",
+              'Qamille keeps two indexes on this device, one for words and one for meaning. It adds new mail in the background and saves progress when you close the app.',
             )}
           </Text>
           <Text as="p" variant="muted">
             {tr(
-              'Include oggetto, metadati, testo, documenti leggibili e, se il server le sa leggere, immagini. Originali e allegati restano online, salvo la tua scelta di conservarli offline. File cifrati, formati non leggibili e contenuti oltre il budget vengono segnalati: una copertura parziale non viene presentata come completa.',
-              'Includes subjects, metadata, text, readable documents and, when the server can read them, images. Originals and attachments stay online unless you choose to keep them offline. Encrypted files, unreadable formats and content above the memory budget are reported: partial coverage is never shown as complete.',
+              'Ogni indice conta le email in cui puoi cercare anche solo una parte del contenuto. Per esempio, puoi trovare il testo di un’email anche se un allegato cifrato rimane illeggibile. Originali e allegati restano online, salvo la tua scelta di conservarli offline.',
+              'Each index counts messages with some searchable content. For example, you can find text in a message even if an encrypted attachment is unreadable. Originals and attachments stay online unless you choose to keep them offline.',
             )}
           </Text>
         </Column>
-        {state.rows.some((row) => row.progress.state !== 'needs_server') &&
+        {state.rows.length > 0 && model && service &&
           (model.installed ? (
-            <Note tone="success" title={tr('La ricerca per significato è attiva', 'Semantic search is on')} />
+            <Note tone="success" title={tr(service.it, service.en)} />
           ) : (
-            <Note
-              tone="warning"
-              announce={false}
-              title={tr('La ricerca per significato non è ancora attiva sul server', 'Semantic search is not on yet on the server')}
-            >
-              {tr('Intanto trovi le parole esatte. Quando il server è pronto Qamille continua da solo.', 'Exact words are found meanwhile. Qamille goes on by itself when the server is ready.')}
+            <Note tone={model.running || model.reason === 'compute_not_connected' ? 'info' : 'warning'} announce={false} title={tr(service.it, service.en)}>
+              {model.reason === 'model_missing' && model.error && <Text as="p">{failureText(model.error)}</Text>}
+              {model.reason === 'compute_not_connected' || model.reason === 'unauthorized'
+                ? (professional ? tr('Verifica l’accesso in Account Qamille.', 'Check your sign-in in Qamille account.') : tr('Verifica il collegamento in Calcolo.', 'Check your connection in Compute.'))
+                : tr('Puoi cercare per parola nei testi già indicizzati. Qamille riprende la ricerca per significato quando il servizio è pronto.', 'You can search indexed text by word. Qamille resumes semantic search when the service is ready.')}
             </Note>
           ))}
         {state.error && <Note tone="error" title={state.error} />}
         {state.rows.map((row) => {
           const folders = row.progress.folders;
+          const words = indexCoverage(row.words_present, row.total);
+          const meaning = indexCoverage(row.semantic_present, row.total);
+          const byWord = tr('Indice per parola', 'Word index');
+          const byMeaning = tr('Indice per significato', 'Semantic index');
           const retry =
             row.progress.partial > 0 ||
             row.progress.storage_limited ||
@@ -273,26 +266,20 @@ export default function IndexingSettings({ professional }: IndexingSettingsProps
               <Text as="p" variant="strong" role="status">
                 {labels[row.progress.state] ?? row.progress.state}
               </Text>
-              {row.percent !== null && row.percent !== undefined ? (
-                <Progress
-                  value={row.percent}
-                  showValue
-                  valueText={tr(
-                    `${row.percent}% · ${row.indexed_present} di ${row.total} email complete`,
-                    `${row.percent}% · ${row.indexed_present} of ${row.total} complete messages`,
-                  )}
-                  aria-label={tr('Percentuale di indicizzazione', 'Indexing percentage')}
-                />
-              ) : (
-                <Column gap="xs">
-                  <Progress value={null} aria-label={tr('Censimento email', 'Counting messages')} />
-                  <Text as="p" variant="muted">
-                    {tr('Calcolo del totale univoco delle email…', 'Counting unique messages…')}
-                  </Text>
-                </Column>
+              <Column gap="xs">
+                <Text as="p">{byWord} · {tr(words.it, words.en)}</Text>
+                {words.percent !== null && <Progress value={words.percent} aria-label={byWord} />}
+                <Text as="p">{byMeaning} · {tr(meaning.it, meaning.en)}</Text>
+                {meaning.percent !== null && model?.installed && row.progress.state !== 'model_mismatch' && (
+                  <Progress value={meaning.percent} aria-label={byMeaning} />
+                )}
+              </Column>
+              {row.total == null && (
+                <Text as="p" variant="muted">{tr('Calcolo del totale univoco delle email…', 'Counting unique messages…')}</Text>
               )}
               <Text as="p" variant="muted">
-                {row.indexed_present} {tr('email indicizzate completamente', 'fully indexed messages')} ·{' '}
+                {model?.installed && row.progress.state !== 'model_mismatch' &&
+                  `${row.indexed_present} ${tr('email indicizzate completamente', 'fully indexed messages')} · `}
                 {row.progress.partial} {tr('email con contenuti incompleti', 'messages with incomplete content')}
                 {folders.length > 0 &&
                   ` · ${folders.filter((folder) => folder.complete).length} / ${folders.length} ${tr('cartelle controllate nel passaggio corrente', 'folders checked in this pass')}`}
@@ -301,8 +288,7 @@ export default function IndexingSettings({ professional }: IndexingSettingsProps
                 <>
                   <Text as="p" variant="muted" data-testid="history-coverage">
                     {tr('In elenco', 'Listed')}: {row.listed ?? 0}
-                    {row.history.total ? ` ${tr('di', 'of')} ${listedTotal(row.listed ?? 0, row.history)}` : ''} ·{' '}
-                    {tr('Indicizzati per contenuto', 'Indexed by content')}: {row.indexed_present}
+                    {row.history.total ? ` ${tr('di', 'of')} ${listedTotal(row.listed ?? 0, row.history)}` : ''}
                   </Text>
                   <Text as="p" variant="muted">
                     {historyState(row.history)}

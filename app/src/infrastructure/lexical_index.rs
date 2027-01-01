@@ -313,6 +313,14 @@ pub struct Reader {
     db: Connection,
     file: PathBuf,
 }
+/// Settings distinguishes a new account with no database from an index awaiting repair.
+pub(super) fn indexed_contents(root: &Path, account: u32) -> Option<HashMap<u64, u64>> {
+    match Reader::open(root, account).ok()? {
+        Some(reader) => reader.contents().ok(),
+        None if !path(root, account).try_exists().ok()? && !recovering(root, account).ok()? => Some(HashMap::new()),
+        None => None,
+    }
+}
 /// A text as FTS5 looks for it: its words one after the other. A NUL would end the query: here it parts two words,
 /// as it does in the indexed texts.
 fn phrase(text: &str) -> String {

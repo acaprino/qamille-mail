@@ -295,6 +295,11 @@ pub struct AccountIndexStatus {
     pub account: String,
     pub progress: IndexProgress,
     pub indexed_present: usize,
+    /// Messages with the current text in the word index, including readable parts of partial mail.
+    /// Neither this nor the saved semantic coverage depends on the server answering now.
+    pub words_present: Option<usize>,
+    /// Messages with current vectors in the confirmed space, within the same scope as `total`.
+    pub semantic_present: Option<usize>,
     pub total: Option<u64>,
     pub percent: Option<u8>,
     /// Messages of the account in the list (W3.3).

@@ -403,7 +403,7 @@ export default function MailList({
   const [mode, setMode] = useState('all');
   const [checked, setChecked] = useState<number[]>([]);
   const [selecting, setSelecting] = useState(false);
-  const selectButton = useRef<HTMLButtonElement>(null);
+  const selectAll = useRef<HTMLInputElement>(null);
   // The row ticked last, where a Shift+click starts from, and whether the click being handled held Shift: a
   // checkbox tells only its new state, so the list reads the key from the click on its way down.
   const anchor = useRef<number | null>(null);
@@ -535,7 +535,7 @@ export default function MailList({
     if (row) return items.find((entry) => entry.id === Number(row.dataset.rowId));
   }
   function listKey(event: KeyboardEvent) {
-    // Ctrl+A ticks every loaded row, as «Seleziona i messaggi caricati» does.
+    // Ctrl+A ticks every loaded row, as the box over the list does.
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'a') {
       event.preventDefault();
       if (outputBusy || !items.length) return;
@@ -630,20 +630,19 @@ export default function MailList({
           </span>
         </div>{' '}
         <Cluster gap="xs" justify="end" wrap={false}>
-          <Button
-            ref={selectButton}
-            variant="icon"
-            tip={t('Seleziona messaggi', 'Select messages')}
-            aria-label={t('Seleziona messaggi', 'Select messages')}
-            aria-pressed={selecting}
-            disabled={outputBusy || (!selecting && !items.length)}
-            onClick={() => {
-              setSelecting(!selecting);
-              setChecked([]);
+          {/* Always in sight: one press ticks every loaded row and brings the bar of their actions. */}
+          <Checkbox
+            ref={selectAll}
+            animated
+            aria-label={t('Seleziona i messaggi caricati', 'Select loaded messages')}
+            checked={allChecked}
+            indeterminate={checkedItems.length > 0 && !allChecked}
+            disabled={!items.length || outputBusy}
+            onChange={() => {
+              setSelecting(true);
+              setChecked(allChecked ? [] : items.map((e) => e.id));
             }}
-          >
-            <Icon name="check" size={16} />
-          </Button>
+          />
           <ToggleGroup
             value={threads ? 'threads' : 'emails'}
             onValueChange={(value) => setThreads(value === 'threads')}
@@ -699,7 +698,7 @@ export default function MailList({
               setChecked([]);
               anchor.current = null;
             }}
-            returnFocus={selectButton}
+            returnFocus={selectAll}
           >
             {bulkEntries.map((entry) => (
               <ToolbarButton
@@ -723,15 +722,6 @@ export default function MailList({
               onClick={() => exportEmails([...checkedMessageIds])}
             />
           </SelectionToolbar>
-          <Checkbox
-            animated
-            checked={allChecked}
-            indeterminate={checkedItems.length > 0 && !allChecked}
-            disabled={!items.length || outputBusy}
-            onChange={() => setChecked(allChecked ? [] : items.map((e) => e.id))}
-          >
-            {t('Seleziona i messaggi caricati', 'Select loaded messages')}
-          </Checkbox>
         </Column>
       )}
       {/* Only a different result set starts at the top. Refresh, pagination and invalid queries keep the scroll. */}

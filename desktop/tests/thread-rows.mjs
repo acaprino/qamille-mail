@@ -404,7 +404,8 @@ try {
   console.log('PASS A right-click on a row opens the native menu; Archive archives that conversation without opening it');
 
   // Two ticked rows: the menu is for both of them, with the group actions only.
-  await page.getByRole('button', { name: 'Select messages', exact: true }).click();
+  // Two presses on the box over the list: every row ticked, then none, with the boxes left on the rows.
+  for (let press = 0; press < 2; press += 1) await page.getByRole('checkbox', { name: 'Select loaded messages' }).press('Space');
   const ticks = page.locator('.mail-row').getByRole('checkbox');
   await ticks.nth(0).press('Space');
   await ticks.nth(1).press('Space');

@@ -99,14 +99,16 @@ try {
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
   const rows = page.locator('.mail-row');
   const checkboxes = rows.getByRole('checkbox');
-  const select = page.getByRole('button', { name: 'Select messages', exact: true });
+  const master = page.getByRole('checkbox', { name: 'Select loaded messages' });
+  // Two presses on the box over the list: every loaded row ticked, then none, with the boxes left on the rows.
+  const select = { click: async () => { for (let press = 0; press < 2; press += 1) await master.press('Space'); } };
   // The filter over the inbox: all the mail, or one kind of it.
   const kinds = page.getByRole('group', { name: 'Kind of mail' });
   await expect(checkboxes).toHaveCount(0);
   await expect(rows.first().locator('[data-slot=avatar]')).toBeVisible();
   const reading = await page.locator('.message-title').innerText();
   await rows.first().locator('[data-mail-open]').click({ modifiers: ['Control'] });
-  await expect(select).toHaveAttribute('aria-pressed', 'true');
+  await expect(master).toHaveAttribute('aria-checked', 'mixed');
   await expect(checkboxes.first()).toBeChecked();
   await checkboxes.nth(1).press('Space');
   await expect(page.locator('.message-title')).toHaveText(reading);
@@ -120,7 +122,6 @@ try {
   await page.getByRole('button', { name: 'Print selected' }).click();
   await expect(page.locator('.print-message')).toHaveCount(2);
   await page.getByRole('button', { name: 'Close print preview' }).click();
-  const master = page.getByRole('checkbox', { name: 'Select loaded messages' });
   await expect(master).toHaveAttribute('aria-checked', 'mixed');
   await master.press('Space');
   await expect(master).toBeChecked();

@@ -454,7 +454,7 @@ const steps = [
     }
   }],
   ['Due messaggi scelti si archiviano insieme', async (app) => {
-    await app.button('Seleziona messaggi').click();
+    for (let press = 0; press < 2; press += 1) await app.page.getByRole('checkbox', { name: 'Seleziona i messaggi caricati' }).press('Space');
     for (const subject of ['Insieme uno', 'Insieme due']) await app.row(subject).locator('[data-scope="checkbox"][data-part="root"]').click();
     await app.page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).getByRole('button', { name: 'Archivia', exact: true }).click();
     await gone(app, 'Insieme uno');
@@ -484,12 +484,11 @@ const steps = [
   }],
   ['«Seleziona i messaggi caricati», «Stampa selezionati» e «Scarica .mbox»', async (app) => {
     const ids = await fresh(app, ['In stampa uno', 'In stampa due']);
-    await app.button('Seleziona messaggi').click();
     const bar = app.page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' });
-    const all = list(app).locator('[data-scope="checkbox"][data-part="root"]').filter({ hasText: 'Seleziona i messaggi caricati' });
-    await all.click();
+    const all = app.page.getByRole('checkbox', { name: 'Seleziona i messaggi caricati' });
+    await all.press('Space');
     await bar.getByText(`${await rowsOf(app).count()} selezionati`).waitFor();
-    await all.click();
+    await all.press('Space');
     await bar.getByText('0 selezionati', { exact: true }).waitFor();
     await pick(app, ['In stampa uno', 'In stampa due']);
     await app.button('Stampa selezionati', bar).click();

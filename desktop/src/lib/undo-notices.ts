@@ -78,9 +78,9 @@ export function hasOpenUndoWindow(actions: UndoAction[], now: number): boolean {
  */
 export type UndoNotice = { key: string; id: string; actions: UndoAction[]; deadline: number };
 
-/** The subjects of the messages a notice stands for, newest first: none when it speaks of one, whose subject it says itself. */
-export function noticeSubjects(actions: UndoAction[]): string[] {
-  return actions.length > 1 ? actions.map((action) => action.subject.trim()).reverse() : [];
+/** The actions a notice lists when it is opened, newest first: none when it speaks of one, whose subject it says itself. */
+export function listedActions(actions: UndoAction[]): UndoAction[] {
+  return actions.length > 1 ? [...actions].reverse() : [];
 }
 
 /**

@@ -1,7 +1,7 @@
 import { tr } from './i18n';
 import type { UndoAction } from './types';
 import { mailActionLabels } from './undo-labels';
-import { mayHaveLeft, noticeSubjects } from './undo-notices';
+import { listedActions, mayHaveLeft } from './undo-notices';
 
 export function undoLabel(action: UndoAction): string {
   const op = action.operation;
@@ -23,9 +23,9 @@ export function noticeText(actions: UndoAction[]): string {
   return `${undoLabel(action)}: ${subject.length > SUBJECT_MAX ? `${subject.slice(0, SUBJECT_MAX - 1).join('').trimEnd()}…` : subject.join('')}`;
 }
 
-/** What a notice of several messages lists when it is opened: their subjects, newest first. */
-export function noticeDetails(actions: UndoAction[]): string[] {
-  return noticeSubjects(actions).map((subject) => subject || tr('Messaggio senza oggetto', 'Untitled message'));
+/** What a notice of several messages lists when it is opened: each action with its subject, newest first. */
+export function noticeDetails(actions: UndoAction[]): { action: UndoAction; text: string }[] {
+  return listedActions(actions).map((action) => ({ action, text: action.subject.trim() || tr('Messaggio senza oggetto', 'Untitled message') }));
 }
 
 /** The title of an action that did not go through. */

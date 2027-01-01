@@ -52,7 +52,12 @@ export default function Notices({ actions, undo }: NoticesProps) {
       undo={notices.map((notice) => ({
         id: notice.id,
         text: noticeText(notice.actions),
-        details: noticeDetails(notice.actions),
+        // A line takes back its own message alone, while its window is open: the notice stays for the others.
+        details: noticeDetails(notice.actions).map(({ action, text }) => ({
+          id: String(action.id),
+          text,
+          onUndo: () => void (canUndo(action, Date.now()) && undo([action])),
+        })),
         deadline: notice.deadline,
         onUndo: () => void takeBack(notice),
         // Closing a notice takes nothing back and hurries nothing: Ctrl+Z still works until the window closes.

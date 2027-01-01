@@ -3,6 +3,28 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.15
+
+**Selecting and undoing**
+
+- A box over the message list selects every loaded message. It works the same in the inbox, in labels, in folders and
+  in search results. **Shift+click** selects a range of rows, **Ctrl+A** in the list selects the loaded messages and
+  **Esc** ends the selection.
+- Archive, complete or move many messages to the bin and **Undo** or **Ctrl+Z** brings all of them back together.
+  Before, **Ctrl+Z** brought back one message at a time.
+- If an action on several messages is refused, none of them changes and **Retry** repeats it for all of them.
+
+**Notices**
+
+- Messages with the same action share one notice with one **Undo**, such as “Archived: 4 messages”. The notices form
+  a pile that opens when you point at it, and the draft you are writing stays usable.
+- The close button of a notice only hides it. **Ctrl+Z** still undoes the action until its time runs out.
+
+**Look**
+
+- Icons are sharper on screens at 100% scaling. They come from the Omakase set, which has a drawing made for each size.
+  In this set Reply and Forward use the same arrows as Undo and Redo.
+
 ## 0.0.14
 
 **Before you update**

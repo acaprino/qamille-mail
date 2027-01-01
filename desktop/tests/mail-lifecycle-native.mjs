@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchNative, root } from './support/native-app.mjs';
+import { undoButton } from './support/undo.mjs';
 
 const store = JSON.parse(await fs.readFile(path.join(root, 'desktop/src/lib/sample.json'), 'utf8'));
 assert.ok(store.accounts.length && store.accounts.every((a) => a.kind === 'Sample' && !a.smtp_host && !a.imap_host));
@@ -56,7 +57,7 @@ try {
   await expect(editor).toContainText(body);
 
   await send();
-  const undo = page.getByRole('button', { name: /^Undo: .*QA · Proposta ricevuta/ });
+  const undo = undoButton(page, 'QA · Proposta ricevuta');
   await undo.click({ timeout: 3500 });
   await expect(files).toHaveText(filename);
   await expect(editor).toContainText(body);

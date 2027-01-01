@@ -1,6 +1,7 @@
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { undoButton, undoNotices } from './support/undo.mjs';
 
 const fixture = JSON.parse(
   await fs.readFile(new URL('../src/lib/sample.json', import.meta.url), 'utf8'),
@@ -160,12 +161,10 @@ try {
   await checkboxes.first().press('Space');
   await checkboxes.nth(1).press('Space');
   await bar.getByRole('button', { name: 'Archive', exact: true }).click();
-  const recent = page.getByRole('region', { name: 'Recent email actions' });
-  const buttons = recent.getByRole('button', { name: /^Undo:/ });
-  await expect(buttons).toHaveCount(1);
-  await expect(buttons).toHaveAccessibleName('Undo: Archived — 2 messages');
-  await expect(recent.getByText(/queued locally/)).toHaveCount(0);
-  await buttons.click({ timeout: 1500 });
+  const recent = undoNotices(page);
+  await expect(recent).toHaveCount(1);
+  await expect(recent.getByText('Archived: 2 messages', { exact: true })).toBeVisible();
+  await undoButton(page).click({ timeout: 1500 });
   // A message left behind would keep a notice of its own until its time ran out.
   await expect(recent).toHaveCount(0, { timeout: 1500 });
   assert.deepEqual(errors, []);

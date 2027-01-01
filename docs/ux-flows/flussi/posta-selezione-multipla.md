@@ -105,7 +105,7 @@ await finish(page, false, 300);
 
 ### 3. Preme «Archivia» nella barra
 
-La selezione torna a zero. In basso c’è un solo avviso «Archiviato» che dice «2 messaggi», con un «Annulla» per entrambi.
+La selezione torna a zero. In basso c’è un solo avviso, «Archiviato: 2 messaggi», con un «Annulla» per entrambi.
 
 _Immagine da aggiornare alla prossima acquisizione._
 
@@ -114,8 +114,8 @@ Per un agente
 ```js
 await (async (page) => {
           await page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).getByRole('button', { name: 'Archivia' }).click();
-          const stack = page.getByRole('region', { name: 'Azioni recenti sulle email' });
-          await stack.getByRole('button', { name: /^Annulla: Archiviato — 2 messaggi$/ }).click({ trial: true, timeout: 1500 });
+          const stack = page.locator('[data-toast-id^="undo:"]:not([inert])');
+          await stack.filter({ hasText: 'Archiviato: 2 messaggi' }).getByRole('button', { name: 'Annulla', exact: true }).click({ trial: true, timeout: 1500 });
         })(page);
 await finish(page, false, 300);
 ```
@@ -128,8 +128,8 @@ Per un agente
 
 ```js
 await (async (page) => {
-          const stack = page.getByRole('region', { name: 'Azioni recenti sulle email' });
-          await stack.getByRole('button', { name: /^Annulla:/ }).click({ timeout: 1500 });
+          const stack = page.locator('[data-toast-id^="undo:"]:not([inert])');
+          await stack.getByRole('button', { name: 'Annulla', exact: true }).click({ timeout: 1500 });
           await row(page, 'Design review moved').waitFor();
           await row(page, 'Dinner on Saturday').waitFor();
           await stack.waitFor({ state: 'hidden' });

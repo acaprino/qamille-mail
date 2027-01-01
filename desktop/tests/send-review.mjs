@@ -3,6 +3,7 @@
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { settled } from './support/composer.mjs';
+import { undoButton } from './support/undo.mjs';
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--force-prefers-reduced-motion'] });
 const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 900 } });
@@ -16,7 +17,7 @@ const text = composer.getByRole('textbox', { name: 'Message body' });
 const send = composer.getByRole('button', { name: 'Send', exact: true });
 const question = page.getByRole('dialog', { name: 'Check your message?' });
 const inQuestion = (name) => question.getByRole('button', { name, exact: true });
-const undo = page.getByRole('button', { name: /^Undo: / });
+const undo = undoButton(page);
 const front = page.locator('[role="tabpanel"]:not([hidden]) [contenteditable="true"]');
 /** Sends the draft in front and holds the core's answer until `answer`: the person goes on with another one meanwhile. */
 async function sendHeld() {

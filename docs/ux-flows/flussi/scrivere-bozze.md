@@ -186,7 +186,7 @@ Per un agente
 ```js
 await (async (page) => {
           await composer(page).getByRole('button', { name: 'Elimina bozza' }).click();
-          await page.getByRole('button', { name: /^Annulla: .*Ordine del giorno/ }).waitFor();
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').filter({ hasText: 'Ordine del giorno' }).getByRole('button', { name: 'Annulla', exact: true }).waitFor();
           await page.getByRole('list', { name: 'Bozze' }).getByRole('button', { name: /Ordine del giorno/ }).waitFor({ state: 'hidden' });
           await page.getByRole('tab', { name: /Ordine del giorno/ }).waitFor({ state: 'hidden' });
           await page.getByRole('tab', { name: /Preventivo/ }).waitFor();

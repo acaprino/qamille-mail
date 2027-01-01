@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { IDS, MARIA, ME, SUBJECT, withConversation } from './support/conversation-fixture.mjs';
+import { undoNotices } from './support/undo.mjs';
 
 const port = 28174;
 const url = `http://127.0.0.1:${port}`;
@@ -396,9 +397,11 @@ try {
   assert.ok(Math.abs(shown[0].y - (pointer.y + pointer.height / 2)) <= 1, `under the pointer (y ${shown[0].y})`);
   assert.equal(
     (await page.evaluate(() => window.__previewCalls)).filter((name) => name === 'queue_mail_action').length,
-    4,
-    'Archive takes the messages of the conversation the Inbox holds, not the Sent reply',
+    1,
+    'Archive is one command for the whole conversation',
   );
+  // The messages the Inbox holds, not the Sent reply.
+  await expect(undoNotices(page)).toContainText('4 messages');
   assert.equal(await page.locator('.message-title').innerText(), onShow, 'the reader keeps the message it showed');
   assert.ok(!(await page.evaluate(() => window.__previewCalls)).includes('read_mail'), 'the row was not opened');
   console.log('PASS A right-click on a row opens the native menu; Archive archives that conversation without opening it');

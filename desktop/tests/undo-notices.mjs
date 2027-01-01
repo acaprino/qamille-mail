@@ -7,23 +7,9 @@ import {
   isRetryNotice,
   latestUndo,
   mayHaveLeft,
-  queueSelection,
   retrySeconds,
   undoNotices,
 } from '../src/lib/undo-notices.ts';
-
-test('partial local queue failure retries only the failed message and the unattempted tail', async () => {
-  const attempted = [];
-  const failed = await queueSelection([7, 9, 11], async (id) => {
-    attempted.push(id);
-    if (id === 9) throw new Error('refused');
-  });
-  assert.equal(failed.accepted, 1);
-  assert.deepEqual(failed.remaining, [9, 11]);
-  assert.equal(failed.error.message, 'refused');
-  assert.equal(await queueSelection(failed.remaining, async (id) => attempted.push(id)), null);
-  assert.deepEqual(attempted, [7, 9, 9, 11]);
-});
 
 const action = (id, overrides = {}) => ({
   id,
@@ -226,29 +212,34 @@ test('a closed notice does not come back, and the next action has a new one', ()
   assert.deepEqual(undoNotices([kind(1, 'archive')], 0, closed).map((notice) => notice.key), ['mail:archive']);
 });
 
-/** What one press of Ctrl+Z takes back. `batches` are the ids each command on several messages queued. */
-const takenBack = (actions, batches, now = 0) => ids(latestUndo(actions, now, batches));
+/** What one command queues: an action for each message, all at one moment. */
+const command = (moment, ...messages) =>
+  messages.map((id) => action(id, { created_at_ms: moment, expires_at_ms: moment + 5000 }));
+/** What one press of Ctrl+Z takes back. */
+const takenBack = (actions, now = 100) => ids(latestUndo(actions, now));
 
 test('Ctrl+Z takes back every message of the last command', () => {
-  assert.deepEqual(takenBack([action(1), action(2), action(3), action(4)], [[2, 3, 4]]), [2, 3, 4]);
+  assert.deepEqual(takenBack([...command(10, 1), ...command(20, 2, 3, 4)]), [2, 3, 4]);
   // Two in a row: the second first, and the first is whole for the next press.
-  assert.deepEqual(takenBack([action(1), action(2), action(3), action(4)], [[1, 2], [3, 4]]), [3, 4]);
-  assert.deepEqual(takenBack([action(1), action(2)], [[1, 2], [3, 4]]), [1, 2]);
+  assert.deepEqual(takenBack([...command(10, 1, 2), ...command(20, 3, 4)]), [3, 4]);
+  assert.deepEqual(takenBack(command(10, 1, 2)), [1, 2]);
 });
 
 test('Ctrl+Z takes back separate commands one at a time, although one notice holds them', () => {
-  const actions = [action(1), action(2), action(3)];
+  const actions = [...command(10, 1, 2), ...command(20, 3)];
   assert.deepEqual(groups(actions), [['mail:markAsDone', [1, 2, 3]]]);
-  assert.deepEqual(takenBack(actions, []), [3]);
-  assert.deepEqual(takenBack(actions, [[1, 2]]), [3]);
-  assert.deepEqual(takenBack([...actions, send(4)], [[1, 2, 3]]), [4]);
+  assert.deepEqual(takenBack(actions), [3]);
+  const sent = send(4, { created_at_ms: 30, expires_at_ms: 5030 });
+  assert.deepEqual(takenBack([...actions, sent]), [4]);
 });
 
 test('Ctrl+Z asks only for the messages that can still be taken back', () => {
-  const early = action(1, { expires_at_ms: 2000 });
-  assert.deepEqual(takenBack([early, action(2), action(3)], [[1, 2, 3]], 1999), [1, 2, 3]);
-  assert.deepEqual(takenBack([early, action(2), action(3)], [[1, 2, 3]], 2000), [2, 3]);
-  assert.deepEqual(takenBack([action(1), action(2), action(3, { status: 'committing' })], [[1, 2, 3]]), [1, 2]);
-  assert.deepEqual(takenBack([action(1), action(2)], [[1, 2]], 5000), []);
-  assert.deepEqual(takenBack([], [[1, 2]]), []);
+  const [first, second, third] = command(10, 1, 2, 3);
+  assert.deepEqual(takenBack([first, second, { ...third, status: 'committing' }]), [1, 2]);
+  // The window of the newest command is over, that of an older one is not: the time to undo was made shorter.
+  const older = command(5, 9).map((one) => ({ ...one, expires_at_ms: 30_000 }));
+  assert.deepEqual(takenBack([...older, first, second, third], 5009), [1, 2, 3]);
+  assert.deepEqual(takenBack([...older, first, second, third], 5010), [9]);
+  assert.deepEqual(takenBack([first, second, third], 5010), []);
+  assert.deepEqual(takenBack([]), []);
 });

@@ -1646,6 +1646,72 @@ fn undo_one_action_preserves_other_pending_actions_and_external_edits() {
     ));
 }
 
+/// A clock that runs, as on a real computer: read twice, it gives two moments.
+struct RunningClock(AtomicU64);
+impl Clock for RunningClock {
+    fn now(&self) -> i64 {
+        self.now_ms() / 1000
+    }
+    fn now_ms(&self) -> i64 {
+        self.0.fetch_add(1, Ordering::SeqCst) as i64
+    }
+}
+fn email_ids(context: &ServiceContext, count: usize) -> Vec<u64> {
+    context.read().unwrap().emails.iter().take(count).map(|email| email.id).collect()
+}
+/// The messages the actions are about.
+fn targets(actions: &[UndoAction]) -> Vec<u64> {
+    let target = |action: &UndoAction| match action.operation {
+        UndoOperation::Mail { email_id, .. } => Some(email_id),
+        _ => None,
+    };
+    actions.iter().filter_map(target).collect()
+}
+
+#[test]
+fn a_command_on_many_messages_has_one_undo_window() {
+    let context = context_with_clock(fixture(), Arc::new(TestMail::default()), Arc::new(RunningClock(AtomicU64::new(2_000_000_000_000))));
+    let undo = UndoService::new(context.clone(), MailService::new(context.clone()), DraftService::new(context.clone()));
+    let ids = email_ids(&context, 5);
+    let queued = undo.queue_together(&ids, "archive".into(), None).unwrap();
+    assert_eq!(targets(&queued), ids);
+    let window = (queued[0].created_at_ms, queued[0].created_at_ms + 5000);
+    assert!(queued.iter().all(|action| (action.created_at_ms, action.expires_at_ms) == window), "{queued:?}");
+    assert_eq!(context.read().unwrap().undo_actions, queued);
+
+    let all: Vec<u64> = queued.iter().map(|action| action.id).collect();
+    assert_eq!(undo.undo_together(&all).unwrap(), queued);
+    assert!(context.read().unwrap().undo_actions.is_empty());
+}
+
+#[test]
+fn a_message_that_is_gone_keeps_no_other_out_of_the_queue() {
+    let (context, _, _, undo, _) = undo_fixture();
+    let ids = email_ids(&context, 2);
+    let gone = 999_999;
+    let queued = undo.queue_together(&[ids[0], gone, ids[1]], "archive".into(), None).unwrap();
+    assert_eq!(targets(&queued), ids);
+
+    // What no message can take is an error, and the queue stays as it was.
+    assert!(undo.queue_together(&[gone], "archive".into(), None).is_err());
+    assert!(undo.queue_together(&ids, "moveToFolder".into(), None).is_err());
+    assert_eq!(context.read().unwrap().undo_actions, queued);
+}
+
+#[test]
+fn an_action_whose_time_is_over_does_not_keep_the_others_from_coming_back() {
+    let (context, _, clock, undo, _) = undo_fixture();
+    let ids = email_ids(&context, 3);
+    let early = undo.queue_mail(ids[0], "archive".into(), None).unwrap();
+    clock.advance(3000);
+    let late = undo.queue_together(&ids[1..], "archive".into(), None).unwrap();
+    clock.advance(2000);
+    let all: Vec<u64> = context.read().unwrap().undo_actions.iter().map(|action| action.id).collect();
+    assert_eq!(undo.undo_together(&all).unwrap(), late);
+    assert_eq!(context.read().unwrap().undo_actions, [early]);
+    assert!(undo.undo_together(&all).is_err());
+}
+
 #[test]
 fn consecutive_moves_wait_for_all_timers_then_move_to_the_final_folder() {
     let (context, gateway, clock, undo, workers) = undo_fixture();
@@ -2012,7 +2078,7 @@ fn discard_and_schedule_are_undoable_and_pending_drafts_do_not_send_early() {
 // --- Deadline-driven commits dispatched per account (Task 3.2) --------------
 
 use qamille::application::account_worker::{CommitOutcome, WorkerRegistry};
-use qamille::domain::undo::{UndoOperation, UndoStatus};
+use qamille::domain::undo::{UndoAction, UndoOperation, UndoStatus};
 use std::time::{Duration, Instant};
 
 fn wait_until(mut probe: impl FnMut() -> bool) -> bool {

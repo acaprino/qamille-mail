@@ -82,22 +82,20 @@ export async function silently(app, run) {
 }
 /**
  * Answers a command of the program in its place, where the real one opens a window nobody could close, or to make it
- * fail (`error`; only for the message `id`, if given). `run` gets a function that gives back what was asked.
+ * fail (`error`). `run` gets a function that gives back what was asked.
  */
-export async function answering(app, command, answer, run, { error = false, id } = {}) {
-  await app.page.evaluate(([command, answer, error, id]) => {
+export async function answering(app, command, answer, run, { error = false } = {}) {
+  await app.page.evaluate(([command, answer, error]) => {
     const real = window.fetch;
     const asked = [];
     window.liveAnswer = { asked, end: () => { window.fetch = real; } };
     // Tauri's own way for an `invoke`: a request to ipc.localhost.
     window.fetch = (url, options) => {
       if (!String(url).endsWith(`/${command}`)) return real(url, options);
-      const args = JSON.parse(options.body);
-      if (id !== undefined && args.id !== id) return real(url, options);
-      asked.push(args);
+      asked.push(JSON.parse(options.body));
       return Promise.resolve(new Response(JSON.stringify(answer), { headers: { 'Tauri-Response': error ? 'error' : 'ok', 'content-type': 'application/json' } }));
     };
-  }, [command, answer, error, id]);
+  }, [command, answer, error]);
   const asked = () => app.page.evaluate(() => window.liveAnswer.asked);
   try { return await run(asked); } finally { await app.page.evaluate(() => window.liveAnswer?.end()); }
 }
@@ -294,7 +292,7 @@ const steps = [
   }],
   ['Quando il messaggio lascia l’elenco si apre il seguente', async (app) => {
     const ids = await fresh(app, ['Attesa uno', 'Attesa due', 'Posticipo uno', 'Posticipo due', 'Cestino uno', 'Cestino due']);
-    for (const [index, action] of [[2, 'snooze'], [3, 'snooze'], [4, 'moveToTrash'], [5, 'moveToTrash']]) await app.invoke('queue_mail_action', { id: ids[index], action, value: action === 'snooze' ? 'Tomorrow' : null });
+    for (const [index, action] of [[2, 'snooze'], [3, 'snooze'], [4, 'moveToTrash'], [5, 'moveToTrash']]) await app.invoke('queue_mail_action', { ids: [ids[index]], action, value: action === 'snooze' ? 'Tomorrow' : null });
     for (const [name, folder, command] of [['Attesa', 'Posta in arrivo', 'Aspetto una risposta'], ['Posticipo', 'Posticipati', 'Annulla posticipo'], ['Cestino', 'Cestino', 'Sposta in Posta in arrivo']]) {
       if (name === 'Cestino') await on(app, 'Cestino uno', 'is in the bin', trashed);
       await app.folder(folder);
@@ -463,8 +461,9 @@ const steps = [
     };
     for (let press = 0; press < 2; press += 1) await app.page.getByRole('checkbox', { name: 'Seleziona i messaggi caricati' }).press('Space');
     await archive();
-    const queued = (await actions(app)).filter((a) => both.includes(a.subject)).map((a) => a.created_at_ms);
-    console.log(`     the second message queued ${queued[1] - queued[0]} ms after the first`);
+    // One command, one time to undo: a longer choice comes back whole too.
+    const ends = (await actions(app)).filter((a) => both.includes(a.subject)).map((a) => a.expires_at_ms);
+    assert.ok(ends.length === 2 && ends[0] === ends[1], `both end together: ${ends}`);
     // The focus is still on «Archivia», in the bar.
     await app.page.keyboard.press('Control+z');
     for (const subject of both) await app.row(subject).waitFor();
@@ -517,15 +516,17 @@ const steps = [
       assert.equal((await first(asked)).token, 41);
     });
   }],
-  ['Se una parte dei messaggi scelti non si accoda, «Riprova i restanti» la finisce', async (app) => {
+  ['Se i messaggi scelti non si accodano nessuno cambia, e «Riprova» li archivia tutti', async (app) => {
     const subjects = ['Resto uno', 'Resto due', 'Resto tre'];
     const ids = await fresh(app, subjects);
     const bar = await pick(app, subjects);
-    await answering(app, 'queue_mail_action', { code: 'storage', message: 'Prova di errore' }, async () => {
+    const refused = app.page.locator('[data-toast-id]').filter({ hasText: 'Nessuno dei 3 messaggi è stato modificato.' });
+    await answering(app, 'queue_mail_action', { code: 'storage', message: 'Prova di errore' }, async (asked) => {
       await app.button('Archivia', bar).click();
-      await app.button('Riprova i restanti (2)').waitFor();
-    }, { error: true, id: ids[1] });
-    await app.button('Riprova i restanti (2)').click();
+      await refused.waitFor();
+      assert.deepEqual((await asked()).map((command) => command.ids.sort()), [ids.sort()], 'one command for the three');
+    }, { error: true });
+    await app.button('Riprova', refused).click();
     await until('Gmail: all archived', () => subjects.every((subject) => archived(app.box.one(subject))));
   }],
   ['Un elenco che non si carica lo dice, e «Riprova» lo carica', async (app) => {
@@ -1139,7 +1140,7 @@ const steps = [
     app.google.passwords.set(OTHER, 'cambiata altrove');
     try {
       const archive = async (from, to) => {
-        for (const id of ids.slice(from, to)) await app.invoke('queue_mail_action', { id, action: 'archive', value: null });
+        await app.invoke('queue_mail_action', { ids: ids.slice(from, to), action: 'archive', value: null });
         for (const session of app.google.imapSessions) session.destroy();
         await until('Gmail refused', async () => await failed() === to - from, { timeout: 60000 });
       };

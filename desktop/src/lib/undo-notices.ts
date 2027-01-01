@@ -1,17 +1,5 @@
 import type { UndoAction } from './types';
 
-/** Only the unconfirmed message and the untouched tail can be retried. */
-export async function queueSelection(ids: number[], enqueue: (id: number) => Promise<void>) {
-  for (const [accepted, id] of ids.entries()) {
-    try {
-      await enqueue(id);
-    } catch (error) {
-      return { accepted, remaining: ids.slice(accepted), error };
-    }
-  }
-  return null;
-}
-
 /** How the backend begins what it says of a message that may have left (`mcp_outbox`, `undo`). */
 const NOBODY_KNOWS = /^(?:Delivery (?:result is uncertain|is uncertain|claim expired)|The app closed before this action was confirmed)/;
 
@@ -25,16 +13,14 @@ export function canUndo(action: UndoAction, now: number): boolean {
 }
 
 /**
- * What Ctrl+Z takes back: the newest action that still can be, with the others its command queued. `batches` holds the
- * ids each command on several messages queued. An action in none of them goes alone, although its notice may hold more:
- * messages marked as done one after the other come back one press at a time.
+ * What Ctrl+Z takes back: the newest action that still can be, with the others its command queued at the same moment
+ * (`UndoService::queue_together`). A notice may hold more: messages marked as done one after the other come back one
+ * press at a time.
  */
-export function latestUndo(actions: UndoAction[], now: number, batches: readonly number[][]): UndoAction[] {
+export function latestUndo(actions: UndoAction[], now: number): UndoAction[] {
   const open = actions.filter((action) => canUndo(action, now));
-  const latest = open.at(-1);
-  if (!latest) return [];
-  const batch = batches.find((ids) => ids.includes(latest.id)) ?? [latest.id];
-  return open.filter((action) => batch.includes(action.id));
+  const moment = open.at(-1)?.created_at_ms;
+  return open.filter((action) => action.created_at_ms === moment);
 }
 
 /** The read mark of an opened message (`UndoService::mark_seen`): it never

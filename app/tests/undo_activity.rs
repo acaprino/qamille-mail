@@ -253,6 +253,36 @@ fn undo_marks_the_row_undone() {
 }
 
 #[test]
+fn messages_archived_together_have_a_row_each_and_the_undo_reaches_every_one() {
+    let fixture = setup();
+    let email_ids: Vec<u64> = fixture.context.read().unwrap().emails.iter().take(3).map(|email| email.id).collect();
+    let queued = fixture.undo.queue_together(&email_ids, "archive".into(), None).unwrap();
+    let ids: Vec<u64> = queued.iter().map(|action| action.id).collect();
+    let changed: Vec<AppEvent> = queued.iter().map(|action| AppEvent::UndoChanged { action: action.clone() }).collect();
+    assert_eq!(queue_events(&fixture), changed);
+    assert_eq!(logged(&fixture), log_of(&ids, &email_ids, ActivityOutcome::Done));
+
+    fixture.events.0.lock().unwrap().clear();
+    fixture.undo.undo_together(&ids).unwrap();
+    let removed: Vec<AppEvent> = ids.iter().map(|id| AppEvent::UndoRemoved { id: *id }).collect();
+    assert_eq!(queue_events(&fixture), removed);
+    assert_eq!(logged(&fixture), log_of(&ids, &email_ids, ActivityOutcome::Undone));
+}
+/// What the queue told the page, without the announcements of the log.
+fn queue_events(fixture: &Fixture) -> Vec<AppEvent> {
+    let events = fixture.events.0.lock().unwrap().clone();
+    events.into_iter().filter(|event| !matches!(event, AppEvent::ActivityChanged { .. })).collect()
+}
+type Logged = (Option<u64>, Option<u64>, ActivityOutcome);
+/// The rows, oldest first: the action, its message and how it ended.
+fn logged(fixture: &Fixture) -> Vec<Logged> {
+    rows(fixture).iter().rev().map(|row| (row.undo_id, row.ref_id, row.outcome)).collect()
+}
+fn log_of(ids: &[u64], email_ids: &[u64], outcome: ActivityOutcome) -> Vec<Logged> {
+    ids.iter().zip(email_ids).map(|(id, email_id)| (Some(*id), Some(*email_id), outcome)).collect()
+}
+
+#[test]
 fn definitive_failure_marks_the_row_failed_with_the_error() {
     let fixture = setup();
     let pending = queue_archive(&fixture);

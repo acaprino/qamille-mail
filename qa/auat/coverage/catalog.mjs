@@ -76,7 +76,10 @@ function scan(file, source) {
       }
     } else if (ts.isIfStatement(node) || ts.isConditionalExpression(node)) {
       const condition = (ts.isIfStatement(node) ? node.expression : node.condition).getText();
-      if (/\b(?:e|event|ev|keyboardEvent|nativeEvent)\.(?:key|ctrlKey|metaKey|altKey)\b|event\.code\s*===?\s*['"](?:Numpad|Digit)/.test(condition) && !condition.includes('qamille:')) record('Tastiera', condition);
+      if (/\b(?:e|event|ev|keyboardEvent|nativeEvent)\.(?:key|ctrlKey|metaKey|altKey)\b|event\.code\s*===?\s*['"](?:Numpad|Digit)/.test(condition) && !condition.includes('qamille:')) {
+        const owner = file.endsWith('/admin/app.js') && ts.findAncestor(node, ts.isFunctionDeclaration);
+        record('Tastiera', owner ? owner.name.getText() + ' ' + condition : condition);
+      }
     } else if (ts.isCaseClause(node) && /\.(key|code)\b/.test(node.parent.parent.expression.getText())) {
       record('Tastiera', node.expression.getText());
     }
@@ -105,10 +108,18 @@ function markup(file, regex, visit) {
 const admin = 'server/src/http/admin/index.html';
 const html = read(admin);
 const names = new Map([...html.matchAll(/<label\b[^>]*for="([^"]+)"[^>]*>([^<]+)/g)].map(m => [m[1], m[2]]));
+for (const [, body] of html.matchAll(/<label\b[^>]*>([\s\S]*?)<\/label>/g)) {
+  const id = /<(?:input|select)\b[^>]*\bid="([^"]+)"/.exec(body)?.[1];
+  if (id) names.set(id, body.replace(/<[^>]*>/g, ' '));
+}
+assert.equal(norm(names.get('new-username')), 'Username');
+assert.equal(norm(names.get('embedding-key-remove')), 'Togli la chiave salvata');
 markup(admin, /<(button|input|select|textarea|a|form|section)\b([^>]*)>/g, (m, line) => {
   const [, kind, attrs] = m;
   const id = /\bid="([^"]+)"/.exec(attrs)?.[1];
-  const text = kind === 'button' ? html.slice(m.index + m[0].length).split('</button>')[0].replace(/<[^>]*>/g, ' ') : names.get(id);
+  const text = kind === 'button' || kind === 'a'
+    ? html.slice(m.index + m[0].length).split('</' + kind + '>')[0].split('<span class="when-armed">')[0].replace(/<[^>]*>/g, ' ')
+    : names.get(id);
   add(admin, line, kind, attrs, text);
 });
 const tray = 'desktop/src-tauri/src/background.rs';

@@ -16,7 +16,7 @@
 | Scrittura e moduli | [percorsi-lavoro](playbook/percorsi-lavoro.feature) | Bozze, calendario, rubrica, riunioni, assistente e attività |
 | Impostazioni | [percorsi-impostazioni](playbook/percorsi-impostazioni.feature), [regole](playbook/regole.feature), [indici](playbook/indici.feature) | Sezioni delle impostazioni, priorità e cancellazione delle regole, quattro stati degli indici |
 | Avvisi | [storico](playbook/storico.feature), [promemoria](playbook/promemoria.feature) | Invio e spazio accidentali, coda delle caselle, protezione del clic e gestione degli errori |
-| Amministrazione | [amministrazione](playbook/amministrazione.feature) | Utenti, assistente, embedding, trascrizione, modelli, salvataggi rifiutati e riprovati, uscita e risposte tardive |
+| Amministrazione | [amministrazione](playbook/amministrazione.feature) | Utenti, limiti dei dispositivi, revoca, credenziali provvisorie, assistente, embedding, trascrizione, installazione, spazio insufficiente e risposte tardive |
 
 Il [confronto per file e comando](../../docs/guides/AUAT.md#leggere-la-copertura) usa i riferimenti dichiarati nelle ricette e [i collegamenti aggiuntivi](coverage/links.mjs). Mantieni distinto il riscontro in anteprima dalle prove sulla finestra di Windows, sulle periferiche e sul server.
 
@@ -32,4 +32,6 @@ Revisione del prodotto `2cce3878`. [App](../../desktop/src/App.tsx) e [Impostazi
 | `/reminder.html` | Secondo promemoria visibile | Il primo clic è protetto per 600 ms. L'errore resta per 6 s. Il tempo è simulato. |
 | `/admin/index.html` | Campo chiave visibile e pannello nascosto | La sezione corrente cambia dopo il caricamento. Una risposta tardiva deve lasciare la sessione chiusa. |
 
-Il flusso è per desktop Windows. I gesti di una finestra stretta non simulano un telefono. La conferma di un effetto esterno richiede il relativo test nativo. Per i dettagli delle frasi vedi [ricette](parts/recipes.mjs), [posta](parts/mail.mjs), [tastiera](parts/keys.mjs), [filtri](parts/filters.mjs), [promemoria](parts/reminder.mjs), [amministrazione](parts/admin.mjs) e [riscontri finali](parts/outcomes.mjs).
+Le [API simulate](parts/admin-api.mjs) rifiutano le operazioni impreviste. Il pannello verifica conferme, numero di richieste e stato dopo la risposta. La prova degli appunti disabilita l'accesso nel browser e controlla la selezione manuale. Le prove dei modelli riproducono le risposte del server senza installare nulla.
+
+Il flusso è per desktop Windows. I gesti di una finestra stretta non simulano un telefono. La conferma di un effetto esterno richiede il relativo test nativo. Per i dettagli delle frasi vedi [ricette](parts/recipes.mjs), [posta](parts/mail.mjs), [tastiera](parts/keys.mjs), [filtri](parts/filters.mjs), [promemoria](parts/reminder.mjs), [amministrazione](parts/admin.mjs), [azioni amministrative](parts/admin-actions.mjs) e [riscontri finali](parts/outcomes.mjs).

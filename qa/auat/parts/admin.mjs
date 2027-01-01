@@ -1,11 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { denied, error, exampleModel, exampleURL, open, sessions } from './admin-api.mjs';
 
-const origin = 'https://auat.invalid/admin/api/';
-const error = 'Servizio modelli non disponibile';
-const sessions = new WeakMap();
-const denied = 'Salvataggio non riuscito';
-const exampleURL = 'https://modello.invalid/v1';
-const exampleModel = 'esempio';
+const parameters = {
+  llm: { allowed: 'primo, secondo', cap: '175' },
+  embedding: { dimensions: '512', 'query-template': 'cerca {text}', 'document-template': '{title} {text}' },
+  transcription: {},
+};
 const modelField = (page, service) => page.locator('#' + service + '-model');
 const keyField = (page, service) => page.locator('#' + service + '-key');
 
@@ -21,61 +20,8 @@ async function save(page, service, Stop) {
   }
 }
 
-async function open(page) {
-  const local = { key: randomUUID(), writes: 0 };
-  sessions.set(page, local);
-  const model = { model: 'sample', state: 'ready', dimensions: 384 };
-  const endpoints = new Map([
-    ['users', { users: [{ id: 'test', username: 'campione', active_devices: 0 }], default_max_devices: 2 }],
-    ['users/test/devices', { devices: [] }],
-    ['models', { models: [], host: { available_memory_mb: 4096 } }],
-    ['llm', { provider: 'builtin', active: null }],
-    ['embedding', { provider: 'builtin', active: model, builtin: model, dimensions: 384 }],
-    ['transcription', { provider: 'builtin', active: model, builtin: model }],
-  ]);
-  await page.route(origin + '**', async route => {
-    const req = route.request();
-    const path = req.url().slice(origin.length);
-    if (req.headers().authorization !== 'Bearer ' + local.key) return route.fulfill({ status: 401 });
-    if (req.method() !== 'GET') {
-      local.writes++;
-      if (local.rejectWrite) {
-        local.rejectWrite = false;
-        return route.fulfill({ status: 503, json: { error: { message: denied } } });
-      }
-      if (path === 'users' && req.method() === 'POST') {
-        const { username } = req.postDataJSON();
-        if (username !== 'prova') return route.fulfill({ status: 400 });
-        endpoints.get('users').users.push({ id: 'new', username, active_devices: 0 });
-        return route.fulfill({ status: 201, json: { username, temporary_password: 'solo-simulazione' } });
-      }
-      if (['llm', 'embedding', 'transcription'].includes(path) && req.method() === 'PUT') {
-        const body = req.postDataJSON();
-        if (body.provider !== 'openai-compatible' || body.base_url !== exampleURL ||
-            body.model !== exampleModel || body.api_key !== 'campione') return route.fulfill({ status: 400 });
-        const saved = { ...endpoints.get(path), provider: body.provider, base_url: body.base_url, model: body.model,
-          active: { ...model, model: body.model, label: 'Prova' }, api_key: { from: 'admin', hint: '…' } };
-        endpoints.set(path, saved);
-        return route.fulfill({ json: saved });
-      }
-      return route.fulfill({ status: 405 });
-    }
-    if (path === 'users' && local.pending) {
-      local.pending.resolve(route);
-      return;
-    }
-    if (path === local.absent || !endpoints.has(path)) return route.fulfill({ status: 404 });
-    if (path === local.broken) {
-      local.broken = null;
-      return route.fulfill({ status: 503, json: { error: { message: error } } });
-    }
-    await route.fulfill({ json: endpoints.get(path) });
-  });
-  await page.clock.install();
-  await page.goto('/admin/index.html');
-}
-const nav = (page, name) => page.locator('[data-view="' + name + '"]');
-async function enter(page, valid = true) {
+export const nav = (page, name) => page.locator('[data-view="' + name + '"]');
+export async function enter(page, valid = true) {
   await page.locator('#key-input').fill(valid ? sessions.get(page).key : 'rifiutata');
   await page.locator('#key-submit').click();
   await page.locator('#key-submit:not([aria-busy])').waitFor({ state: 'attached' });
@@ -178,16 +124,20 @@ export default function adminSteps(Stop) {
       await page.locator('#new-user-toggle').click();
       if (await page.locator('#new-username').inputValue() || sessions.get(page).writes) throw new Stop('ADMIN_NEW_USER_CANCEL');
     }],
-    ['la prima creazione di un utente viene rifiutata', async ({ page }) => {
+    ['la prima creazione con email e limite di tre dispositivi viene rifiutata', async ({ page }) => {
       await enter(page);
       await page.locator('#new-user-toggle').click();
       await page.locator('#new-username').fill('prova');
+      await page.locator('#new-email').fill('prova@example.invalid');
+      await page.locator('#new-max').fill('3');
       sessions.get(page).rejectWrite = true;
       await page.locator('#new-user-submit').click();
     }],
-    ['il modulo conserva il nome e la lista rimane invariata', async ({ page }) => {
+    ['il modulo conserva nome, email e limite e la lista rimane invariata', async ({ page }) => {
       await page.locator('#error').filter({ hasText: denied }).waitFor();
       if (await page.locator('#new-username').inputValue() !== 'prova' ||
+          await page.locator('#new-email').inputValue() !== 'prova@example.invalid' ||
+          await page.locator('#new-max').inputValue() !== '3' ||
           await page.locator('tr[data-user]').count() !== 1) throw new Stop('ADMIN_LOST_INPUT');
     }],
     ['invio di nuovo il modulo e chiudo la credenziale provvisoria', async ({ page }) => {
@@ -195,11 +145,13 @@ export default function adminSteps(Stop) {
       await page.locator('#secret-value').filter({ hasText: 'solo-simulazione' }).waitFor();
       await page.locator('#secret-close').click();
     }],
-    ['la credenziale sparisce e il nuovo utente compare una sola volta dopo Aggiorna', async ({ page }) => {
+    ['la credenziale sparisce e il nuovo utente compare una sola volta con email e limite dopo Aggiorna', async ({ page }) => {
       await page.locator('#secret-box').waitFor({ state: 'hidden' });
       await page.locator('#refresh').click();
       await page.locator('#refresh:not([aria-busy])').waitFor();
-      await page.locator('tr[data-user=prova]').waitFor();
+      const created = page.locator('tr[data-user=prova]');
+      await created.getByText('prova@example.invalid', { exact: true }).waitFor();
+      await created.getByText('0 di 3', { exact: true }).waitFor();
       if (await page.locator('#secret-value').textContent() || await page.locator('tr[data-user]').count() !== 2 ||
           sessions.get(page).writes !== 2) throw new Stop('ADMIN_USER_WRITE');
     }],
@@ -210,6 +162,9 @@ export default function adminSteps(Stop) {
       await page.locator('#' + service + '-base-url').fill(exampleURL);
       await modelField(page, service).fill(exampleModel);
       await keyField(page, service).fill('campione');
+      for (const [field, value] of Object.entries(parameters[service])) {
+        await page.locator('#' + service + '-' + field).fill(value);
+      }
       sessions.get(page).rejectWrite = true;
       await save(page, service, Stop);
     }],
@@ -228,6 +183,21 @@ export default function adminSteps(Stop) {
       await page.locator('#' + service + '-refresh').click();
       await page.waitForFunction(([name, expected]) => document.getElementById(name + '-model').value === expected, [service, exampleModel]);
       if (await keyField(page, service).inputValue()) throw new Stop('ADMIN_KEY_ECHO');
+    }],
+    [/^tolgo la chiave salvata di "(llm|embedding|transcription)"$/, async ({ page }, service) => {
+      await page.locator('#' + service + '-key-remove').check();
+      await page.locator('#' + service + '-save').click();
+      await page.locator('#' + service + '-key-hint').filter({ hasText: 'Nessuna chiave' }).waitFor();
+      await page.locator('#' + service + '-refresh').click();
+      await page.locator('#' + service + '-refresh:not([aria-busy])').waitFor();
+    }],
+    [/^in "(llm|embedding|transcription)" la chiave risulta assente e i parametri restano salvati$/, async ({ page }, service) => {
+      if (sessions.get(page).writes !== 3 || await keyField(page, service).inputValue() ||
+          await page.locator('#' + service + '-key-remove').isVisible() ||
+          await modelField(page, service).inputValue() !== exampleModel) throw new Stop('ADMIN_KEY_NOT_REMOVED');
+      for (const [field, value] of Object.entries(parameters[service])) {
+        if (await page.locator('#' + service + '-' + field).inputValue() !== value) throw new Stop('ADMIN_PARAMETER_LOST');
+      }
     }],
   ];
 }

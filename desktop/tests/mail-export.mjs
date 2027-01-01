@@ -193,6 +193,21 @@ try {
   await expect(recent).toHaveCount(0, { timeout: 1500 });
   assert.deepEqual(errors, []);
 
+  // Ctrl+Z brings both back too, from the bar, where the press on Archive leaves the focus. Pressed again while they are
+  // on their way, it asks nothing more for them: the preview would refuse, and a notice would say so.
+  const listed = await rows.count();
+  await checkboxes.first().press('Space');
+  await checkboxes.nth(1).press('Space');
+  await bar.getByRole('button', { name: 'Archive', exact: true }).click();
+  await expect(rows).toHaveCount(listed - 2);
+  await page.evaluate(() => (window.__previewCommandDelay = { undo_action: 200 }));
+  for (let press = 0; press < 2; press += 1) await page.keyboard.press('Control+z');
+  await expect(rows).toHaveCount(listed, { timeout: 1500 });
+  await expect(page.locator('[data-scope="toast"][data-part="root"]')).toHaveCount(0, { timeout: 1500 });
+  await page.evaluate(() => delete window.__previewCommandDelay);
+  assert.deepEqual(errors, []);
+  console.log('PASS Undo and Ctrl+Z bring back every message of one action');
+
   // The desktop answers an export with a token for the saved file, and the notice offers Open and Show in
   // folder. The preview only downloads, so its export module is made to answer like the desktop; the
   // commands behind the buttons are the preview's own (they say it cannot open files).

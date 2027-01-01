@@ -5,6 +5,7 @@ import {
   confirmingUndoActions,
   hasOpenUndoWindow,
   isRetryNotice,
+  latestUndo,
   mayHaveLeft,
   queueSelection,
   retrySeconds,
@@ -223,4 +224,31 @@ test('a closed notice does not come back, and the next action has a new one', ()
   assert.equal(undoNotices([action(3), action(4)], 0, closed)[0].id, second.id);
   // Another kind is not closed with it.
   assert.deepEqual(undoNotices([kind(1, 'archive')], 0, closed).map((notice) => notice.key), ['mail:archive']);
+});
+
+/** What one press of Ctrl+Z takes back. `batches` are the ids each command on several messages queued. */
+const takenBack = (actions, batches, now = 0) => ids(latestUndo(actions, now, batches));
+
+test('Ctrl+Z takes back every message of the last command', () => {
+  assert.deepEqual(takenBack([action(1), action(2), action(3), action(4)], [[2, 3, 4]]), [2, 3, 4]);
+  // Two in a row: the second first, and the first is whole for the next press.
+  assert.deepEqual(takenBack([action(1), action(2), action(3), action(4)], [[1, 2], [3, 4]]), [3, 4]);
+  assert.deepEqual(takenBack([action(1), action(2)], [[1, 2], [3, 4]]), [1, 2]);
+});
+
+test('Ctrl+Z takes back separate commands one at a time, although one notice holds them', () => {
+  const actions = [action(1), action(2), action(3)];
+  assert.deepEqual(groups(actions), [['mail:markAsDone', [1, 2, 3]]]);
+  assert.deepEqual(takenBack(actions, []), [3]);
+  assert.deepEqual(takenBack(actions, [[1, 2]]), [3]);
+  assert.deepEqual(takenBack([...actions, send(4)], [[1, 2, 3]]), [4]);
+});
+
+test('Ctrl+Z asks only for the messages that can still be taken back', () => {
+  const early = action(1, { expires_at_ms: 2000 });
+  assert.deepEqual(takenBack([early, action(2), action(3)], [[1, 2, 3]], 1999), [1, 2, 3]);
+  assert.deepEqual(takenBack([early, action(2), action(3)], [[1, 2, 3]], 2000), [2, 3]);
+  assert.deepEqual(takenBack([action(1), action(2), action(3, { status: 'committing' })], [[1, 2, 3]]), [1, 2]);
+  assert.deepEqual(takenBack([action(1), action(2)], [[1, 2]], 5000), []);
+  assert.deepEqual(takenBack([], [[1, 2]]), []);
 });

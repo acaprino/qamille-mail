@@ -1,4 +1,4 @@
-// shortcutIgnored, shortcutCoveredByLayer and arrowsMoveMail (src/lib/shortcut-guard.ts), the guards of
+// shortcutIgnored, undoesText, shortcutCoveredByLayer and arrowsMoveMail (src/lib/shortcut-guard.ts), the guards of
 // App.tsx's keyboard shortcuts: keys typed in a text field, an editable area or an Ark widget that
 // reads keys itself are not the page's, and the arrows move the open message only from the page, the
 // list or the reader. They need a real DOM (Element.closest), so the module is loaded in a browser
@@ -26,6 +26,9 @@ test('shortcutIgnored: editing and widget targets are ignored, the page is not',
         datePicker: '<div data-scope="date-picker"><button id="t">12</button></div>',
         sliderThumb: '<div data-scope="slider" data-part="control"><div data-part="thumb" role="slider" id="t"></div></div>',
         sliderRole: '<div role="slider" id="t"></div>',
+        // E with the focus here would archive the open message and not the ticked ones.
+        selectionBar: '<div data-slot="selection-toolbar"><button id="t">x</button></div>',
+        checkbox: '<label><input type="checkbox" id="t"></label>',
         input: '<input id="t">',
         textarea: '<textarea id="t"></textarea>',
         nativeSelect: '<select id="t"><option>a</option></select>',
@@ -49,12 +52,50 @@ test('shortcutIgnored: editing and widget targets are ignored, the page is not',
       out.null = shortcutIgnored(null);
       return out;
     });
-    for (const name of ['selectTrigger', 'selectItem', 'comboboxInput', 'tagsInput', 'datePicker', 'sliderThumb', 'sliderRole', 'input', 'textarea', 'nativeSelect', 'editable', 'editableBare']) {
+    for (const name of ['selectTrigger', 'selectItem', 'comboboxInput', 'tagsInput', 'datePicker', 'sliderThumb', 'sliderRole', 'selectionBar', 'checkbox', 'input', 'textarea', 'nativeSelect', 'editable', 'editableBare']) {
       assert.equal(result[name], true, `${name} must be ignored`);
     }
     for (const name of ['notEditable', 'plain', 'otherScope', 'body', 'document', 'window', 'null']) {
       assert.equal(result[name], false, `${name} must not be ignored`);
     }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('undoesText: Ctrl+Z belongs to a field with text, and to the page on a box or in the bar of the ticked rows', { skip: !base && 'QAMILLE_PREVIEW_URL not set' }, async () => {
+  const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--force-prefers-reduced-motion'] });
+  try {
+    const page = await browser.newPage();
+    await page.route('**/__guard', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' }));
+    await page.goto(`${base}/__guard`);
+    const result = await page.evaluate(async () => {
+      const { undoesText } = await import('/src/lib/shortcut-guard.ts');
+      const at = (html) => {
+        const host = document.createElement('div');
+        host.innerHTML = html;
+        document.body.append(host);
+        const text = undoesText(host.querySelector('#t'));
+        host.remove();
+        return text;
+      };
+      return {
+        input: at('<input id="t">'),
+        search: at('<input type="search" id="t">'),
+        textarea: at('<textarea id="t"></textarea>'),
+        editable: at('<div contenteditable="true"><b id="t">x</b></div>'),
+        notEditable: at('<div contenteditable="false"><b id="t">x</b></div>'),
+        // Where the focus is after a bulk action, and after its selection is changed.
+        selectionBar: at('<div data-slot="selection-toolbar"><button id="t">x</button></div>'),
+        checkbox: at('<label><input type="checkbox" id="t"></label>'),
+        listRow: at('<div class="mail-list"><div class="mail-row"><button id="t">x</button></div></div>'),
+        body: undoesText(document.body),
+        window: undoesText(window),
+        null: undoesText(null),
+      };
+    });
+    for (const name of ['input', 'search', 'textarea', 'editable']) assert.equal(result[name], true, `${name} must keep Ctrl+Z`);
+    for (const name of ['notEditable', 'selectionBar', 'checkbox', 'listRow', 'body', 'window', 'null']) assert.equal(result[name], false, `${name} must leave Ctrl+Z to the page`);
   } finally {
     await browser.close();
   }

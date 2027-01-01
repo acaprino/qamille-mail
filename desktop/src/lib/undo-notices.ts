@@ -24,6 +24,19 @@ export function canUndo(action: UndoAction, now: number): boolean {
   return action.status === 'pending' && action.expires_at_ms > now;
 }
 
+/**
+ * What Ctrl+Z takes back: the newest action that still can be, with the others its command queued. `batches` holds the
+ * ids each command on several messages queued. An action in none of them goes alone, although its notice may hold more:
+ * messages marked as done one after the other come back one press at a time.
+ */
+export function latestUndo(actions: UndoAction[], now: number, batches: readonly number[][]): UndoAction[] {
+  const open = actions.filter((action) => canUndo(action, now));
+  const latest = open.at(-1);
+  if (!latest) return [];
+  const batch = batches.find((ids) => ids.includes(latest.id)) ?? [latest.id];
+  return open.filter((action) => batch.includes(action.id));
+}
+
 /** The read mark of an opened message (`UndoService::mark_seen`): it never
  *  had an undo window, because nobody asked for it, and it is news only if it fails for good. */
 function isQuietRead({ operation, status, created_at_ms, expires_at_ms }: UndoAction): boolean {

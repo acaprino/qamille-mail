@@ -262,10 +262,12 @@ them open normally, evict nothing and drop the fields on the next save.
 - Email actions (including Done, Send and discarding drafts) show an
   Undo notification at the bottom right with a countdown and progress bar. The
   default is 5 seconds; Settings → General → Undo time offers 5–30 seconds.
-  Ctrl+Z outside the editor undoes the latest available action.
+  Ctrl+Z outside a text field undoes the latest available action, on every
+  message it was given to.
 
 Pending actions update the displayed mailbox immediately, but provider changes
-and delivery wait until the countdown ends. Each action has its own Undo button.
+and delivery wait until the countdown ends. Messages that had the same action
+share one notice and one Undo button; a send or a discarded draft has its own.
 Several changes to one message are applied together after their deadlines, so a
 sequence of moves uses only the final destination. Keep the app open to apply
 pending actions; they are saved and resume on reopening. An interrupted operation

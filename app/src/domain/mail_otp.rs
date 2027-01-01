@@ -9,11 +9,11 @@ const LABEL: &str = concat!(
     r"codice\s+(?:otp|2fa|mfa|monouso|(?:di|per (?:l['’])?)\s*(?:verifica|sicurezza|conferma|autenticazione|accesso|recupero della password)))\b)",
 );
 // Match complete tokens before validating their shape. The spaced forms precede
-// the single token, so the first group of a displayed number isn't copied alone.
+// the single token, so the first group of a displayed code isn't copied alone.
 const CODE: &str = concat!(
-    r"(?P<value>\b(?:[0-9]{4}\p{Zs}[0-9]{4}|[0-9]{3}\p{Zs}[0-9]{3}|",
-    r"[0-9]{2}(?:\p{Zs}[0-9]{2}){1,3}|[0-9](?:\p{Zs}[0-9]){3,7})\b|",
-    r"[\p{L}\p{M}\p{N}\p{S}_!*%&?-][\p{L}\p{M}\p{N}\p{S}_!*%&?@#-]*)",
+    r"(?P<value>\b(?:[A-Z0-9]{4}\p{Zs}[A-Z0-9]{4}|[A-Z0-9]{3}\p{Zs}[A-Z0-9]{3}|",
+    r"[A-Z0-9]{2}(?:\p{Zs}[A-Z0-9]{2}){1,3}|[A-Z0-9](?:\p{Zs}[A-Z0-9]){3,7})\b|",
+    r"[\p{L}\p{M}\p{N}\p{S}_!*%&?@#-]+)",
 );
 const ENTER: &str = r"(?i:\b(?P<cue>enter|type|use|inserisci|digita|usa)\s+)";
 const PURPOSE: &str = concat!(
@@ -84,7 +84,7 @@ static GOOGLE_LABEL: LazyLock<Regex> = LazyLock::new(|| {
 // expired" only reports its status. Neither supplies a value of its own.
 static PROSE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?i)^(?:here|this|that|it|below|the|your|hello|thanks|otp|2fa|mfa|",
+        r"(?i)^(?:here|this|that|it|below|the|your|hello|thanks|otp|2fa|mfa|password|passkey|sso|",
         r"expired|invalid|valid|disabled|unavailable|pending|sent|missing|",
         r"ecco|quest[oa]|ciao|grazie|scadut[oa]|errat[oa]|valid[oa]|disabilitat[oa]|inviat[oa]|mancante)$",
     )).expect("words around a code")
@@ -119,8 +119,14 @@ fn normalize(token: &str, google: bool, explicit: bool) -> Option<String> {
             .then(|| groups.concat());
     }
     if explicit {
-        return (token.chars().any(char::is_alphanumeric) && !PROSE.is_match(token) && !UUID.is_match(token))
-            .then(|| token.to_owned());
+        // A mask or horizontal rule (e.g. "******") supplies no value.
+        if !token.chars().any(char::is_alphanumeric) {
+            let first = token.chars().next()?;
+            if token.chars().count() < 3 || token.chars().all(|ch| ch == first) {
+                return None;
+            }
+        }
+        return (!PROSE.is_match(token) && !UUID.is_match(token)).then(|| token.to_owned());
     }
     let letters = token.bytes().filter(u8::is_ascii_alphabetic).count();
     (digits > 0 && letters > 0 && (4..=12).contains(&(digits + letters))).then(|| token.to_owned())
@@ -177,7 +183,7 @@ pub fn find(subject: &str, body: &str) -> Option<String> {
         ] {
             for matched in pattern.captures_iter(text) {
                 let Some(token) = matched.name("value") else { continue };
-                if (code_first && attached(text[..token.start()].chars().rev()))
+                if (code_first && (token.as_str().starts_with('#') || attached(text[..token.start()].chars().rev())))
                     || attached(text[token.end()..].chars())
                 {
                     continue;

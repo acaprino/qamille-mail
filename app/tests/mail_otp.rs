@@ -14,6 +14,7 @@ fn an_explicit_label_identifies_the_value_independently_of_its_alphabet() {
     for code in [
         "QWXJTRNBZY", "qwxjtrnbzy", "QwXjtRnbZy", "oak-fern", "Ab_cD", "aB+z!k",
         "LungoCodiceDiProva", "A7*Wq&9", "x@B#4", "葡萄桔子", "0000456789", "007",
+        "@!*+&%", "ABCD EFGH", "U8T 2NJ", "WT QV XB",
     ] {
         for body in [
             format!("Hello,\nYour 2FA code is:\n\n{code}\nSent at 14:10 UTC. Valid until 14:15 UTC."),
@@ -87,6 +88,8 @@ fn rejects_unrelated_ambiguous_and_quoted_values() {
         ("Your 2FA code", "Your 2FA code is expired."),
         ("Your 2FA code", "Your 2FA code is in the app."),
         ("Your 2FA code", "Your 2FA code is 5 minutes old."),
+        ("Your 2FA code", "Your 2FA code is:\n******"),
+        ("Access", "Use SSO to sign in."),
         ("Your 2FA code", "Your 2FA code is unavailable"),
         ("Your 2FA code", "Here is your verification code:"),
         ("Your 2FA code", "Your 2FA code is https://example.test/secret"),

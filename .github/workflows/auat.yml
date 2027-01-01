@@ -1,0 +1,174 @@
+# AUAT acceptance tests for Qamille Mail on GitHub Windows runners (docs/guides/AUAT.md).
+# Self-contained in this repository: never calls external test repositories.
+# Each selected Gherkin unit runs on its own runner, then results merge into one report.
+name: AUAT
+run-name: AUAT ${{ inputs.cases }}
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'qa/auat/**'
+      - 'docs/ux-flows/agente/**'
+      - 'auat.json'
+      - '.github/workflows/auat.yml'
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: 'Sample preview units or IDs in lowercase, or connected'
+        required: true
+        default: 'connected'
+
+permissions:
+  contents: read
+
+env:
+  CASES: ${{ inputs.cases }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: qa/auat/engine
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      units: ${{ steps.units.outputs.units }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            qa/auat
+            docs/ux-flows/agente
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node auat.mjs inventory | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Validate the Sample units and examples
+        run: |
+          node auat.mjs units connected
+          node ../coverage/check.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - id: units
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          read -r -a selected <<< "$CASES"
+          [[ ${#selected[@]} -gt 0 ]]
+          units=$(node auat.mjs units "${selected[@]}")
+          echo "units=$units" >> "$GITHUB_OUTPUT"
+
+  preview:
+    needs: plan
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Build the Sample frontend
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run prebuild
+          npm exec -- vite build
+      - name: Add the admin page and map UI declarations to source lines
+        working-directory: .
+        run: |
+          mkdir -p desktop/dist/admin
+          cp server/src/http/admin/{app.css,app.js,index.html} desktop/dist/admin/
+          node qa/auat/coverage/catalog.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: preview
+          path: desktop/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  run:
+    name: run (${{ matrix.unit }})
+    needs: [plan, preview]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.preview.result == 'success' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.units) }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            qa/auat
+            docs/ux-flows/agente
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund && npx playwright-core install ffmpeg
+      - uses: actions/download-artifact@v8
+        with:
+          name: preview
+          path: desktop/dist
+      - name: Run AUAT cases
+        env:
+          AUAT_CONTROL_DIR: runs/controls
+          UNIT_CASES: ${{ matrix.cases }}
+        run: |
+          set -f
+          node auat.mjs run $UNIT_CASES
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: run-${{ matrix.unit }}
+          path: qa/auat/engine/runs
+          if-no-files-found: ignore
+          retention-days: 7
+
+  report:
+    needs: [plan, run]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.run.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            qa/auat
+            docs/ux-flows/agente
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v8
+        with:
+          name: preview
+          path: desktop/dist
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: run-*
+          path: qa/auat/engine/runs
+      - run: |
+          mkdir -p runs
+          node auat.mjs report --out runs runs
+          cat runs/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare Gherkin, source declarations and observed controls
+        if: always()
+        run: |
+          node ../coverage/report.mjs | tee runs/copertura.md
+          cat runs/copertura.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: auat-report
+          path: qa/auat/engine/runs
+          if-no-files-found: ignore
+          retention-days: 30

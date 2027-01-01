@@ -33,7 +33,7 @@ tokenizer = BertWordPieceTokenizer(str(model / "vocab.txt"))
 table = load_file(model / "model.safetensors")["embeddings"]
 unknown = tokenizer.token_to_id("[UNK]")
 
-# These prototypes aren't part of the 120-message test set.
+# These prototypes are separate from the mailbox examples used for evaluation.
 positive = [
     "Complete your two-factor authentication challenge using the digits supplied in this email.",
     "A number was generated to let you unlock your user account. It is valid for one use.",

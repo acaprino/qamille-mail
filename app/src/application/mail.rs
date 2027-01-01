@@ -1382,6 +1382,21 @@ impl MailService {
     pub fn preload_stats(&self) -> PreloadStats {
         self.reader_cache().stats()
     }
+    /// The code a new-mail notification can offer to copy. Reading the preview
+    /// leaves the message unread and makes its text available for a later click.
+    pub fn verification_code(&self, email: &Email) -> Option<String> {
+        use crate::domain::mail_otp;
+
+        if mail_otp::is_reply_or_forward(&email.subject) {
+            return None;
+        }
+        // A readable body can contradict a code in the subject. If the preview
+        // is unavailable, the subject can still provide the code on its own.
+        let preview = if email.remote_only { self.read(email.id).ok() } else { None };
+        let body = preview.as_ref().map_or(email.body.as_str(), |preview| preview.body.as_str());
+        mail_otp::find(&email.subject, body)
+    }
+
     /// Downloads the text of the messages a notification announces, so that its click finds it here.
     /// Not a preparation of the list: it reads from the server, like the click it comes before.
     pub fn download_announced(&self, ids: Vec<u64>) -> AppResult<()> {

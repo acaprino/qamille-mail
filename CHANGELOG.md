@@ -3,6 +3,15 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.16
+
+**Notices**
+
+- A notice that stands for several messages, such as “Archived: 4 messages”, lists their subjects when you point at
+  it, or from the arrow beside its buttons. Five show at a time and the others scroll.
+- Each subject has its own **Undo**, which brings back that message alone. The first is always the most recent, so
+  pressing it again goes back one message at a time. The **Undo** of the notice still brings them all back.
+
 ## 0.0.15
 
 **Selecting and undoing**

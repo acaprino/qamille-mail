@@ -142,3 +142,19 @@
 {"id": "it_audit_fraud_education", "language": "it", "subject": "Materiale didattico per la sicurezza", "body": "Ecco un esempio di codice di verifica: F7TZ-19W1. Ti mostriamo come riconoscere una richiesta.", "expected": null}
 {"id": "it_audit_invalid_uuid", "language": "it", "subject": "Il riepilogo delle richieste di verifica", "body": "OTP: 00815fb9-0c99-4ed1-9fd9-c049a78e5439. Si tratta dell'ID della richiesta.", "expected": null}
 {"id": "it_audit_partial_mixed_ambiguity", "language": "it", "subject": "Più tentativi di accesso", "body": "Il codice OTP è EA3-19J. Se era l'altro browser, il codice OTP è m6jR2.", "expected": null}
+{"id": "en_letters_html_expiry", "language": "en", "subject": "example.test | 2FA Code", "body": "Hello there,\nYour 2FA code is:\nQWXJTRNBZY\nSent Jan 1 at 2:10 PM UTC. This code works until 2:15 PM UTC.\n12345 Example Road, Suite 54321\n1.800.555.0100", "expected": "QWXJTRNBZY"}
+{"id": "en_letters_repeated", "language": "en", "subject": "OTP: mApLe", "body": "Your verification code is mApLe. Enter it in your browser.", "expected": "mApLe"}
+{"id": "en_symbols_only", "language": "en", "subject": "New browser", "body": "Your two-factor authentication code is:\n@!*+&%\nOnly enter it on this device.", "expected": "@!*+&%"}
+{"id": "en_grouped_letters", "language": "en", "subject": "Access request", "body": "Your MFA code is: KZPT WXVN. Include the space.", "expected": "KZPT WXVN"}
+{"id": "en_letters_wrong_case", "language": "en", "subject": "OTP: mApLe", "body": "Your verification code is maple. Enter it in your browser.", "expected": null}
+{"id": "en_letters_stale", "language": "en", "subject": "2FA code", "body": "This request was cancelled.\n--- Original message ---\nYour 2FA code is:\nQWXJTRNBZY", "expected": null}
+{"id": "en_masked_token", "language": "en", "subject": "2FA code", "body": "Your 2FA code is:\n******\nSign in to request another one.", "expected": null}
+{"id": "en_letters_in_address", "language": "en", "subject": "2FA code", "body": "Verification code: HELPTEAM@example.test", "expected": null}
+{"id": "it_solo_lettere", "language": "it", "subject": "Verifica dispositivo", "body": "Il tuo codice 2FA è:\nzaffiro\nScade alle 18:42.", "expected": "zaffiro"}
+{"id": "it_lettere_e_simboli", "language": "it", "subject": "Nuova sessione", "body": "Codice MFA: x@B#z. Rispetta maiuscole e minuscole.", "expected": "x@B#z"}
+{"id": "it_gruppi_misti", "language": "it", "subject": "Conferma accesso", "body": "Il tuo codice di verifica è D8T 2NJ. Scade fra tre minuti.", "expected": "D8T 2NJ"}
+{"id": "it_zeri_e_spazi", "language": "it", "subject": "Codice OTP: 000274", "body": "Il tuo codice OTP è 000 274. Non condividerlo.", "expected": "000274"}
+{"id": "it_lettere_e_numero_diversi", "language": "it", "subject": "Codice OTP: 000274", "body": "Il tuo codice di verifica è zaffiro. Scade alle 18:42.", "expected": null}
+{"id": "it_lettere_inoltrate", "language": "it", "subject": "Inoltro: Codice 2FA", "body": "Il tuo codice 2FA è:\nzaffiro\nScade alle 18:42.", "expected": null}
+{"id": "it_stato_maiuscolo", "language": "it", "subject": "Accesso", "body": "Codice di verifica: SCADUTO. Richiedine un altro.", "expected": null}
+{"id": "it_lettere_esempio", "language": "it", "subject": "Formazione sicurezza", "body": "Esempio di codice di verifica: KZPT WXVN. Non è utilizzabile.", "expected": null}

@@ -1184,24 +1184,30 @@ export async function previewCommand(
         lines: summarisedWith(open).map(({ id, from_name, date, body }) => ({ text: body.split('\n')[0].slice(0, 120), messages: [{ id, from_name, date }] })),
       } satisfies ConversationSummary;
     }
-    case 'search_model_status':
-      return { installed: false, running: false, done_bytes: 0, total_bytes: 0, error: null };
+    case 'search_model_status': {
+      const options = window.__previewServer;
+      const reason = !server.session ? 'compute_not_connected' : options?.unlinked && !server.relinked ? 'unauthorized' : options?.offline ? 'compute_unreachable' : null;
+      return { installed: !reason, reason, running: false, done_bytes: 0, total_bytes: 0, error: null };
+    }
     case 'indexing_status': {
       const walk = window.__previewHistory;
       const mail = (account: { id: number }) => store.emails.filter((email) => email.account_id === account.id).length;
+      const available = !!server.session && !window.__previewServer?.offline && !(window.__previewServer?.unlinked && !server.relinked);
       return store.accounts.map((account) => ({
-        account_id: account.id, account: account.email, indexed_present: 0,
+        account_id: account.id, account: account.email, indexed_present: available || !server.session ? mail(account) : 0,
+        words_present: mail(account), semantic_present: available ? mail(account) : 0,
+        total: walk && walk.state !== 'complete' ? null : mail(account),
         progress: {
           enabled: true,
           // D4 in the preview: a server with another model blocks indexing until «Reindex».
-          state: !server.session ? 'needs_server' : window.__previewServer?.mismatch && !server.reindexed ? 'model_mismatch' : 'waiting_model',
+          state: !server.session ? 'needs_server' : window.__previewServer?.mismatch && !server.reindexed ? 'model_mismatch' : available ? 'watching' : 'waiting_model',
           scanned: 0,
           partial: 0,
           notice: null,
           folders: [],
         },
         listed: mail(account),
-        vectors: { ready: server.session ? mail(account) : 0, other_space: 0, unreadable: false },
+        vectors: { ready: available ? mail(account) : 0, other_space: 0, unreadable: false },
         include_spam_trash: !!account.storage_policy?.include_spam_trash,
         history: walk
           ? {

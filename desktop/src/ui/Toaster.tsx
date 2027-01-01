@@ -5,6 +5,8 @@
 // on screen is not added again, nor is one with the topic of a notice on screen (lib/notice-topic.ts): that one goes by
 // itself, even for an error. The pile holds up to ten; more push the oldest out. In front of them all stand the actions
 // that can still be taken back (`undo`): their time is the backend's and waits for nobody, so nothing may cover them.
+// One that stands for several messages lists their subjects while the pointer rests on it, or from its arrow, and
+// each line takes back its own message.
 // The region's name and the words come from Sigrid's words (its Italian and English, in SigridRoot).
 // Drawn by Sigrid's Toasts (Ark's toast).
 import { Component, useSyncExternalStore } from 'react';
@@ -21,7 +23,7 @@ const STATUS_MS = 10000;
 const MAX_ACTIONS = 2;
 
 /** An action that can be taken back until `deadline` (as `Date.now()`). `onClose` is called at that moment too. */
-export type UndoItem = { id: string; text: string; deadline: number; onUndo: () => void; onClose: () => void };
+export type UndoItem = { id: string; text: string; details: { id: string; text: string; onUndo: () => void }[]; deadline: number; onUndo: () => void; onClose: () => void };
 
 type Notice = ToastItem & { topic?: NoticeTopic };
 
@@ -103,7 +105,13 @@ class NoticeBoundary extends Component<{ items: ToastItem[]; onDismiss: (id: str
 
 export default function Toaster({ undo }: { undo: UndoItem[] }) {
   const said = useSyncExternalStore(subscribe, () => notices);
-  const items: ToastItem[] = [...said, ...undo.map(({ id, text, deadline, onUndo }) => ({ id, text, deadline, undo: { onClick: onUndo } }))];
+  const items: ToastItem[] = [...said, ...undo.map(({ id, text, details, deadline, onUndo }) => ({
+    id,
+    text,
+    details: details.map((line) => ({ id: line.id, text: line.text, undo: { onClick: line.onUndo } })),
+    deadline,
+    undo: { onClick: onUndo },
+  }))];
   const close = (id: string) => {
     const own = undo.find((item) => item.id === id);
     if (own) own.onClose();

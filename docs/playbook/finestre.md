@@ -73,7 +73,7 @@ Il [test Rust](../../desktop/src-tauri/src/background.rs) verifica file, memoria
 | OS-01 | In Generali → Windows controllare Notifiche di Windows su Professional, libera, portatile e demo. Attivare, disattivare e negare la scrittura nel profilo temporaneo. | Professional attiva di default, libera spenta, demo senza comando. La portatile spiega la registrazione per utente. Errore visibile e interruttori allo stato precedente se il salvataggio fallisce. |
 | OS-02 | Attivare uno alla volta Posta nuova in Posta in arrivo, Invii programmati non riusciti e Accessi da rinnovare. Generare tutti e tre gli eventi da finestra attiva, in secondo piano e nascosta, anche in Non disturbare. | Avviso solo per gli eventi abilitati e con Qamille fuori fuoco. In Non disturbare resta nel centro notifiche. Disattivando il generale nessun avviso nativo. |
 | OS-03 | Simulare prima sincronizzazione, storico e consegna nuova, poi l'arrivo simultaneo di tre messaggi ordinari. Aprire la notifica singola e quella cumulativa. Ripetere dopo avere spostato il messaggio, poi con un messaggio nuovo che lo storico legge prima della sincronizzazione. | Nessun avviso per lo storico o il primo allineamento. Il messaggio nuovo letto prima dallo storico si annuncia una volta sola. Singola con mittente e oggetto senza il corpo. Gruppo con conteggio per account. Clic apre la posta corretta anche se il messaggio è sparito. |
-| OS-04 | Inviare al simulatore un messaggio con codice fittizio nell'oggetto, poi uno nel corpo con sole intestazioni locali. Premere Copia codice, poi cliccare il corpo dell'avviso. | Avviso separato. Gli appunti del profilo isolato ricevono solo il codice atteso senza aprire la finestra o segnare letto. Il clic sull'avviso apre il messaggio. |
+| OS-04 | Seguire [Copia codice](#os-04-copia-codice) con messaggi sintetici, anche solo HTML e con sole intestazioni locali. | La notifica dedicata nasconde oggetto e codice. La copia mantiene la mail da leggere. Con due codici diversi manca il pulsante. |
 | OS-05 | Simulare un invio programmato fallito, accesso casella scaduto, sessione server scaduta. Cliccare ogni avviso con impostazioni in modifica. Ripetere l'errore prima e dopo il ripristino. | Dopo la domanda sulle modifiche si raggiungono rispettivamente Bozze, Account e Calcolo (Account Qamille in Professional). L'errore di accesso non genera avvisi ripetuti fino a ripristino. |
 | OS-06 | Impostare 0, 1, 9 e 10 non letti in arrivo. Cambiarne uno da un altro client finto. Cambiare lingua, nascondere e ripristinare. | Icona Windows senza pallino, poi 1, 9 e 9+. Il tooltip espone il totale reale nella lingua corrente. Il cambio esterno converge al controllo periodico, entro il ciclo di un minuto. |
 | OS-07 | Avviare indicizzazione completa di A e B a velocità diverse. Far attendere il server, terminare o interrompere un account e riportare in vista la finestra. | Barra sulla taskbar in base al più arretrato, gialla in attesa. Sparisce a completamento o interruzione di tutti. La sola posta nuova non riattiva la barra completata. |
@@ -83,6 +83,32 @@ Il [test Rust](../../desktop/src-tauri/src/background.rs) verifica file, memoria
 | OS-11 | Aprire Attività in corso durante sincronizzazione, indicizzazione, storico, modello e aggiornamento rubrica. Selezionare ogni riga. Simulare un'attività che non avanza. | Si raggiungono Posta in arrivo, Ricerca o Rubrica secondo l'operazione. Le conferme in corso restano informative. Il pannello segnala l'assenza di aggiornamenti senza simulare progressi. |
 | OS-12 | Generare un errore, un'azione annullata ed una da assistente fittizio. Aprire Cronologia delle attività dal menu utente e dalla barra estesa o ridotta. Usare Vedi tutta l'attività, Tutto, Azioni, Eventi, Errori. | Contatore degli errori da vedere, pannello o pagina coerenti con lo spazio. Righe per data, account, origine, stato e ora. Ogni filtro restituisce solo il sottoinsieme corretto. |
 | OS-13 | Caricare abbastanza eventi per più pagine. Premere Carica altri, interrompere la seconda risposta, premere Riprova. Ripetere con archivio vuoto, servizio assente o in errore. | Le righe precedenti restano, le nuove non si duplicano. Stati vuoto, errore e funzione indisponibile distinti. |
+
+### OS-04 Copia codice
+
+Usa un profilo Windows isolato e il simulatore. Attiva le notifiche della posta
+nuova, completa la prima sincronizzazione e nascondi Qamille nell’area di notifica.
+Prima di ogni consegna scrivi `prima` negli appunti. Fai arrivare ogni variante
+come messaggio nuovo, con identificativo distinto.
+
+| Messaggio sintetico | Atteso negli appunti dopo «Copia codice» |
+|---|---|
+| Oggetto `OTP: 000274` e testo `Codice di verifica: 000 274` | `000274` |
+| [Mail solo HTML](../../app/tests/messages/two-factor.eml), prima con sole intestazioni locali e poi con il testo scaricato | `QWXJTRNBZY` |
+| Corpo `Your 2FA code is: qA+b&Z` | `qA+b&Z` |
+| Corpo `Codice MFA: U8T 2NJ` | `U8T 2NJ` |
+
+1. Controlla che l’avviso dedicato dica **Codice di verifica ricevuto**, senza
+   oggetto né codice. Gli appunti contengono ancora `prima`. Ripeti con tre
+   messaggi ordinari in arrivo insieme. Il codice ha un avviso separato dal gruppo.
+2. Premi **Copia codice** e incolla in un editor locale. Confronta il valore
+   esatto, compresi maiuscole e spazi. La finestra resta nascosta e il messaggio
+   resta da leggere anche sul simulatore.
+3. In una nuova consegna fai clic sul testo dell’avviso. Si apre il messaggio,
+   gli appunti rimangono invariati e il lettore riusa l’anteprima.
+4. Prova separatamente l’oggetto `OTP: mApLe` con il testo `OTP: maple`,
+   un inoltro e un avviso di codice scaduto. Verifica che manchi il pulsante
+   e che gli appunti siano invariati. Ripeti la mail HTML valida e ricontrolla la copia.
 
 ## Generali, colori e densità
 
@@ -128,7 +154,7 @@ Il [test Rust](../../desktop/src-tauri/src/background.rs) verifica file, memoria
 
 | ID | Prova | Risultato atteso |
 |---|---|---|
-| IDX-01 | In Ricerca avviare un censimento con messaggi duplicati tra cartelle e allegati incompleti. Alternare Includi Spam e Cestino per A e B. | Il totale conta messaggi unici. «In elenco» e «Indicizzati per contenuto» distinguono i due avanzamenti. La scelta delle cartelle vale per il singolo account. |
+| IDX-01 | In Ricerca avviare un censimento con messaggi duplicati tra cartelle e allegati incompleti. Alternare Includi Spam e Cestino per A e B. | Il totale conta messaggi unici. «Indice per parola» e «Indice per significato» mostrano conteggi distinti. Senza modello la barra per significato resta nascosta. Finché il totale è ignoto mancano percentuali e barre. La scelta delle cartelle vale per il singolo account. |
 | IDX-02 | Premere Pausa, riavviare e scegliere Riprendi. Ripristinare gli allegati mancanti, premere Riprova contenuti incompleti e cercare una parola presente solo in uno di essi. | Durante la pausa non parte un altro lotto. Il recupero riprende dallo stato salvato. Il conteggio degli incompleti si riduce e il risultato diventa reperibile. |
 | IDX-03 | Simulare server assente, modello mancante, quote esaurite, spazio insufficiente e indice di un modello diverso. Con il modello diverso leggere la pagina, uscire senza decidere e cercare. Premere Reindicizza dalla pagina Ricerca, poi da Calcolo (Account Qamille in Professional) su una seconda copia. | La ricerca per parole rimane. Il motivo del blocco è leggibile, con il numero di email da rifare. Senza una scelta non parte alcun calcolo. A disponibilità ripristinata il nuovo indice sostituisce quello precedente senza duplicare i risultati. |
 | IDX-04 | Collegare un server che dichiara vettori di 768 valori e prompt propri, poi un altro server con lo stesso spazio a un altro indirizzo. Contare le richieste al servizio. | Indicizzazione e ricerca funzionano come con 256 valori. Al cambio di indirizzo nessun vettore viene ricalcolato. |

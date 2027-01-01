@@ -100,8 +100,7 @@ Per un agente
 ```js
 await (async (page) => {
           await page.getByRole('menuitem', { name: 'Aggiorna ora' }).click();
-          await page.getByText('Rubriche non aggiornate.', { exact: true }).waitFor();
-          await page.getByRole('button', { name: 'Consenti la lettura' }).waitFor();
+          await page.locator('[data-slot="note"]').filter({ hasText: 'Rubriche non aggiornate.' }).getByRole('button', { name: 'Consenti la lettura' }).waitFor();
         })(page);
 await finish(page, false, 800);
 ```

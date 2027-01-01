@@ -1,5 +1,9 @@
 # Istruzioni per gli agenti
 
+## AUAT
+
+Per il collaudo leggi [la guida](docs/guides/AUAT.md) e segui [l’agente AUAT](.claude/agents/auat.md) con le skill [AUAT](.claude/skills/auat/SKILL.md) e [Windows VM](.claude/skills/windows-vm/SKILL.md). Scegli i Gherkin pertinenti, comprese le procedure manuali. Usa Qamille sul desktop remoto autorizzato con mouse, tastiera e schermate. Tieni separati gli esiti automatici della CI.
+
 ## Rami Git
 
 - I rami sono due, e solo due: `main` (ciò che si rilascia) e `develop` (dove si integra). Si lavora sempre su

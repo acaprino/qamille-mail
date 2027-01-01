@@ -313,6 +313,18 @@ impl SearchGateway for LocalSearch {
     fn vector_coverage(&self, account: u32) -> crate::domain::indexing::VectorCoverage {
         super::vector_index::coverage(&Store::data_dir(), account)
     }
+    fn indexed_sources(&self, account: u32) -> IndexedSources {
+        let root = Store::data_dir();
+        let words = super::lexical_index::indexed_contents(&root, account);
+        // The space index contains the message IDs. No vector or message body is loaded.
+        let semantic = super::vector_index::VectorIndex::open(&root, account).and_then(|index| {
+            if let Some(index) = index && let Some(space) = index.confirmed()? {
+                return index.ready(&space, false).map(|ids| ids.into_iter().collect());
+            }
+            Ok(Default::default())
+        });
+        IndexedSources { words, semantic: semantic.ok() }
+    }
     fn images_to_embed(&self, account: u32, limit: usize) -> AppResult<Vec<u64>> {
         // No server, no profile or no images: there is nothing to do now.
         let Some(profile) = self.gateway().embedding_profile().ok().filter(|profile| profile.images) else { return Ok(Vec::new()) };
@@ -331,18 +343,33 @@ impl SearchGateway for LocalSearch {
         redo(&super::vector_index::ready(&root, &profile)?)?;
         super::vector_index::confirm(&root, &profile.space)
     }
-    fn install_status(&self) -> crate::application::ports::ModelInstallStatus {
-        let health = self.gateway().health().ok();
-        let model = health.as_ref().and_then(|health| health.search_model().cloned());
-        match model {
-            Some(model) => crate::application::ports::ModelInstallStatus {
-                installed: model.ready(),
-                running: model.state == "downloading",
-                done_bytes: model.done_bytes,
-                total_bytes: model.total_bytes,
-                error: model.error,
-            },
-            None => crate::application::ports::ModelInstallStatus::default(),
+    fn install_status(&self) -> ModelInstallStatus {
+        use crate::application::compute::codes;
+        let health = match self.gateway().health() {
+            Ok(health) => health,
+            Err(error) => return ModelInstallStatus { reason: Some(error.code), ..Default::default() },
+        };
+        // The same readiness check as the indexer. A model marked ready may have
+        // advertised a profile this client cannot use.
+        if health.embedding_refused.is_some() {
+            return ModelInstallStatus { reason: Some(codes::INVALID_ANSWER), ..Default::default() };
+        }
+        let Some(model) = health.search_model() else {
+            return ModelInstallStatus { reason: Some("no_search_model"), ..Default::default() };
+        };
+        let reason = match model.state.as_str() {
+            _ if health.embedding_ready() => None,
+            "downloading" => Some(codes::MODEL_DOWNLOADING),
+            "missing" => Some(codes::MODEL_MISSING),
+            _ => Some(codes::INVALID_ANSWER),
+        };
+        ModelInstallStatus {
+            installed: reason.is_none(),
+            reason,
+            running: model.state == "downloading",
+            done_bytes: model.done_bytes,
+            total_bytes: model.total_bytes,
+            error: model.error.clone(),
         }
     }
 }

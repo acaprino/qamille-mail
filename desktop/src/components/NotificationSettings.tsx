@@ -59,8 +59,8 @@ export default function NotificationSettings() {
   const name = tr('Notifiche di Windows', 'Windows notifications');
   const said = [
     tr(
-      'Quando Qamille non è in primo piano: dicono mittente e oggetto, mai il testo del messaggio. Con «Non disturbare» di Windows restano nel centro notifiche.',
-      'When Qamille is not in front: they show sender and subject, never the text of the message. With Windows’ Do not disturb they wait in the notification center.',
+      'Con Qamille in secondo piano, gli avvisi di posta mostrano mittente e oggetto. Se Qamille riconosce un codice di verifica, nasconde oggetto e codice e offre «Copia codice». Con «Non disturbare» gli avvisi restano nel centro notifiche.',
+      'When Qamille is in the background, mail notifications show the sender and subject. If Qamille recognizes a verification code, it hides the subject and code and offers “Copy code”. With Do not disturb, notifications stay in Notification Center.',
     ),
     prefs?.portable &&
       tr(

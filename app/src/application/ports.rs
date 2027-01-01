@@ -609,6 +609,15 @@ impl From<Vec<SearchHit>> for SearchReport {
         Self { hits, ..Default::default() }
     }
 }
+/// Metadata only, for the settings page. A failed read is unknown, distinct from an empty index.
+#[derive(Default)]
+pub struct IndexedSources {
+    /// Message ID to digest of the content at the last lexical write.
+    pub words: Option<std::collections::HashMap<u64, u64>>,
+    /// Message IDs with vectors in the confirmed space.
+    pub semantic: Option<std::collections::HashSet<u64>>,
+}
+
 pub trait SearchGateway: Send + Sync {
     /// What the word indexes of `accounts` know about `query`, with how well each message answers when
     /// it is `ranked`.
@@ -648,6 +657,9 @@ pub trait SearchGateway: Send + Sync {
     fn vector_coverage(&self, _account: u32) -> crate::domain::indexing::VectorCoverage {
         Default::default()
     }
+    fn indexed_sources(&self, _account: u32) -> IndexedSources {
+        IndexedSources::default()
+    }
     /// Up to `limit` messages of an account with images that the service can embed now and could
     /// not before.
     fn images_to_embed(&self, _account: u32, _limit: usize) -> AppResult<Vec<u64>> {
@@ -668,6 +680,8 @@ pub trait SearchGateway: Send + Sync {
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct ModelInstallStatus {
     pub installed: bool,
+    /// Why the service cannot embed now. Never a URL, a credential or an HTTP response body.
+    pub reason: Option<&'static str>,
     pub running: bool,
     pub done_bytes: u64,
     pub total_bytes: u64,

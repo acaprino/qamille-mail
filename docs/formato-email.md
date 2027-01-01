@@ -121,6 +121,18 @@ perché i fine riga fanno parte della prova.
 | [Firma separata](../app/tests/messages/firma.eml) | `smime.p7s` si salva come file. La busta sintetica non contiene firmatari. |
 | [TNEF](../app/tests/messages/winmail.eml) | Si salva `winmail.dat` con i suoi byte. Il campione contiene solo l'intestazione TNEF. |
 
+### Codice di verifica in una mail solo HTML
+
+In [two-factor.eml](../app/tests/messages/two-factor.eml) l’indicazione del codice,
+le dieci lettere e gli orari sono in tre elementi HTML adiacenti. Il testo letto
+da Qamille deve separarli anche se il sorgente è tutto sulla stessa riga.
+È un messaggio sintetico aggiuntivo, fuori dal confronto IMAP degli undici casi.
+
+Le [prove di copia](../app/tests/mail_otp.rs) confrontano anche un oggetto MIME
+codificato con una pagina in quoted-printable che contiene un’entità HTML e
+un’interruzione di riga nella codifica. Il confronto avviene dopo la decodifica.
+Il codice di una mail allegata appartiene solo a quella mail.
+
 ## Dal server al messaggio intero
 
 Il 26 dicembre 2026 abbiamo caricato gli stessi undici messaggi in tre caselle temporanee

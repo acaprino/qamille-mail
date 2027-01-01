@@ -43,6 +43,59 @@ fn whole(app: &App, account: &Account, id: u64) {
 // G13
 
 #[test]
+fn a_notification_reads_the_code_from_the_html_preview_once_and_leaves_mail_unread() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    arrive(&account, "Precedente", json!({"body": "Già presente al primo avvio."}));
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    app.finish(&bench, &account);
+    assert!(app.announced().is_empty());
+    bench.pass(1_000);
+    bench.requests();
+
+    // Gmail supplies an empty plain alternative, the page and a separate attachment.
+    let mail = qamille::domain::message::Message::parse(include_bytes!("../messages/two-factor.eml")).unwrap();
+    let subject = mail.subject().unwrap();
+    arrive(&account, subject, json!({
+        "html": mail.html().unwrap(),
+        "files": [{"name": "note.txt", "type": "text/plain", "bytes": "OTP: 921483"}],
+    }));
+    app.sync(&account);
+    assert_eq!(app.announced(), [subject]);
+    only_lists(&bench.requests());
+    let header = app.row(&account, subject);
+    assert!(header.remote_only && header.body.is_empty() && !header.read);
+    assert_eq!(app.mail.verification_code(&header).as_deref(), Some("QWXJTRNBZY"));
+    assert_eq!(asked(&bench), ["messages.get full"]);
+
+    let stored = app.row(&account, subject);
+    assert!(stored.remote_only && stored.body.is_empty() && !stored.read);
+    assert!(there(&account, subject)["flags"].as_array().unwrap().is_empty());
+    let opened = app.mail.read(header.id).unwrap();
+    assert!(opened.body.contains("QWXJTRNBZY"));
+    assert_eq!(app.mail.verification_code(&opened).as_deref(), Some("QWXJTRNBZY"));
+    assert!(asked(&bench).is_empty(), "opening the notification reuses the preview");
+}
+
+#[test]
+fn a_notification_checks_a_subject_code_against_the_body_and_skips_forwarded_mail() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    let app = App::new(&bench, &[&account]);
+    let (conflict, forwarded) = ("OTP: 012345", "Fwd: OTP: QWXJTRNBZY");
+    for subject in [conflict, forwarded] {
+        arrive(&account, subject, json!({"body": "Your 2FA code is: QWXJTRNBZY"}));
+    }
+    app.sync(&account);
+    bench.requests();
+    assert_eq!(app.mail.verification_code(&app.row(&account, forwarded)), None);
+    assert!(asked(&bench).is_empty(), "a forward needs no preview");
+    assert_eq!(app.mail.verification_code(&app.row(&account, conflict)), None);
+    assert_eq!(asked(&bench), ["messages.get full"]);
+}
+
+#[test]
 fn one_reading_serves_the_index_the_text_the_files_and_the_export() {
     let bench = Bench::new();
     let account = over_api(bench.person("alba", &["modify"]));

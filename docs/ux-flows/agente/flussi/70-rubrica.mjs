@@ -71,7 +71,8 @@ flowchart TD
         settle: 600,
         run: async (page) => {
           await page.locator('.composer-panel').getByRole('button', { name: 'Elimina bozza' }).click();
-          await page.getByText('Bozza eliminata', { exact: true }).waitFor();
+          await page.locator('.composer-panel').waitFor({ state: 'hidden' });
+          await page.locator('[data-toast-id^="undo:"]:not([inert])').filter({ hasText: 'Bozza eliminata' }).getByRole('button', { name: 'Annulla', exact: true }).waitFor();
           await page.getByRole('searchbox', { name: 'Cerca nei contatti' }).fill('');
           await sidebar(page).getByRole('button', { name: 'Locale', exact: true }).click();
         },
@@ -259,8 +260,7 @@ flowchart TD
         settle: 800,
         run: async (page) => {
           await page.getByRole('menuitem', { name: 'Aggiorna ora' }).click();
-          await page.getByText('Rubriche non aggiornate.', { exact: true }).waitFor();
-          await page.getByRole('button', { name: 'Consenti la lettura' }).waitFor();
+          await page.locator('[data-slot="note"]').filter({ hasText: 'Rubriche non aggiornate.' }).getByRole('button', { name: 'Consenti la lettura' }).waitFor();
         },
       },
       {

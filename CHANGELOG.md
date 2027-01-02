@@ -3,6 +3,10 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.17
+
+- Updated the desktop interface to Sigrid 0.0.87, adopting grayscale desktop text smoothing in Ashfall across both windows.
+
 ## 0.0.16
 
 **Notices**

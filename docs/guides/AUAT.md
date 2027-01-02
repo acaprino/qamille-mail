@@ -2,14 +2,13 @@
 
 ## Scegli l’ambiente
 
-Verifica lo stato delle [macchine del progetto](#macchine-del-progetto) con la skill `windows-vm`. Se l’utente ha indicato un ambiente per questa esecuzione, verifica che sia utilizzabile e usa quello. Se è inadatto o non verificabile, segnala il blocco senza sostituirlo.
+**Ogni caso AUAT si esegue a mano, come farebbe una persona, sul desktop della Google VM.** Vale anche per i casi che hanno già passi automatici. Se un caso richiede un dispositivo o un servizio particolare, quel requisito resta valido. Verifica lo stato delle [macchine del progetto](#macchine-del-progetto) con la skill `windows-vm`. Se l’utente ha indicato un ambiente per questa esecuzione, verifica che sia utilizzabile e usa quello. Se è inadatto o non verificabile, segnala il blocco senza sostituirlo.
 
-Se l’utente non ha indicato l’ambiente, usa il selettore a scelta singola dell’harness. Quando la scelta è aperta, mostra le tre opzioni con il loro stato. Per una prova specifica offri solo gli ambienti compatibili e verificati.
+Se l’utente non ha indicato l’ambiente, usa il selettore a scelta singola dell’harness. Offri solo le macchine con desktop interattivo che risultano da `machines desktop --status`, con il loro stato, e **Annulla** anche quando c’è una sola opzione. AWS e GitHub Actions servono solo se l’utente li chiede espressamente.
 
-- **Google VM** per il desktop Windows con mouse, tastiera e schermate.
-- **AWS VM** per WSL2, Linux e PowerShell, senza mouse e tastiera.
-- **GitHub Actions** per l’anteprima automatica con dati Sample, senza desktop interattivo.
-- **Annulla** anche quando c’è una sola opzione.
+- **Google VM** per tutti i casi AUAT, con mouse, tastiera e schermate.
+- **AWS VM** su richiesta, per WSL2, Linux e PowerShell, senza mouse e tastiera.
+- **GitHub Actions** su richiesta, per l’anteprima automatica con dati Sample, senza desktop interattivo.
 
 Se manca il selettore, usa un elenco numerato. Se nessun ambiente è idoneo, segnala il blocco. Attendi la scelta prima di accedere alla VM, accenderla o avviare un workflow. Se l’utente annulla, fermati. Per un avvio a pagamento verifica anche l’autorizzazione alla spesa.
 
@@ -30,7 +29,7 @@ L’[agente AUAT](../../.claude/agents/auat.md) legge i Gherkin pertinenti e seg
 
 ## Automazione facoltativa
 
-Il [playbook Gherkin](../../qa/auat/playbook/) affianca le [schede operative](../playbook/README.md). Usa la [mappa UI](../../qa/auat/ui-map.md) per scegliere l'ambiente. Il motore 1.5.0, le definizioni e le prove sono nello stesso checkout.
+Il [playbook Gherkin](../../qa/auat/playbook/) affianca le [schede operative](../playbook/README.md). Usa la [mappa UI](../../qa/auat/ui-map.md) per scegliere l'ambiente. Il motore 1.5.1, le definizioni e le prove sono nello stesso checkout.
 
 ### Anteprima Sample
 

@@ -1,6 +1,6 @@
 ---
 name: windows-vm
-description: Select this project's Google VM, AWS VM or GitHub Actions in the harness. For interactive AUAT operate the real application through the remote Windows desktop.
+description: Use the project's authorized remote Windows desktop for AUAT. Operate the real application with mouse and keyboard and inspect its screen after each action.
 ---
 
 # Use this project's Windows desktop
@@ -10,16 +10,16 @@ Read `docs/guides/AUAT.md` and the `auat` skill for the selected cases and test 
 ## Select the target
 
 1. Discover targets with `node qa/auat/engine/auat.mjs machines` in the project root. Node 24 suffices. Add `--env` to every discovery and status command only when using this project's injected `AUAT_VM_WINDOWS_*` settings. The private `qa/auat/machines.env` takes precedence in full. Never print secrets or borrow settings from another account, repository or user profile.
-2. For an open choice run `node qa/auat/engine/auat.mjs machines --status`. For a specific request, filter by provider or capability such as `desktop`, `wsl2` or `actions`. Read each result even if the command exits with 1. Exclude known busy or incompatible targets. Recheck transitional states read-only or report them. If none qualify, report the blocker and stop.
+2. For AUAT run `node qa/auat/engine/auat.mjs machines desktop --status` and offer only its results. Use `wsl2` or `actions` instead of `desktop` only when the user explicitly requests WSL2 work or automation. Read each result even if the command exits with 1. Exclude known busy or incompatible targets. Recheck transitional states read-only or report them. If none qualify, report the blocker and stop.
 3. If the user specified a unique target for this run, validate it and skip the picker. If unavailable or incompatible, explain why and stop. Never switch silently. A choice from another project or a previous run does not count.
-4. Otherwise ask “Which environment should I use for this run?” in the user's language. Call the harness's native single-choice tool, such as `request_user_input_async` or `AskUserQuestion` when available. Offer each eligible option below with its state and purpose, plus Cancel even for one option. Flag paid VM startup and show the rate if known. If the harness lacks a picker, use the same numbered list in chat. A delegated agent without user contact passes the choices to the parent.
+4. Otherwise ask “Which remote VM should I use for this run?” in the user's language. Call the harness's native single-choice tool, such as `request_user_input_async` or `AskUserQuestion` when available. Offer each eligible target from step 2 with its state and purpose, plus Cancel even for one option. Flag paid VM startup and show the rate if known. If the harness lacks a picker, use the same numbered list in chat. A delegated agent without user contact passes the choices to the parent.
 5. Wait for an explicit answer before startup, connection, input or workflow dispatch. A default, silence or timeout selects nothing. On cancellation stop. Match the reply to the offered list, clarify ambiguous replies and recheck the selected provider with `machines <provider> --status`. If the target changed, stop and refresh the choices. Keep the selection for this run only.
 
-| Environment | Eligible state | What the user selects |
+| Environment | Eligible state | Use it for |
 |---|---|---|
-| Google VM | `running`, `stopped` | Interactive Windows desktop, mouse, keyboard and screenshots. Never enable nested virtualization. |
-| AWS VM | `ready`, `stopped` | WSL2, Linux, PowerShell and screen inspection. No interactive input. Use the authorized project gateway. |
-| GitHub Actions | `active` | This repository's AUAT workflow. Read the guide and workflow to label what it does, including plan-only workflows. Verify ref and inputs before dispatch. |
+| Google VM | `running`, `stopped` | All AUAT cases. Interactive Windows desktop, mouse, keyboard and screenshots. Never enable nested virtualization. |
+| AWS VM | `ready`, `stopped` | Requested WSL2, Linux and PowerShell work, with screen inspection. No interactive input. Use the authorized project gateway. |
+| GitHub Actions | `active` | Explicitly requested automation through this repository's AUAT workflow. Read the guide and workflow to label what it does, including plan-only workflows. Verify ref and inputs before dispatch. |
 
 For AWS or Actions report only the requested technical output, plan or automated results. Never count them as an interactive pass. Use the AWS gateway's advertised commands. Older installations use `stato`, `accendi`, `spegni`, `powershell`, `esito` and `schermo`. The rest of this skill covers the Google desktop.
 

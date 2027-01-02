@@ -1,8 +1,8 @@
 {
   "protocol": "auat-protocol",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "installedAt": "2027-01-01T16:33:49.739Z",
-  "upgradedAt": "2027-01-01T21:41:52.858Z",
+  "upgradedAt": "2027-01-02T14:09:03.479Z",
   "managedFiles": [
     "qa/auat/engine/auat.mjs",
     "qa/auat/engine/protocol.json",
@@ -30,7 +30,7 @@
   ],
   "templateHashes": {
     ".github/workflows/auat.yml": "b6c4a1db9f66b9ae35c3b25633c69a5f1af5e3724c7aaebb8f58e5e810d5ba35",
-    "docs/guides/AUAT.md": "ac5322bd2924bab6af2eee505cd66c84629a9244adf6b1f4f9557f7ce5f17dda",
+    "docs/guides/AUAT.md": "fc8007838648576f1f23f9633c9c12c3844954baff448580593b4bc3b2ed83f6",
     "qa/auat/setup.mjs": "96e73edddb7a46ab9445aeb61b4a450340d8f74dc8c94b0667ff6b71d560f6f1",
     "qa/auat/ui-map.md": "e2587601debe7f681adda14baef9b6a4f8dd4efdd32601ebc51dc6b852d7e022",
     "qa/auat/playbook/smoke.feature": "8f5036eb6a728f16d71f7cd2b90fcdbec53c0e0d94759dbae584f1d8afa93a83",
